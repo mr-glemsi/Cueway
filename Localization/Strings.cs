@@ -1717,6 +1717,23 @@ internal static class Strings
         AppLanguage.Fi => $"Asennettu versio: v{cur}",
         _ => $"Mevcut sürüm: v{cur}"
     };
+    public static string SetUpdateSubStoreManaged(string cur) => Current switch
+    {
+        AppLanguage.En => $"Version v{cur} • Updates are managed by Microsoft Store",
+        AppLanguage.Zh => $"版本 v{cur} • 更新由 Microsoft Store 自动管理",
+        AppLanguage.Es => $"Versión v{cur} • Las actualizaciones las gestiona Microsoft Store",
+        AppLanguage.Ru => $"Версия v{cur} • Обновления управляются Microsoft Store",
+        AppLanguage.De => $"Version v{cur} • Updates werden vom Microsoft Store verwaltet",
+        AppLanguage.Fr => $"Version v{cur} • Mises à jour gérées par Microsoft Store",
+        AppLanguage.Ja => $"バージョン v{cur} • 更新は Microsoft Store で管理されます",
+        AppLanguage.Ko => $"버전 v{cur} • 업데이트는 Microsoft Store에서 관리됩니다",
+        AppLanguage.Pt => $"Versão v{cur} • Atualizações gerenciadas pela Microsoft Store",
+        AppLanguage.It => $"Versione v{cur} • Aggiornamenti gestiti da Microsoft Store",
+        AppLanguage.Pl => $"Wersja v{cur} • Aktualizacjami zarządza Microsoft Store",
+        AppLanguage.Fi => $"Versio v{cur} • Päivitykset hallitaan Microsoft Storen kautta",
+        _ => $"Sürüm v{cur} • Güncellemeler Microsoft Store tarafından yönetilir"
+    };
+    public static string BtnOpenStore => "Microsoft Store";
     public static string SetUpdateSubChecking => T("GitHub üzerinden yeni sürüm kontrol ediliyor...", "Checking GitHub for updates...", "正在检查更新...", "Comprobando actualizaciones en GitHub...", "Проверка обновлений на GitHub...", "Suche nach Updates auf GitHub...", "Recherche de mises à jour sur GitHub...", "GitHub で更新を確認中...", "GitHub에서 업데이트 확인 중...", "Verificando atualizações no GitHub...", "Ricerca aggiornamenti su GitHub...", "Sprawdzanie aktualizacji na GitHub...", "Tarkistetaan päivityksiä GitHubista...");
     public static string SetUpdateSubUpToDate(string cur) => Current switch
     {

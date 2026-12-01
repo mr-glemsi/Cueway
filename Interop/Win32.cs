@@ -926,6 +926,17 @@ internal static unsafe partial class Win32
     public static partial nint GetCurrentProcess();
 
     [LibraryImport("kernel32.dll")]
+    public static partial int GetCurrentPackageFullName(ref uint packageFullNameLength, char* packageFullName);
+
+    public static bool IsRunningAsMsixPackage()
+    {
+        uint len = 0;
+        int rc = GetCurrentPackageFullName(ref len, null);
+        // ERROR_INSUFFICIENT_BUFFER (122) or ERROR_SUCCESS (0) indicates packaged MSIX identity
+        return rc == 122 || rc == 0;
+    }
+
+    [LibraryImport("kernel32.dll")]
     public static partial nint GlobalAlloc(uint uFlags, nuint dwBytes);
 
     [LibraryImport("kernel32.dll")]
