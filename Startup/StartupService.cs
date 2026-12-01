@@ -29,7 +29,7 @@ internal sealed class StartupService
         _isElevated = QueryIsElevated();
     }
 
-    private static unsafe bool QueryIsElevated()
+    internal static unsafe bool QueryIsElevated()
     {
         nint hToken = 0;
         try
