@@ -19,16 +19,21 @@ internal sealed class CoreAudioService : IDisposable
 {
     private readonly object _lock = new();
     private readonly object _devicesCacheLock = new();
+    private readonly object _policySwitchLock = new();
     private CoreAudio.NotificationClientCcw? _ccw;
     private nint _notificationEnumerator;
     private long _lastListEventTick;
     private long _lastGuardEventTick;
     private long _suppressDeviceGuardUntilTick;
+    private long _defaultSwitchSeq;
     private int _perAppRoutingSupported = -1;
     private List<AudioOutputDevice>? _cachedOutputDevices;
+    private string? _pendingOptimisticDefaultId;
     private long _cachedOutputDevicesTick;
     private int _devicesRefreshInFlight;
     private volatile HashSet<uint> _lastKnownAudioPids = [];
+    private volatile HashSet<uint> _lastKnownActiveAudioPids = [];
+    private long _lastAudioStatesTick;
     private bool _disposed;
 
     public event Action<string>? DefaultOutputDeviceChanged;
@@ -66,7 +71,30 @@ internal sealed class CoreAudioService : IDisposable
             }
         }
 
-        _ = Task.Run(RefreshOutputDevicesCache);
+        _ = Task.Run(WarmupAtStartup);
+    }
+
+    private void WarmupAtStartup()
+    {
+        if (_disposed)
+            return;
+
+        int coHr = Win32.CoInitializeEx(0, Win32.COINIT_MULTITHREADED);
+        bool mustUninit = coHr == 0 || coHr == 1;
+        try
+        {
+            RefreshOutputDevicesCache(notifyIfChanged: true);
+            CoreAudio.WarmupPolicyInterfaces(out bool perAppSupported);
+            Interlocked.CompareExchange(ref _perAppRoutingSupported, perAppSupported ? 1 : 0, -1);
+        }
+        catch
+        {
+            // Ignore startup audio warmup failures
+        }
+        finally
+        {
+            if (mustUninit) Win32.CoUninitialize();
+        }
     }
 
     private static bool TryAtomicThrottle(ref long lastTick, long now, long cooldownMs)
@@ -145,7 +173,7 @@ internal sealed class CoreAudioService : IDisposable
             {
                 _ = Task.Run(() =>
                 {
-                    try { RefreshOutputDevicesCache(); }
+                    try { RefreshOutputDevicesCache(notifyIfChanged: true); }
                     finally { Interlocked.Exchange(ref _devicesRefreshInFlight, 0); }
                 });
             }
@@ -154,16 +182,54 @@ internal sealed class CoreAudioService : IDisposable
         return snap != null ? [.. snap] : [];
     }
 
-    private void RefreshOutputDevicesCache()
+    private static List<AudioOutputDevice> BuildSortedWithDefault(List<AudioOutputDevice> source, string deviceId)
+    {
+        var updated = new List<AudioOutputDevice>(source.Count);
+        foreach (var d in source)
+        {
+            updated.Add(d with { IsDefault = string.Equals(d.Id, deviceId, StringComparison.OrdinalIgnoreCase) });
+        }
+        updated.Sort((a, b) =>
+        {
+            int defCmp = b.IsDefault.CompareTo(a.IsDefault);
+            return defCmp != 0 ? defCmp : string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
+        });
+        return updated;
+    }
+
+    private static bool AreDeviceListsEqual(List<AudioOutputDevice>? a, List<AudioOutputDevice> b)
+    {
+        if (a == null || a.Count != b.Count)
+            return false;
+        for (int i = 0; i < a.Count; i++)
+        {
+            if (a[i] != b[i])
+                return false;
+        }
+        return true;
+    }
+
+    private void RefreshOutputDevicesCache(bool notifyIfChanged = false)
     {
         if (_disposed)
             return;
+
         var list = GetOutputDevices();
+        bool changed;
         lock (_devicesCacheLock)
         {
+            if (_pendingOptimisticDefaultId != null &&
+                list.Exists(d => string.Equals(d.Id, _pendingOptimisticDefaultId, StringComparison.OrdinalIgnoreCase)))
+            {
+                list = BuildSortedWithDefault(list, _pendingOptimisticDefaultId);
+            }
+            changed = !AreDeviceListsEqual(_cachedOutputDevices, list);
             _cachedOutputDevices = list;
             _cachedOutputDevicesTick = Environment.TickCount64;
         }
+
+        if (notifyIfChanged && changed && !_disposed)
+            OutputDevicesChanged?.Invoke();
     }
 
     public string? GetDefaultOutputDeviceId()
@@ -285,35 +351,19 @@ internal sealed class CoreAudioService : IDisposable
         return devices;
     }
 
-    public bool SetDefaultOutputDevice(string deviceId)
+    private static bool ExecuteSetDefaultOutputDevice(string deviceId)
     {
         if (string.IsNullOrWhiteSpace(deviceId))
             return false;
 
-        Interlocked.Exchange(ref _suppressDeviceGuardUntilTick, Environment.TickCount64 + 1500);
         int coHr = Win32.CoInitializeEx(0, Win32.COINIT_MULTITHREADED);
         bool mustUninit = coHr == 0 || coHr == 1;
         try
         {
-            bool ok = CoreAudio.PolicyConfig_SetDefaultEndpoint(deviceId);
-            if (ok)
-            {
-                _ = Task.Run(() =>
-                {
-                    RefreshOutputDevicesCache();
-                    if (!_disposed)
-                        OutputDevicesChanged?.Invoke();
-                });
-            }
-            else
-            {
-                Interlocked.Exchange(ref _suppressDeviceGuardUntilTick, 0);
-            }
-            return ok;
+            return CoreAudio.PolicyConfig_SetDefaultEndpoint(deviceId);
         }
         catch
         {
-            Interlocked.Exchange(ref _suppressDeviceGuardUntilTick, 0);
             return false;
         }
         finally
@@ -322,16 +372,77 @@ internal sealed class CoreAudioService : IDisposable
         }
     }
 
+    public bool SelectDefaultOutputDeviceOptimistic(string deviceId)
+    {
+        if (_disposed || string.IsNullOrWhiteSpace(deviceId))
+            return false;
+
+        long seq = Interlocked.Increment(ref _defaultSwitchSeq);
+        Interlocked.Exchange(ref _suppressDeviceGuardUntilTick, Environment.TickCount64 + 2000);
+
+        List<AudioOutputDevice>? previousSnapshot;
+        bool optimisticApplied = false;
+        lock (_devicesCacheLock)
+        {
+            previousSnapshot = _cachedOutputDevices;
+            _pendingOptimisticDefaultId = deviceId;
+            if (_cachedOutputDevices != null &&
+                _cachedOutputDevices.Exists(d => string.Equals(d.Id, deviceId, StringComparison.OrdinalIgnoreCase)))
+            {
+                _cachedOutputDevices = BuildSortedWithDefault(_cachedOutputDevices, deviceId);
+                _cachedOutputDevicesTick = Environment.TickCount64;
+                optimisticApplied = true;
+            }
+        }
+
+        if (optimisticApplied && !_disposed)
+            OutputDevicesChanged?.Invoke();
+
+        _ = Task.Run(() =>
+        {
+            lock (_policySwitchLock)
+            {
+                if (_disposed || Volatile.Read(ref _defaultSwitchSeq) != seq)
+                    return;
+
+                bool ok = ExecuteSetDefaultOutputDevice(deviceId);
+                if (Volatile.Read(ref _defaultSwitchSeq) != seq)
+                    return;
+
+                lock (_devicesCacheLock)
+                {
+                    _pendingOptimisticDefaultId = null;
+                    if (!ok && previousSnapshot != null)
+                    {
+                        _cachedOutputDevices = previousSnapshot;
+                        _cachedOutputDevicesTick = Environment.TickCount64;
+                    }
+                }
+
+                if (!ok)
+                    Interlocked.Exchange(ref _suppressDeviceGuardUntilTick, 0);
+
+                RefreshOutputDevicesCache();
+                if (!_disposed)
+                    OutputDevicesChanged?.Invoke();
+            }
+        });
+
+        return true;
+    }
+
     public AudioOutputDevice? CycleDefaultOutputDevice()
     {
-        var devices = GetOutputDevices();
+        var devices = GetOutputDevicesCached();
+        if (devices.Count == 0)
+            devices = GetOutputDevices();
         if (devices.Count < 2)
             return null;
 
         int defIdx = devices.FindIndex(d => d.IsDefault);
         int nextIdx = defIdx >= 0 ? (defIdx + 1) % devices.Count : 0;
         var next = devices[nextIdx];
-        return SetDefaultOutputDevice(next.Id) ? next with { IsDefault = true } : null;
+        return SelectDefaultOutputDeviceOptimistic(next.Id) ? next with { IsDefault = true } : null;
     }
 
     public bool IsPerAppAudioRoutingSupported()
@@ -403,60 +514,91 @@ internal sealed class CoreAudioService : IDisposable
 
         Interlocked.Exchange(ref _suppressDeviceGuardUntilTick, Environment.TickCount64 + 2500);
 
-        var targetPids = new List<int>(4);
-        var audioByPid = GetAudioStatesByPid();
+        var uniquePids = new List<int>(pids.Count);
         var seenAll = new HashSet<int>();
-        int firstPositive = 0;
         foreach (int p in pids)
         {
-            if (p <= 0 || !seenAll.Add(p))
-                continue;
-            if (firstPositive == 0)
-                firstPositive = p;
-            if (audioByPid.TryGetValue((uint)p, out var state))
-            {
-                if (state.HasActiveSession)
-                    targetPids.Insert(0, p);
-                else
-                    targetPids.Add(p);
-            }
+            if (p > 0 && seenAll.Add(p))
+                uniquePids.Add(p);
         }
-        if (targetPids.Count == 0 && firstPositive != 0)
-            targetPids.Add(firstPositive);
-        if (targetPids.Count == 0)
+        if (uniquePids.Count == 0)
             return false;
 
-        int coHr = Win32.CoInitializeEx(0, Win32.COINIT_MULTITHREADED);
-        bool mustUninit = coHr == 0 || coHr == 1;
-        nint factory = 0;
-        try
+        var targetPids = new List<int>(4);
+        if (uniquePids.Count == 1)
         {
-            if (!CoreAudio.TryCreateAudioPolicyConfigFactory(out factory) || factory == 0)
+            targetPids.Add(uniquePids[0]);
+        }
+        else
+        {
+            long ageMs = Environment.TickCount64 - Interlocked.Read(ref _lastAudioStatesTick);
+            if (ageMs < 5000)
+            {
+                var activeSet = _lastKnownActiveAudioPids;
+                var knownSet = _lastKnownAudioPids;
+                foreach (int p in uniquePids)
+                {
+                    uint up = (uint)p;
+                    if (activeSet.Contains(up))
+                        targetPids.Insert(0, p);
+                    else if (knownSet.Contains(up))
+                        targetPids.Add(p);
+                }
+            }
+
+            if (targetPids.Count == 0)
+            {
+                var audioByPid = GetAudioStatesByPid();
+                foreach (int p in uniquePids)
+                {
+                    if (audioByPid.TryGetValue((uint)p, out var state))
+                    {
+                        if (state.HasActiveSession)
+                            targetPids.Insert(0, p);
+                        else
+                            targetPids.Add(p);
+                    }
+                }
+            }
+
+            if (targetPids.Count == 0)
+                targetPids.Add(uniquePids[0]);
+        }
+
+        lock (_policySwitchLock)
+        {
+            int coHr = Win32.CoInitializeEx(0, Win32.COINIT_MULTITHREADED);
+            bool mustUninit = coHr == 0 || coHr == 1;
+            nint factory = 0;
+            try
+            {
+                if (!CoreAudio.TryCreateAudioPolicyConfigFactory(out factory) || factory == 0)
+                {
+                    Interlocked.Exchange(ref _suppressDeviceGuardUntilTick, 0);
+                    return false;
+                }
+
+                bool anyOk = false;
+                int limit = Math.Min(targetPids.Count, 4);
+                for (int i = 0; i < limit; i++)
+                {
+                    if (CoreAudio.AudioPolicyConfig_SetPersistedDefaultAudioEndpoint(factory, (uint)targetPids[i], deviceId))
+                        anyOk = true;
+                }
+                if (!anyOk)
+                    Interlocked.Exchange(ref _suppressDeviceGuardUntilTick, 0);
+                return anyOk;
+            }
+            catch
             {
                 Interlocked.Exchange(ref _suppressDeviceGuardUntilTick, 0);
                 return false;
             }
-
-            bool anyOk = false;
-            int limit = Math.Min(targetPids.Count, 4);
-            for (int i = 0; i < limit; i++)
+            finally
             {
-                if (CoreAudio.AudioPolicyConfig_SetPersistedDefaultAudioEndpoint(factory, (uint)targetPids[i], deviceId))
-                    anyOk = true;
+                if (factory != 0) CoreAudio.Release(factory);
+                if (mustUninit) Win32.CoUninitialize();
             }
-            if (!anyOk)
-                Interlocked.Exchange(ref _suppressDeviceGuardUntilTick, 0);
-            return anyOk;
-        }
-        catch
-        {
-            Interlocked.Exchange(ref _suppressDeviceGuardUntilTick, 0);
-            return false;
-        }
-        finally
-        {
-            if (factory != 0) CoreAudio.Release(factory);
-            if (mustUninit) Win32.CoUninitialize();
         }
     }
 
@@ -551,9 +693,12 @@ internal sealed class CoreAudioService : IDisposable
     {
         var result = new Dictionary<uint, AudioProcessState>();
         var seenPids = new HashSet<uint>();
+        var activePids = new HashSet<uint>();
         ForEachAudioSession((pid, isActive, volPtr, peak) =>
         {
             seenPids.Add(pid);
+            if (isActive)
+                activePids.Add(pid);
             if (CoreAudio.SimpleAudioVolume_GetMute(volPtr, out bool isMuted) != 0)
                 return;
             if (CoreAudio.SimpleAudioVolume_GetMasterVolume(volPtr, out float level) != 0 || !float.IsFinite(level))
@@ -591,6 +736,8 @@ internal sealed class CoreAudioService : IDisposable
             }
         }, includePeak: true);
         _lastKnownAudioPids = seenPids;
+        _lastKnownActiveAudioPids = activePids;
+        Interlocked.Exchange(ref _lastAudioStatesTick, Environment.TickCount64);
         return result;
     }
 

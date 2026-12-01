@@ -39,6 +39,10 @@ internal static unsafe partial class CoreAudio
     public static readonly Guid IID_IAudioPolicyConfigFactory_21H2 = new("AB3D4648-E242-459F-B02F-541C70306324");
     public static readonly Guid IID_IAudioPolicyConfigFactory_Downlevel = new("2A59116D-6C4F-45E0-A74F-707E3FEF9258");
 
+    // -1 = unknown, 0 = primary IID, 1 = fallback IID
+    private static int _policyConfigVariant = -1;
+    private static int _audioPolicyFactoryVariant = -1;
+
     public static readonly PROPERTYKEY PKEY_Device_FriendlyName = new()
     {
         fmtid = new Guid("A45C254E-DF1C-4EFD-8020-67D146A850E0"),
@@ -233,23 +237,58 @@ internal static unsafe partial class CoreAudio
         }
     }
 
+    private static bool TryCreatePolicyConfig(out nint policy, out bool isVista)
+    {
+        policy = 0;
+        isVista = false;
+        Guid clsid = CLSID_PolicyConfigClient;
+        int cached = Volatile.Read(ref _policyConfigVariant);
+
+        if (cached == 1)
+        {
+            Guid iidVista = IID_IPolicyConfigVista;
+            if (Win32.CoCreateInstance(&clsid, 0, CLSCTX_ALL, &iidVista, out policy) == 0 && policy != 0)
+            {
+                isVista = true;
+                return true;
+            }
+            Guid iid = IID_IPolicyConfig;
+            if (Win32.CoCreateInstance(&clsid, 0, CLSCTX_ALL, &iid, out policy) == 0 && policy != 0)
+            {
+                isVista = false;
+                Volatile.Write(ref _policyConfigVariant, 0);
+                return true;
+            }
+            return false;
+        }
+
+        Guid iidPrimary = IID_IPolicyConfig;
+        if (Win32.CoCreateInstance(&clsid, 0, CLSCTX_ALL, &iidPrimary, out policy) == 0 && policy != 0)
+        {
+            isVista = false;
+            Volatile.Write(ref _policyConfigVariant, 0);
+            return true;
+        }
+
+        Guid iidFallback = IID_IPolicyConfigVista;
+        if (Win32.CoCreateInstance(&clsid, 0, CLSCTX_ALL, &iidFallback, out policy) == 0 && policy != 0)
+        {
+            isVista = true;
+            Volatile.Write(ref _policyConfigVariant, 1);
+            return true;
+        }
+
+        policy = 0;
+        return false;
+    }
+
     public static bool PolicyConfig_SetDefaultEndpoint(string deviceId)
     {
         if (string.IsNullOrWhiteSpace(deviceId))
             return false;
 
-        Guid clsid = CLSID_PolicyConfigClient;
-        Guid iid = IID_IPolicyConfig;
-        bool isVista = false;
-        int hr = Win32.CoCreateInstance(&clsid, 0, CLSCTX_ALL, &iid, out nint policy);
-        if (hr != 0 || policy == 0)
-        {
-            isVista = true;
-            iid = IID_IPolicyConfigVista;
-            hr = Win32.CoCreateInstance(&clsid, 0, CLSCTX_ALL, &iid, out policy);
-            if (hr != 0 || policy == 0)
-                return false;
-        }
+        if (!TryCreatePolicyConfig(out nint policy, out bool isVista) || policy == 0)
+            return false;
 
         try
         {
@@ -278,15 +317,39 @@ internal static unsafe partial class CoreAudio
 
         try
         {
+            int cached = Volatile.Read(ref _audioPolicyFactoryVariant);
+            if (cached == 1)
+            {
+                Guid iidDown = IID_IAudioPolicyConfigFactory_Downlevel;
+                if (Win32.RoGetActivationFactory(classHStr, &iidDown, out factory) == 0 && factory != 0)
+                    return true;
+
+                Guid iid21h2Fallback = IID_IAudioPolicyConfigFactory_21H2;
+                if (Win32.RoGetActivationFactory(classHStr, &iid21h2Fallback, out factory) == 0 && factory != 0)
+                {
+                    Volatile.Write(ref _audioPolicyFactoryVariant, 0);
+                    return true;
+                }
+
+                factory = 0;
+                return false;
+            }
+
             Guid iid21h2 = IID_IAudioPolicyConfigFactory_21H2;
             int hr = Win32.RoGetActivationFactory(classHStr, &iid21h2, out factory);
             if (hr == 0 && factory != 0)
+            {
+                Volatile.Write(ref _audioPolicyFactoryVariant, 0);
                 return true;
+            }
 
             Guid iidDownlevel = IID_IAudioPolicyConfigFactory_Downlevel;
             hr = Win32.RoGetActivationFactory(classHStr, &iidDownlevel, out factory);
             if (hr == 0 && factory != 0)
+            {
+                Volatile.Write(ref _audioPolicyFactoryVariant, 1);
                 return true;
+            }
 
             factory = 0;
             return false;
@@ -294,6 +357,44 @@ internal static unsafe partial class CoreAudio
         finally
         {
             Win32.WindowsDeleteString(classHStr);
+        }
+    }
+
+    public static void WarmupPolicyInterfaces(out bool perAppRoutingSupported)
+    {
+        perAppRoutingSupported = false;
+
+        nint policy = 0;
+        try
+        {
+            if (TryCreatePolicyConfig(out policy, out _))
+            {
+                // Intentionally only CoCreateInstance + Release to load AudioSes/RPC proxy safely
+            }
+        }
+        catch
+        {
+        }
+        finally
+        {
+            if (policy != 0) Release(policy);
+        }
+
+        nint factory = 0;
+        try
+        {
+            if (TryCreateAudioPolicyConfigFactory(out factory) && factory != 0)
+            {
+                perAppRoutingSupported = true;
+                _ = AudioPolicyConfig_GetPersistedDefaultAudioEndpoint(factory, (uint)Environment.ProcessId);
+            }
+        }
+        catch
+        {
+        }
+        finally
+        {
+            if (factory != 0) Release(factory);
         }
     }
 

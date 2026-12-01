@@ -42,31 +42,45 @@ internal static class AudioDeviceColors
         return devices.Count > 0 ? devices[0].Id : null;
     }
 
-    public static Dictionary<string, uint> BuildDeviceColorMap(IReadOnlyList<AudioOutputDevice> devices, bool isLightTheme)
+    public static Dictionary<string, uint> BuildDeviceColorMap(
+        IReadOnlyList<AudioOutputDevice> devices,
+        bool isLightTheme,
+        uint themeAccent)
     {
         var map = new Dictionary<string, uint>(devices.Count, StringComparer.OrdinalIgnoreCase);
         if (devices.Count == 0)
             return map;
 
         uint[] palette = isLightTheme ? LightPalette : DarkPalette;
+        uint defaultColor = themeAccent & 0xFFFFFFu;
+        string? defaultId = GetDefaultDeviceId(devices);
 
-        // Sort canonically by device ID so colors remain stable even when Windows default changes
+        if (!string.IsNullOrWhiteSpace(defaultId))
+            map[defaultId] = defaultColor;
+
+        // Sort canonically by device ID so non-default device colors stay stable
         var sorted = new List<AudioOutputDevice>(devices.Count);
         for (int i = 0; i < devices.Count; i++)
         {
-            if (!string.IsNullOrWhiteSpace(devices[i].Id))
-                sorted.Add(devices[i]);
+            var dev = devices[i];
+            if (!string.IsNullOrWhiteSpace(dev.Id) &&
+                !string.Equals(dev.Id, defaultId, StringComparison.OrdinalIgnoreCase))
+            {
+                sorted.Add(dev);
+            }
         }
         sorted.Sort((a, b) => string.Compare(a.Id, b.Id, StringComparison.OrdinalIgnoreCase));
 
         var usedIndices = new HashSet<int>();
         var unassigned = new List<AudioOutputDevice>();
 
-        // Pass 1: Semantic preference (Headset -> Blue, Speaker -> Red, Earbuds -> Emerald)
+        // Pass 1: Semantic preference for non-default devices, avoiding colors too close to themeAccent
         foreach (var dev in sorted)
         {
             int preferred = GetPreferredPaletteIndex(dev.Name);
-            if (preferred >= 0 && usedIndices.Add(preferred))
+            if (preferred >= 0 &&
+                !IsColorTooClose(palette[preferred], defaultColor) &&
+                usedIndices.Add(preferred))
             {
                 map[dev.Id] = palette[preferred];
             }
@@ -76,21 +90,86 @@ internal static class AudioDeviceColors
             }
         }
 
-        // Pass 2: Assign remaining devices to lowest unused slot (curated palette, then unlimited golden-angle HSL)
+        // Pass 2: Assign remaining devices to lowest unused non-clashing slot
         int nextIdx = 0;
         foreach (var dev in unassigned)
         {
-            while (usedIndices.Contains(nextIdx))
+            uint assigned = 0;
+            while (true)
+            {
+                while (usedIndices.Contains(nextIdx))
+                    nextIdx++;
+
+                uint candidate = nextIdx < palette.Length
+                    ? palette[nextIdx]
+                    : HslToRgb((195f + nextIdx * 137.508f) % 360f, isLightTheme ? 0.72f : 0.80f, isLightTheme ? 0.44f : 0.62f);
+
+                usedIndices.Add(nextIdx);
                 nextIdx++;
 
-            usedIndices.Add(nextIdx);
-            map[dev.Id] = nextIdx < palette.Length
-                ? palette[nextIdx]
-                : HslToRgb((195f + nextIdx * 137.508f) % 360f, isLightTheme ? 0.72f : 0.80f, isLightTheme ? 0.44f : 0.62f);
-            nextIdx++;
+                if (!IsColorTooClose(candidate, defaultColor) || nextIdx > 32)
+                {
+                    assigned = candidate;
+                    break;
+                }
+            }
+
+            map[dev.Id] = assigned;
         }
 
         return map;
+    }
+
+    private static bool IsColorTooClose(uint a, uint b)
+    {
+        int r1 = (int)((a >> 16) & 0xFF);
+        int g1 = (int)((a >> 8) & 0xFF);
+        int b1 = (int)(a & 0xFF);
+        int r2 = (int)((b >> 16) & 0xFF);
+        int g2 = (int)((b >> 8) & 0xFF);
+        int b2 = (int)(b & 0xFF);
+
+        int dr = r1 - r2;
+        int dg = g1 - g2;
+        int db = b1 - b2;
+        if (dr * dr + dg * dg + db * db < 95 * 95)
+            return true;
+
+        var (h1, s1) = RgbToHueSat(r1, g1, b1);
+        var (h2, s2) = RgbToHueSat(r2, g2, b2);
+        if (s1 >= 0.25f && s2 >= 0.25f)
+        {
+            float dh = MathF.Abs(h1 - h2);
+            if (dh > 180f) dh = 360f - dh;
+            if (dh < 36f)
+                return true;
+        }
+
+        return false;
+    }
+
+    private static (float HueDeg, float Sat) RgbToHueSat(int r, int g, int b)
+    {
+        float rf = r / 255f;
+        float gf = g / 255f;
+        float bf = b / 255f;
+        float max = MathF.Max(rf, MathF.Max(gf, bf));
+        float min = MathF.Min(rf, MathF.Min(gf, bf));
+        float d = max - min;
+        if (d < 0.001f)
+            return (0f, 0f);
+
+        float l = (max + min) * 0.5f;
+        float sat = l > 0.5f ? d / (2f - max - min) : d / (max + min);
+        float h;
+        if (max == rf)
+            h = (gf - bf) / d + (gf < bf ? 6f : 0f);
+        else if (max == gf)
+            h = (bf - rf) / d + 2f;
+        else
+            h = (rf - gf) / d + 4f;
+
+        return (h * 60f, sat);
     }
 
     private static int GetPreferredPaletteIndex(string? name)
