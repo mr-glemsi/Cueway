@@ -16,6 +16,7 @@ internal enum DetectedBrowserKind
 internal static class ExtensionSetupService
 {
     public const string EdgeStoreUrl = "https://microsoftedge.microsoft.com/addons/detail/cueway-companion/cebckhofejojabmcfeinkdclglibafmk";
+    public const string FirefoxStoreUrl = "https://addons.mozilla.org/firefox/addon/cueway-companion/";
 
     private static DetectedBrowserKind _cachedPrimaryBrowser;
     private static long _cachedPrimaryBrowserTick;
@@ -211,6 +212,26 @@ internal static class ExtensionSetupService
         catch
         {
             return (false, Strings.MsgBridgeEdgeStoreFailed);
+        }
+    }
+
+    public static (bool Success, string Message) LaunchFirefoxStoreInstall()
+    {
+        string? geckoExe = FindPreferredGeckoBrowser();
+        if (!string.IsNullOrEmpty(geckoExe))
+        {
+            TryLaunchBrowserUrl(geckoExe, FirefoxStoreUrl);
+            return (true, Strings.MsgBridgeFirefoxStoreOpened);
+        }
+
+        try
+        {
+            using var _ = Process.Start(new ProcessStartInfo(FirefoxStoreUrl) { UseShellExecute = true });
+            return (true, Strings.MsgBridgeFirefoxStoreOpened);
+        }
+        catch
+        {
+            return (false, Strings.MsgBridgeFirefoxStoreFailed);
         }
     }
 

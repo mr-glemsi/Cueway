@@ -36,6 +36,9 @@ internal sealed class ThemePalette
     public required uint SwitchKnob { get; init; }
     public required uint SwatchBg { get; init; }
     public required uint SwatchAccent { get; init; }
+    public uint? SliderFill { get; init; }
+    public uint? SliderTrack { get; init; }
+    public uint? SliderThumb { get; init; }
 }
 
 internal static class Theme
@@ -107,6 +110,138 @@ internal static class Theme
             SwitchKnob = 0xF4F5F7,
             SwatchBg = 0x000000,
             SwatchAccent = 0xF28C52
+        },
+        // 3. AMOLED Crimson (Pure OLED Black & Sharp Red)
+        new ThemePalette
+        {
+            Id = "amoled_crimson",
+            IsLight = false,
+            BgWindow = 0x000000,
+            BgHeader = 0x070506,
+            BgCard = 0x0C090A,
+            BgCardElevated = 0x140E10,
+            BgCardHover = 0x1D1417,
+            BgControl = 0x201619,
+            BgControlHover = 0x2E1F24,
+            BgOsd = 0x0A0708,
+            BorderSubtle = 0x26161B,
+            BorderStrong = 0x42212A,
+            Accent = 0xEF233C,
+            AccentHover = 0xFF475C,
+            AccentSoft = 0x3A1018,
+            OnAccent = 0xFFFFFF,
+            Green = 0x4ADE80,
+            GreenSoft = 0x102A1F,
+            Amber = 0xF5B951,
+            AmberSoft = 0x332510,
+            Red = 0xFF4D6A,
+            RedSoft = 0x3B121B,
+            TextPrimary = 0xF7F2F3,
+            TextSecondary = 0xA89B9F,
+            TextMuted = 0x726468,
+            SwitchOffTrack = 0x2B1D21,
+            SwitchKnob = 0xF7F2F3,
+            SwatchBg = 0x000000,
+            SwatchAccent = 0xEF233C
+        },
+        // 4. AMOLED Cyber (Pure OLED Black & Electric Cyan)
+        new ThemePalette
+        {
+            Id = "amoled_cyber",
+            IsLight = false,
+            BgWindow = 0x000000,
+            BgHeader = 0x05090C,
+            BgCard = 0x090E12,
+            BgCardElevated = 0x0F171E,
+            BgCardHover = 0x16212B,
+            BgControl = 0x182530,
+            BgControlHover = 0x223444,
+            BgOsd = 0x070C10,
+            BorderSubtle = 0x152733,
+            BorderStrong = 0x224154,
+            Accent = 0x00D9F5,
+            AccentHover = 0x4CE8FF,
+            AccentSoft = 0x0B2D36,
+            OnAccent = 0x041317,
+            Green = 0x34D399,
+            GreenSoft = 0x0E2B23,
+            Amber = 0xFBBF24,
+            AmberSoft = 0x332810,
+            Red = 0xFB7185,
+            RedSoft = 0x36151E,
+            TextPrimary = 0xEFF7FA,
+            TextSecondary = 0x95ACB8,
+            TextMuted = 0x5E7582,
+            SwitchOffTrack = 0x1E2F3C,
+            SwitchKnob = 0xEFF7FA,
+            SwatchBg = 0x000000,
+            SwatchAccent = 0x00D9F5
+        },
+        // 5. AMOLED Emerald (Pure OLED Black & Neon Emerald)
+        new ThemePalette
+        {
+            Id = "amoled_emerald",
+            IsLight = false,
+            BgWindow = 0x000000,
+            BgHeader = 0x050A07,
+            BgCard = 0x09100C,
+            BgCardElevated = 0x0F1A14,
+            BgCardHover = 0x16251C,
+            BgControl = 0x182920,
+            BgControlHover = 0x223A2D,
+            BgOsd = 0x070D0A,
+            BorderSubtle = 0x152B1F,
+            BorderStrong = 0x234734,
+            Accent = 0x10E88A,
+            AccentHover = 0x4FF2AA,
+            AccentSoft = 0x0B3020,
+            OnAccent = 0x04170E,
+            Green = 0x34F5A1,
+            GreenSoft = 0x0D2E20,
+            Amber = 0xF5B951,
+            AmberSoft = 0x332610,
+            Red = 0xF87171,
+            RedSoft = 0x361518,
+            TextPrimary = 0xEFF8F3,
+            TextSecondary = 0x94B0A1,
+            TextMuted = 0x5C7869,
+            SwitchOffTrack = 0x1D3026,
+            SwitchKnob = 0xEFF8F3,
+            SwatchBg = 0x000000,
+            SwatchAccent = 0x10E88A
+        },
+        // 6. Carbon Stealth (Matte Carbon & Titanium Contrast)
+        new ThemePalette
+        {
+            Id = "carbon_stealth",
+            IsLight = false,
+            BgWindow = 0x0A0B0D,
+            BgHeader = 0x0F1115,
+            BgCard = 0x13161A,
+            BgCardElevated = 0x1A1E24,
+            BgCardHover = 0x222730,
+            BgControl = 0x242A33,
+            BgControlHover = 0x313946,
+            BgOsd = 0x0F1115,
+            BorderSubtle = 0x242933,
+            BorderStrong = 0x394150,
+            Accent = 0xE2E8F0,
+            AccentHover = 0xFFFFFF,
+            AccentSoft = 0x262C36,
+            OnAccent = 0x0A0B0D,
+            Green = 0x4ADE80,
+            GreenSoft = 0x122D21,
+            Amber = 0xF5B951,
+            AmberSoft = 0x332612,
+            Red = 0xF87171,
+            RedSoft = 0x38171B,
+            TextPrimary = 0xF3F5F8,
+            TextSecondary = 0x9CA3AF,
+            TextMuted = 0x67707D,
+            SwitchOffTrack = 0x2D3440,
+            SwitchKnob = 0xFFFFFF,
+            SwatchBg = 0x0A0B0D,
+            SwatchAccent = 0xE2E8F0
         },
         // 3. Gruvbox Material (Dark Medium)
         new ThemePalette
@@ -707,11 +842,16 @@ internal static class Theme
     private static volatile ThemePalette _current = Presets[0];
     private static volatile ThemePalette[] _customPalettes = [];
     private static volatile ThemePalette? _previewPalette;
+    private static volatile string _volumeBarStyle = "accent";
+    private static uint? _volumeBarFill;
+    private static uint? _volumeBarTrack;
+    private static uint? _volumeBarThumb;
 
     public static ThemePalette Current => _previewPalette ?? _current;
     public static string CurrentId => _current.Id;
     public static IReadOnlyList<ThemePalette> CustomPalettes => _customPalettes;
     public static bool IsLight => Current.IsLight;
+    public static string VolumeBarStyle => _volumeBarStyle;
 
     public static uint BgWindow => Current.BgWindow;
     public static uint BgHeader => Current.BgHeader;
@@ -803,8 +943,13 @@ internal static class Theme
             uint bg = TryParseHex(p.BgHex, out uint b) ? b : 0x13161Fu;
             uint card = TryParseHex(p.CardHex, out uint c) ? c : SuggestCardColor(bg);
             uint accent = TryParseHex(p.AccentHex, out uint a) ? a : 0x6366F1u;
+            uint? border = TryParseHex(p.BorderHex, out uint br) ? br : null;
+            uint? cardElevated = TryParseHex(p.CardElevatedHex, out uint ce) ? ce : null;
+            uint? sliderFill = TryParseHex(p.SliderFillHex, out uint sf) ? sf : null;
+            uint? sliderTrack = TryParseHex(p.SliderTrackHex, out uint st) ? st : null;
+            uint? sliderThumb = TryParseHex(p.SliderThumbHex, out uint sth) ? sth : null;
             string name = string.IsNullOrWhiteSpace(p.Name) ? p.Id : p.Name.Trim();
-            list.Add(GenerateCustomPalette(p.Id.Trim(), name, bg, card, accent));
+            list.Add(GenerateCustomPalette(p.Id.Trim(), name, bg, card, accent, border, cardElevated, sliderFill, sliderTrack, sliderThumb));
         }
         _customPalettes = [.. list];
 
@@ -866,7 +1011,76 @@ internal static class Theme
         return uint.TryParse(s, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out rgb);
     }
 
-    public static ThemePalette GenerateCustomPalette(string id, string name, uint bgRgb, uint cardRgb, uint accentRgb)
+    public static string NormalizeVolumeBarStyle(string? style)
+    {
+        if (string.IsNullOrWhiteSpace(style)) return "accent";
+        return style.Trim().ToLowerInvariant() switch
+        {
+            "solid" => "solid",
+            "minimal" => "minimal",
+            "custom" => "custom",
+            _ => "accent"
+        };
+    }
+
+    public static string NormalizeOptionalHex(string? hex)
+        => TryParseHex(hex, out uint rgb) ? FormatHex(rgb) : string.Empty;
+
+    public static void SetVolumeBarStyle(string? style, string? fillHex, string? trackHex, string? thumbHex)
+    {
+        _volumeBarStyle = NormalizeVolumeBarStyle(style);
+        _volumeBarFill = TryParseHex(fillHex, out uint f) ? f & 0xFFFFFFu : null;
+        _volumeBarTrack = TryParseHex(trackHex, out uint t) ? t & 0xFFFFFFu : null;
+        _volumeBarThumb = TryParseHex(thumbHex, out uint th) ? th & 0xFFFFFFu : null;
+    }
+
+    public static (uint TrackBg, uint FillStart, uint FillEnd, uint ThumbRgb, string Style) ResolveVolumeBarColors(
+        bool isMuted, bool isDragging)
+    {
+        string style = _volumeBarStyle;
+        var pal = Current;
+        bool useGlobalOverrides = style == "custom";
+        uint trackBg = (useGlobalOverrides ? _volumeBarTrack : null) ?? pal.SliderTrack ?? pal.BgControl;
+        uint thumbRgb = (useGlobalOverrides ? _volumeBarThumb : null) ?? pal.SliderThumb ?? (pal.IsLight ? 0xFFFFFFu : 0xF8FAFCu);
+
+        if (isMuted && !isDragging)
+            return (trackBg, pal.Red, pal.Red, thumbRgb, style);
+
+        uint baseFill = (useGlobalOverrides ? _volumeBarFill : null) ?? pal.SliderFill ?? pal.Accent;
+
+        uint fillStart;
+        uint fillEnd;
+        switch (style)
+        {
+            case "solid":
+            case "minimal":
+                fillStart = baseFill;
+                fillEnd = baseFill;
+                break;
+            case "custom":
+                fillStart = BlendRgb(trackBg, baseFill, 0.72f);
+                fillEnd = baseFill;
+                break;
+            default:
+                fillStart = BlendRgb(trackBg, baseFill, 0.62f);
+                fillEnd = !pal.SliderFill.HasValue ? pal.AccentHover : baseFill;
+                break;
+        }
+
+        return (trackBg, fillStart, fillEnd, thumbRgb, style);
+    }
+
+    public static ThemePalette GenerateCustomPalette(
+        string id,
+        string name,
+        uint bgRgb,
+        uint cardRgb,
+        uint accentRgb,
+        uint? borderRgb = null,
+        uint? cardElevatedRgb = null,
+        uint? sliderFillRgb = null,
+        uint? sliderTrackRgb = null,
+        uint? sliderThumbRgb = null)
     {
         bgRgb &= 0xFFFFFF;
         cardRgb &= 0xFFFFFF;
@@ -879,13 +1093,19 @@ internal static class Theme
         uint softBase = isLight ? 0xFFFFFF : cardRgb;
 
         uint bgHeader = isLight ? BlendRgb(bgRgb, 0xFFFFFF, 0.78f) : BlendRgb(bgRgb, cardRgb, 0.50f);
-        uint bgElevated = isLight ? BlendRgb(cardRgb, bgRgb, 0.26f) : BlendRgb(cardRgb, 0xFFFFFF, 0.055f);
+        uint bgElevated = cardElevatedRgb.HasValue
+            ? (cardElevatedRgb.Value & 0xFFFFFFu)
+            : (isLight ? BlendRgb(cardRgb, bgRgb, 0.26f) : BlendRgb(cardRgb, 0xFFFFFF, 0.055f));
         uint bgHover = isLight ? BlendRgb(cardRgb, accentRgb, 0.08f) : BlendRgb(cardRgb, 0xFFFFFF, 0.11f);
         uint bgControl = isLight ? BlendRgb(bgRgb, 0x0F172A, 0.08f) : BlendRgb(cardRgb, 0xFFFFFF, 0.14f);
         uint bgControlHover = isLight ? BlendRgb(bgRgb, 0x0F172A, 0.16f) : BlendRgb(cardRgb, 0xFFFFFF, 0.22f);
 
-        uint borderSubtle = isLight ? BlendRgb(bgRgb, 0x0F172A, 0.14f) : BlendRgb(cardRgb, 0xFFFFFF, 0.13f);
-        uint borderStrong = isLight ? BlendRgb(bgRgb, 0x0F172A, 0.26f) : BlendRgb(cardRgb, 0xFFFFFF, 0.24f);
+        uint borderSubtle = borderRgb.HasValue
+            ? (borderRgb.Value & 0xFFFFFFu)
+            : (isLight ? BlendRgb(bgRgb, 0x0F172A, 0.14f) : BlendRgb(cardRgb, 0xFFFFFF, 0.13f));
+        uint borderStrong = borderRgb.HasValue
+            ? (isLight ? BlendRgb(borderSubtle, 0x0F172A, 0.22f) : BlendRgb(borderSubtle, 0xFFFFFF, 0.22f))
+            : (isLight ? BlendRgb(bgRgb, 0x0F172A, 0.26f) : BlendRgb(cardRgb, 0xFFFFFF, 0.24f));
 
         uint accentHover = accentLum > 0.65f
             ? BlendRgb(accentRgb, 0x000000, 0.14f)
@@ -930,7 +1150,10 @@ internal static class Theme
             SwitchOffTrack = isLight ? BlendRgb(bgRgb, 0x0F172A, 0.20f) : BlendRgb(cardRgb, 0xFFFFFF, 0.22f),
             SwitchKnob = 0xFFFFFFu,
             SwatchBg = bgRgb,
-            SwatchAccent = accentRgb
+            SwatchAccent = accentRgb,
+            SliderFill = sliderFillRgb.HasValue ? (sliderFillRgb.Value & 0xFFFFFFu) : null,
+            SliderTrack = sliderTrackRgb.HasValue ? (sliderTrackRgb.Value & 0xFFFFFFu) : null,
+            SliderThumb = sliderThumbRgb.HasValue ? (sliderThumbRgb.Value & 0xFFFFFFu) : null
         };
     }
 

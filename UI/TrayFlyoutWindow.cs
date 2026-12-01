@@ -104,6 +104,7 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
     private Dictionary<string, uint> _deviceColors = new(StringComparer.OrdinalIgnoreCase);
     private string? _defaultOutputDeviceId;
     private bool _deviceColorsForLight;
+    private uint _deviceColorsAccent;
 
     private double _openAnimStartMs;
     private double _drawerAnimStartMs;
@@ -163,13 +164,14 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
     private void RebuildOutputDeviceColorCache()
     {
         _defaultOutputDeviceId = AudioDeviceColors.GetDefaultDeviceId(_outputDevices);
-        _deviceColors = AudioDeviceColors.BuildDeviceColorMap(_outputDevices, Theme.IsLight);
+        _deviceColors = AudioDeviceColors.BuildDeviceColorMap(_outputDevices, Theme.IsLight, Theme.Accent);
         _deviceColorsForLight = Theme.IsLight;
+        _deviceColorsAccent = Theme.Accent;
     }
 
     private uint GetEffectiveDeviceColor(string? deviceId)
     {
-        if (_deviceColorsForLight != Theme.IsLight)
+        if (_deviceColorsForLight != Theme.IsLight || _deviceColorsAccent != Theme.Accent)
             RebuildOutputDeviceColorCache();
         string? effective = string.IsNullOrWhiteSpace(deviceId) ? _defaultOutputDeviceId : deviceId;
         return effective != null && _deviceColors.TryGetValue(effective, out uint color) ? color : Theme.Accent;
@@ -351,7 +353,7 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
     public void RefreshAudioDevices()
     {
         if (_disposed || _hwnd == 0) return;
-        _outputDevices = _engine.GetOutputDevices();
+        _outputDevices = _engine.GetOutputDevicesCached();
         RebuildOutputDeviceColorCache();
         if (Win32.IsWindowVisible(_hwnd))
         {
@@ -1464,36 +1466,92 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
         float targetVol = session.IsMuted ? 0f : Math.Clamp(session.Volume, 0f, 1f);
         float dispVol = GetAnimatedVolume(sessionId, targetVol, isDraggingThis, _dragPreviewVolume);
 
+        var (trackBg, fillStart, fillEnd, thumbRgb, volStyle) =
+            Theme.ResolveVolumeBarColors(session.IsMuted, isDraggingThis);
+        bool mutedVisual = session.IsMuted && !isDraggingThis;
+
         float radius = SF(9);
-        _d2d.FillAndStrokeRoundedRect(x, y, barW, h, radius,
-            Theme.BgControl, 0.88f,
-            Theme.BlendRgb(Theme.BorderSubtle, deviceRgb, sliderHovT), 0.72f + 0.28f * sliderHovT, 1f);
-
         int muteW = Math.Min(barW / 2, S(28));
-        float fillW = dispVol <= 0.003f ? 0f : muteW + Math.Max(0, barW - muteW) * dispVol;
-        if (fillW > 2f)
+
+        if (volStyle == "minimal")
         {
-            uint fillStart = (session.IsMuted && !isDraggingThis) ? Theme.Red : Theme.BlendRgb(Theme.BgControl, deviceRgb, 0.65f);
-            uint fillEnd = (session.IsMuted && !isDraggingThis) ? Theme.Red : deviceRgb;
-            _d2d.PushClip(x, y, MathF.Min(barW, fillW), h);
-            _d2d.FillLinearGradientRoundedRect(x, y, barW, h, radius, fillStart, 0.92f, fillEnd, 0.96f);
-            _d2d.PopClip();
+            _d2d.FillAndStrokeRoundedRect(x, y, barW, h, radius,
+                trackBg, 0.32f,
+                Theme.BlendRgb(Theme.BorderSubtle, fillEnd, sliderHovT), 0.55f + 0.35f * sliderHovT, 1f);
+
+            int minTrackX = x + muteW + S(4);
+            int pctReserve = S(38);
+            int minTrackW = Math.Max(S(24), barW - muteW - pctReserve - S(8));
+            float trackH = SF(6);
+            float trackY = y + (h - trackH) * 0.5f;
+            float minFillW = Math.Max(0f, minTrackW * dispVol);
+
+            _d2d.FillRoundedRect(minTrackX, trackY, minTrackW, trackH, trackH * 0.5f, trackBg, 0.95f);
+            if (minFillW > 1.5f)
+                _d2d.FillRoundedRect(minTrackX, trackY, minFillW, trackH, trackH * 0.5f, fillEnd, 0.96f);
+
+            float knobSz = SF(11);
+            float knobX = Math.Clamp(minTrackX + minFillW - knobSz * 0.5f, minTrackX - knobSz * 0.25f, minTrackX + minTrackW - knobSz * 0.75f);
+            float knobY = y + (h - knobSz) * 0.5f;
+            _d2d.FillCircle(knobX, knobY, knobSz, thumbRgb);
+            _d2d.StrokeCircle(knobX, knobY, knobSz, mutedVisual ? Theme.Red : fillEnd, MathF.Max(1.1f, SF(1.2f)));
+
+            uint speakerCol = mutedVisual ? Theme.Red : Theme.TextPrimary;
+            if (muteHovT > 0.01f)
+                _d2d.FillRoundedRect(x + S(2), y + S(2), muteW - S(4), h - S(4), SF(6), Theme.TextPrimary, 0.14f * muteHovT);
+            _d2d.DrawSpeakerGlyph(x + (muteW - S(18)) * 0.5f, y + (h - S(18)) * 0.5f, S(18), mutedVisual, speakerCol, _dpi);
+
+            int minDispPct = (int)MathF.Round(dispVol * 100f);
+            _d2d.DrawText(Strings.FormatPercent(minDispPct), minTrackX + minTrackW + S(4), y, x + barW - S(8), y + h, 10, Win32.FW_SEMIBOLD,
+                mutedVisual ? Theme.Red : Theme.TextPrimary, _dpi, align: D2DRenderer.TextAlign.Right);
         }
-        uint speakerColor = session.IsMuted && !isDraggingThis
-            ? Theme.Red
-            : (dispVol > 0.14f && !Theme.IsLight ? 0xFFFFFFu : Theme.TextPrimary);
-        if (muteHovT > 0.01f)
-            _d2d.FillRoundedRect(x + S(2), y + S(2), muteW - S(4), h - S(4), SF(6), 0xFFFFFF, (Theme.IsLight ? 0.32f : 0.16f) * muteHovT);
+        else
+        {
+            _d2d.FillAndStrokeRoundedRect(x, y, barW, h, radius,
+                trackBg, 0.88f,
+                Theme.BlendRgb(Theme.BorderSubtle, fillEnd, sliderHovT), 0.72f + 0.28f * sliderHovT, 1f);
 
-        _d2d.DrawSpeakerGlyph(x + (muteW - S(18)) * 0.5f, y + (h - S(18)) * 0.5f, S(18), session.IsMuted && !isDraggingThis, speakerColor, _dpi);
+            float fillW = dispVol <= 0.003f ? 0f : muteW + Math.Max(0, barW - muteW) * dispVol;
+            if (fillW > 2f)
+            {
+                _d2d.PushClip(x, y, MathF.Min(barW, fillW), h);
+                if (volStyle == "solid")
+                    _d2d.FillRoundedRect(x, y, barW, h, radius, fillEnd, 0.94f);
+                else
+                    _d2d.FillLinearGradientRoundedRect(x, y, barW, h, radius, fillStart, 0.92f, fillEnd, 0.96f);
+                _d2d.PopClip();
 
-        int dispPct = (int)MathF.Round(dispVol * 100f);
-        string pctStr = Strings.FormatPercent(dispPct);
-        uint pctFg = session.IsMuted && !isDraggingThis
-            ? Theme.Red
-            : (dispVol > 0.80f && !Theme.IsLight ? 0xFFFFFFu : Theme.TextPrimary);
-        _d2d.DrawText(pctStr, x + muteW + S(4), y, x + barW - S(9), y + h, 10, Win32.FW_SEMIBOLD,
-            pctFg, _dpi, align: D2DRenderer.TextAlign.Right);
+                if ((volStyle == "custom" || volStyle == "solid" || Theme.Current.SliderThumb.HasValue) &&
+                    fillW > muteW + S(4))
+                {
+                    float thumbW = SF(3);
+                    float thumbH = MathF.Max(SF(8), h - S(8));
+                    float thumbX = Math.Clamp(x + fillW - thumbW - S(2), x + muteW, x + barW - thumbW - S(3));
+                    float thumbY = y + (h - thumbH) * 0.5f;
+                    _d2d.FillRoundedRect(thumbX, thumbY, thumbW, thumbH, thumbW * 0.5f, thumbRgb, 0.92f);
+                }
+            }
+
+            bool fillUnderSpeaker = fillW > muteW * 0.65f;
+            uint speakerBg = fillUnderSpeaker ? fillEnd : trackBg;
+            uint speakerColor = mutedVisual
+                ? Theme.Red
+                : (Theme.RelativeLuminance(speakerBg) >= 0.52f ? 0x111827u : 0xFFFFFFu);
+            if (muteHovT > 0.01f)
+                _d2d.FillRoundedRect(x + S(2), y + S(2), muteW - S(4), h - S(4), SF(6), 0xFFFFFF, (Theme.IsLight ? 0.32f : 0.16f) * muteHovT);
+
+            _d2d.DrawSpeakerGlyph(x + (muteW - S(18)) * 0.5f, y + (h - S(18)) * 0.5f, S(18), mutedVisual, speakerColor, _dpi);
+
+            int dispPct = (int)MathF.Round(dispVol * 100f);
+            string pctStr = Strings.FormatPercent(dispPct);
+            bool fillUnderText = fillW > barW - S(34);
+            uint pctBg = fillUnderText ? fillEnd : trackBg;
+            uint pctFg = mutedVisual
+                ? Theme.Red
+                : (Theme.RelativeLuminance(pctBg) >= 0.52f ? 0x111827u : 0xFFFFFFu);
+            _d2d.DrawText(pctStr, x + muteW + S(4), y, x + barW - S(9), y + h, 10, Win32.FW_SEMIBOLD,
+                pctFg, _dpi, align: D2DRenderer.TextAlign.Right);
+        }
 
         RegisterScrollableHit(
             new Win32.RECT { Left = x, Top = y, Right = x + muteW, Bottom = y + h },
@@ -1546,7 +1604,7 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
                         _drawerTargetSessionId = sessionId;
                         _drawerTargetAppName = appName;
                         _drawerTargetBrowserName = browserName;
-                        _outputDevices = _engine.GetOutputDevices();
+                        _outputDevices = _engine.GetOutputDevicesCached();
                         RebuildOutputDeviceColorCache();
                         OpenOrToggleDrawer(FlyoutDrawer.AppOutputDevice);
                     }
@@ -1627,9 +1685,9 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
                     () =>
                     {
                         _engine.SelectOutputDevice(capturedDev.Id, capturedDev.Name);
-                        OpenOrToggleDrawer(FlyoutDrawer.None);
-                        _outputDevices = _engine.GetOutputDevices();
+                        _outputDevices = _engine.GetOutputDevicesCached();
                         RebuildOutputDeviceColorCache();
+                        OpenOrToggleDrawer(FlyoutDrawer.None);
                     }));
 
                 ry += rowH + rowGap;
@@ -1847,7 +1905,7 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
             {
                 if (_openDrawer != FlyoutDrawer.AudioDevices)
                 {
-                    _outputDevices = _engine.GetOutputDevices();
+                    _outputDevices = _engine.GetOutputDevicesCached();
                     RebuildOutputDeviceColorCache();
                 }
                 OpenOrToggleDrawer(FlyoutDrawer.AudioDevices);

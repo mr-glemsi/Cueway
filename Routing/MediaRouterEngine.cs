@@ -67,6 +67,8 @@ internal sealed class MediaRouterEngine : IDisposable
     private readonly Dictionary<string, (float OriginalVolume, SessionSource Source)> _sleepFadedSessions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string?> _sessionOutputDeviceIds = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (string? DeviceId, long UntilTick)> _optimisticOutputDevices = new(StringComparer.Ordinal);
+    private long _appOutputSwitchSeq;
+    private readonly Dictionary<string, long> _sessionOutputSwitchSeq = new(StringComparer.Ordinal);
     private long _evalGeneration;
     private long _lastCommittedEvalGen;
 
@@ -1320,6 +1322,8 @@ internal sealed class MediaRouterEngine : IDisposable
                             _autoPausedBy.Remove(target.SessionId);
                         }
                         ok = await _sessionManager.PauseAsync(target.SessionId);
+                        if (ok)
+                            ApplyOptimisticPlaybackToSnapshot(target.SessionId, false);
                         actionText = Strings.OsdActionPaused;
                     }
                     else
@@ -1364,13 +1368,25 @@ internal sealed class MediaRouterEngine : IDisposable
                         }
 
                         ok = await _sessionManager.PlayAsync(target.SessionId);
+                        if (ok)
+                            ApplyOptimisticPlaybackToSnapshot(target.SessionId, true);
                         actionText = Strings.OsdActionPlaying;
                     }
                 }
                 else
                 {
-                    ok = await _sessionManager.TogglePlayPauseAsync(target.SessionId);
-                    actionText = target.IsPlaying ? Strings.OsdActionPaused : Strings.OsdActionPlaying;
+                    var (toggledOk, nextPlaying) = await _sessionManager.TogglePlaybackStateAsync(target.SessionId);
+                    if (toggledOk && !nextPlaying)
+                    {
+                        lock (_lock)
+                        {
+                            _autoPausedBy.Remove(target.SessionId);
+                        }
+                    }
+                    if (toggledOk)
+                        ApplyOptimisticPlaybackToSnapshot(target.SessionId, nextPlaying);
+                    ok = toggledOk;
+                    actionText = nextPlaying ? Strings.OsdActionPlaying : Strings.OsdActionPaused;
                 }
                 break;
 
@@ -1405,6 +1421,72 @@ internal sealed class MediaRouterEngine : IDisposable
         }
     }
 
+    private void ApplyOptimisticPlaybackToSnapshot(string sessionId, bool isPlaying)
+    {
+        RouterStateSnapshot? nextSnap = null;
+        lock (_lock)
+        {
+            var curList = _snapshot.Sessions;
+            int idx = curList.FindIndex(s => string.Equals(s.SessionId, sessionId, StringComparison.Ordinal));
+            if (idx < 0)
+                return;
+
+            var cur = curList[idx];
+            bool eff = isPlaying && !cur.IsMuted && cur.Volume > 0.005f;
+            var updated = new MediaSessionInfo
+            {
+                SessionId = cur.SessionId,
+                AppKey = cur.AppKey,
+                SiteKey = cur.SiteKey,
+                DisplayName = cur.DisplayName,
+                ExePath = cur.ExePath,
+                ProcessIds = cur.ProcessIds,
+                Title = cur.Title,
+                Artist = cur.Artist,
+                IsPlaying = isPlaying,
+                IsEffectivelyPlaying = eff,
+                IsBrowser = cur.IsBrowser,
+                IsVideoLikely = cur.IsVideoLikely,
+                IsMuted = cur.IsMuted,
+                Volume = cur.Volume,
+                Source = cur.Source,
+                IsPassiveTab = cur.IsPassiveTab
+            };
+
+            var nextList = new List<MediaSessionInfo>(curList);
+            nextList[idx] = updated;
+
+            var nowPlayingList = new List<MediaSessionInfo>(nextList.Count);
+            foreach (var s in nextList)
+            {
+                if (!s.IsPassiveTab && s.IsEffectivelyPlaying)
+                    nowPlayingList.Add(s);
+            }
+
+            long gen = Interlocked.Increment(ref _evalGeneration);
+            _lastCommittedEvalGen = gen;
+
+            nextSnap = new RouterStateSnapshot
+            {
+                ActiveTarget = _snapshot.ActiveTarget != null && string.Equals(_snapshot.ActiveTarget.SessionId, sessionId, StringComparison.Ordinal)
+                    ? updated : _snapshot.ActiveTarget,
+                NowPlayingTarget = _snapshot.NowPlayingTarget != null && string.Equals(_snapshot.NowPlayingTarget.SessionId, sessionId, StringComparison.Ordinal)
+                    ? updated : _snapshot.NowPlayingTarget,
+                NowPlayingSessions = nowPlayingList,
+                IsNowPlayingClosed = _snapshot.IsNowPlayingClosed,
+                SecondaryTarget = _snapshot.SecondaryTarget != null && string.Equals(_snapshot.SecondaryTarget.SessionId, sessionId, StringComparison.Ordinal)
+                    ? updated : _snapshot.SecondaryTarget,
+                Sessions = nextList,
+                IsManualLock = _snapshot.IsManualLock,
+                GameGuardActive = _snapshot.GameGuardActive
+            };
+            _snapshot = nextSnap;
+        }
+
+        if (nextSnap != null)
+            StateChanged?.Invoke(nextSnap);
+    }
+
     public async Task DispatchMediaActionToSessionAsync(string sessionId, MediaActionKind action)
     {
         var snap = GetSnapshot();
@@ -1419,22 +1501,18 @@ internal sealed class MediaRouterEngine : IDisposable
         switch (action)
         {
             case MediaActionKind.PlayPause:
-                bool? livePlaying = _sessionManager.TryGetLiveIsPlaying(target.SessionId);
-                bool isPlaying = livePlaying ?? (target.IsPlaying || target.IsEffectivelyPlaying);
-                if (isPlaying)
+                var (toggledOk, nextPlaying) = await _sessionManager.TogglePlaybackStateAsync(target.SessionId);
+                if (toggledOk && !nextPlaying)
                 {
                     lock (_lock)
                     {
                         _autoPausedBy.Remove(target.SessionId);
                     }
-                    ok = await _sessionManager.PauseAsync(target.SessionId);
-                    actionText = Strings.OsdActionPaused;
                 }
-                else
-                {
-                    ok = await _sessionManager.PlayAsync(target.SessionId);
-                    actionText = Strings.OsdActionPlaying;
-                }
+                if (toggledOk)
+                    ApplyOptimisticPlaybackToSnapshot(target.SessionId, nextPlaying);
+                ok = toggledOk;
+                actionText = nextPlaying ? Strings.OsdActionPlaying : Strings.OsdActionPaused;
                 break;
 
             case MediaActionKind.Next:
@@ -1460,6 +1538,49 @@ internal sealed class MediaRouterEngine : IDisposable
 
         if (ok)
         {
+            string mediaLine = string.IsNullOrWhiteSpace(target.Title)
+                ? actionText
+                : $"{actionText} • {target.FormattedMediaTitle}";
+            NotifyOsd(target.DisplayName, mediaLine, target.ExePath, appKey: target.AppKey);
+        }
+    }
+
+    public async Task DispatchSeekHotkeyAsync(bool forward)
+    {
+        var snap = GetSnapshot();
+        MediaSessionInfo? target = null;
+
+        if (snap.IsManualLock &&
+            snap.ActiveTarget != null &&
+            !snap.ActiveTarget.IsPassiveTab &&
+            snap.ActiveTarget.IsEffectivelyPlaying)
+        {
+            target = snap.ActiveTarget;
+        }
+        else if (snap.NowPlayingSessions.Count > 0)
+        {
+            target = snap.NowPlayingSessions[0];
+        }
+        else
+        {
+            target = snap.Sessions.Find(s => !s.IsPassiveTab && s.IsPlaying);
+        }
+
+        if (target == null && snap.NowPlayingTarget != null && !snap.IsNowPlayingClosed)
+            target = snap.NowPlayingTarget;
+
+        target ??= snap.ActiveTarget;
+        if (target == null)
+            return;
+
+        var settings = _stateStore.GetSettingsSnapshot();
+        int delta = forward ? settings.SeekSeconds : -settings.SeekSeconds;
+        bool ok = await _sessionManager.SeekAsync(target.SessionId, delta).ConfigureAwait(false);
+        if (ok)
+        {
+            string actionText = forward
+                ? Strings.OsdSeekForward(settings.SeekSeconds)
+                : Strings.OsdSeekBackward(settings.SeekSeconds);
             string mediaLine = string.IsNullOrWhiteSpace(target.Title)
                 ? actionText
                 : $"{actionText} • {target.FormattedMediaTitle}";
@@ -1494,7 +1615,7 @@ internal sealed class MediaRouterEngine : IDisposable
 
     private async Task AdjustTargetVolumeInternalAsync(MediaSessionInfo target, float delta)
     {
-        int? pct = await _sessionManager.AdjustSessionVolumeAsync(target.SessionId, delta).ConfigureAwait(false);
+        int? pct = await _sessionManager.AdjustSessionVolumeAsync(target.SessionId, delta, isUserAction: true).ConfigureAwait(false);
         if (pct.HasValue)
         {
             if (pct.Value >= 1 &&
@@ -1515,7 +1636,7 @@ internal sealed class MediaRouterEngine : IDisposable
             _micDucked.Remove(sessionId);
             BumpRampVersionLocked(sessionId);
         }
-        int? pct = await _sessionManager.SetSessionVolumeAsync(sessionId, level).ConfigureAwait(false);
+        int? pct = await _sessionManager.SetSessionVolumeAsync(sessionId, level, isUserAction: true).ConfigureAwait(false);
         if (commitMemory && pct.HasValue && pct.Value >= 1 &&
             _stateStore.GetSettingsSnapshot().RememberSiteVolumeEnabled)
         {
@@ -1534,7 +1655,7 @@ internal sealed class MediaRouterEngine : IDisposable
 
     public bool SelectOutputDevice(string deviceId, string? displayName = null)
     {
-        bool ok = _audioService.SetDefaultOutputDevice(deviceId);
+        bool ok = _audioService.SelectDefaultOutputDeviceOptimistic(deviceId);
         if (ok && !string.IsNullOrWhiteSpace(displayName))
         {
             NotifyOsd(Strings.OsdAudioDeviceTitle, displayName, null);
@@ -1565,19 +1686,20 @@ internal sealed class MediaRouterEngine : IDisposable
     {
         var snap = GetSnapshot();
         var session = snap.Sessions.Find(s => string.Equals(s.SessionId, sessionId, StringComparison.Ordinal));
-        if (session == null || session.ProcessIds.Length == 0)
+        if (session == null || session.ProcessIds.Length == 0 || !_audioService.IsPerAppAudioRoutingSupported())
             return false;
 
         string? normalizedId = string.IsNullOrWhiteSpace(deviceId) ? null : deviceId.Trim();
         if (string.Equals(GetSessionOutputDeviceId(sessionId), normalizedId, StringComparison.OrdinalIgnoreCase))
             return true;
 
-        if (!_audioService.SetAppOutputDevice(session.ProcessIds, normalizedId))
-            return false;
-
-        var changedPids = new HashSet<int>(session.ProcessIds);
+        int[] pidsCopy = [.. session.ProcessIds];
+        var changedPids = new HashSet<int>(pidsCopy);
+        var rollbackEntries = new List<(string SessionId, string? PrevDeviceId)>();
         RouterStateSnapshot updatedSnap;
-        long optUntil = Environment.TickCount64 + 1500;
+        long optUntil = Environment.TickCount64 + 2500;
+        long seq = Interlocked.Increment(ref _appOutputSwitchSeq);
+
         lock (_lock)
         {
             foreach (var s in _snapshot.Sessions)
@@ -1586,8 +1708,11 @@ internal sealed class MediaRouterEngine : IDisposable
                 {
                     if (changedPids.Contains(p))
                     {
+                        _sessionOutputDeviceIds.TryGetValue(s.SessionId, out string? prevDevId);
+                        rollbackEntries.Add((s.SessionId, prevDevId));
                         _sessionOutputDeviceIds[s.SessionId] = normalizedId;
                         _optimisticOutputDevices[s.SessionId] = (normalizedId, optUntil);
+                        _sessionOutputSwitchSeq[s.SessionId] = seq;
                         break;
                     }
                 }
@@ -1596,8 +1721,55 @@ internal sealed class MediaRouterEngine : IDisposable
         }
 
         StateChanged?.Invoke(updatedSnap);
-        _ = _sessionManager.RefreshAsync();
         NotifyOsd(session.DisplayName, deviceName ?? Strings.AudioDeviceSystemDefault, session.ExePath, appKey: session.AppKey);
+
+        _ = Task.Run(() =>
+        {
+            bool stillCurrent;
+            lock (_lock)
+            {
+                stillCurrent = rollbackEntries.Count == 0;
+                foreach (var (sid, _) in rollbackEntries)
+                {
+                    if (_sessionOutputSwitchSeq.TryGetValue(sid, out long curSeq) && curSeq == seq)
+                    {
+                        stillCurrent = true;
+                        break;
+                    }
+                }
+            }
+            if (!stillCurrent)
+                return;
+
+            bool ok = _audioService.SetAppOutputDevice(pidsCopy, normalizedId);
+            if (ok)
+            {
+                _ = _sessionManager.RefreshAsync();
+                return;
+            }
+
+            RouterStateSnapshot? rollbackSnap = null;
+            lock (_lock)
+            {
+                bool rolledBack = false;
+                foreach (var (sid, prevDevId) in rollbackEntries)
+                {
+                    if (_sessionOutputSwitchSeq.TryGetValue(sid, out long curSeq) && curSeq == seq)
+                    {
+                        _sessionOutputDeviceIds[sid] = prevDevId;
+                        _optimisticOutputDevices.Remove(sid);
+                        rolledBack = true;
+                    }
+                }
+                if (rolledBack)
+                    rollbackSnap = _snapshot;
+            }
+
+            if (rollbackSnap != null)
+                StateChanged?.Invoke(rollbackSnap);
+            _ = _sessionManager.RefreshAsync();
+        });
+
         return true;
     }
 

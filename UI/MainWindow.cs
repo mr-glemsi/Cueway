@@ -33,8 +33,9 @@ internal sealed unsafe class MainWindow : IDisposable
         Control = 0,
         Apps = 1,
         AudioRules = 2,
-        Hotkeys = 3,
-        Settings = 4
+        Themes = 3,
+        Hotkeys = 4,
+        Settings = 5
     }
 
     private enum DropdownKind
@@ -123,6 +124,7 @@ internal sealed unsafe class MainWindow : IDisposable
     private Dictionary<string, uint> _deviceColors = new(StringComparer.OrdinalIgnoreCase);
     private string? _defaultOutputDeviceId;
     private bool _deviceColorsForLight;
+    private uint _deviceColorsAccent;
     private string? _statusBanner;
     private bool _statusBannerIsError;
     private long _statusBannerUntilTick;
@@ -255,16 +257,18 @@ internal sealed unsafe class MainWindow : IDisposable
     {
         _outputDevices = fresh ? _engine.GetOutputDevices() : _engine.GetOutputDevicesCached();
         _defaultOutputDeviceId = AudioDeviceColors.GetDefaultDeviceId(_outputDevices);
-        _deviceColors = AudioDeviceColors.BuildDeviceColorMap(_outputDevices, Theme.IsLight);
+        _deviceColors = AudioDeviceColors.BuildDeviceColorMap(_outputDevices, Theme.IsLight, Theme.Accent);
         _deviceColorsForLight = Theme.IsLight;
+        _deviceColorsAccent = Theme.Accent;
     }
 
     private uint GetEffectiveDeviceColor(string? deviceId)
     {
-        if (_deviceColorsForLight != Theme.IsLight)
+        if (_deviceColorsForLight != Theme.IsLight || _deviceColorsAccent != Theme.Accent)
         {
-            _deviceColors = AudioDeviceColors.BuildDeviceColorMap(_outputDevices, Theme.IsLight);
+            _deviceColors = AudioDeviceColors.BuildDeviceColorMap(_outputDevices, Theme.IsLight, Theme.Accent);
             _deviceColorsForLight = Theme.IsLight;
+            _deviceColorsAccent = Theme.Accent;
         }
         string? effective = string.IsNullOrWhiteSpace(deviceId) ? _defaultOutputDeviceId : deviceId;
         return effective != null && _deviceColors.TryGetValue(effective, out uint color) ? color : Theme.Accent;
@@ -309,7 +313,7 @@ internal sealed unsafe class MainWindow : IDisposable
 
     public void RefreshOutputDevices()
     {
-        RefreshOutputDevicesCache(fresh: true);
+        RefreshOutputDevicesCache(fresh: false);
         if (_openDropdown == DropdownKind.SessionOutputDevice)
         {
             _openDropdownOutputDevices = _outputDevices;
@@ -399,7 +403,7 @@ internal sealed unsafe class MainWindow : IDisposable
             var wc = new Win32.WNDCLASSEXW
             {
                 cbSize = (uint)sizeof(Win32.WNDCLASSEXW),
-                style = Win32.CS_HREDRAW | Win32.CS_VREDRAW | Win32.CS_DBLCLKS,
+                style = Win32.CS_HREDRAW | Win32.CS_VREDRAW,
                 lpfnWndProc = &WndProc,
                 hInstance = hInst,
                 hCursor = _cursorArrow,
@@ -605,6 +609,8 @@ internal sealed unsafe class MainWindow : IDisposable
             CloseOpenDropdown();
             _showWhatsNew = true;
             _whatsNewOpenMs = _settings.ReducedAnimations ? 0 : -1.0;
+            _stateStore.UpdateSettings(s => s.LastSeenVersion = curVer);
+            _settings = _stateStore.GetSettingsSnapshot();
         }
         if (Win32.IsIconic(_hwnd))
             Win32.ShowWindow(_hwnd, Win32.SW_RESTORE);
@@ -1069,15 +1075,19 @@ internal sealed unsafe class MainWindow : IDisposable
             if (topChanged)
                 ApplyAlwaysOnTop(_settings.AlwaysOnTop);
             SyncDwmThemeIfNeeded();
-            if (themeChanged)
+            if (themeChanged || _deviceColorsAccent != Theme.Accent)
             {
-                _deviceColors = AudioDeviceColors.BuildDeviceColorMap(_outputDevices, Theme.IsLight);
+                _deviceColors = AudioDeviceColors.BuildDeviceColorMap(_outputDevices, Theme.IsLight, Theme.Accent);
                 _deviceColorsForLight = Theme.IsLight;
-                _iconRenderer.InvalidateThemeDependentIcons();
-                _d2d.ClearIconCache();
-                _iconRenderer.FlushRetiredIcons();
-                _guideWindow?.RefreshLocalizationAndTheme();
-                _themeEditorWindow?.RefreshLocalizationAndTheme();
+                _deviceColorsAccent = Theme.Accent;
+                if (themeChanged)
+                {
+                    _iconRenderer.InvalidateThemeDependentIcons();
+                    _d2d.ClearIconCache();
+                    _iconRenderer.FlushRetiredIcons();
+                    _guideWindow?.RefreshLocalizationAndTheme();
+                    _themeEditorWindow?.RefreshLocalizationAndTheme();
+                }
             }
             if (langChanged && _hwnd != 0)
             {
@@ -1342,6 +1352,7 @@ internal sealed unsafe class MainWindow : IDisposable
                     }
                     return 0;
 
+                case Win32.WM_LBUTTONDBLCLK:
                 case Win32.WM_LBUTTONDOWN:
                     if (inst.HandleLeftButtonDown(lParam))
                         return 0;
@@ -1799,39 +1810,41 @@ internal sealed unsafe class MainWindow : IDisposable
             rightEdge = ggX - S(8);
         }
 
-        // Center 5-Tab Segmented Navigation Pill Bar
+        // Center 6-Tab Segmented Navigation Pill Bar
         ReadOnlySpan<(TabKind Kind, string Id, string Label)> tabs =
         [
             (TabKind.Control, "tab_ctrl", Strings.TabControl),
             (TabKind.Apps, "tab_apps", Strings.TabApps),
             (TabKind.AudioRules, "tab_rules", Strings.TabAudioRules),
+            (TabKind.Themes, "tab_themes", Strings.TabThemes),
             (TabKind.Hotkeys, "tab_keys", Strings.TabHotkeys),
             (TabKind.Settings, "tab_set", Strings.TabSettings)
         ];
 
-        Span<int> tabWidths = stackalloc int[5];
+        const int tabCount = 6;
+        Span<int> tabWidths = stackalloc int[tabCount];
         int totalTabsInnerW = 0;
-        for (int i = 0; i < 5; i++)
+        for (int i = 0; i < tabCount; i++)
         {
-            tabWidths[i] = Math.Clamp(_d2d.MeasureTextWidth(tabs[i].Label, 11, Win32.FW_SEMIBOLD, _dpi) + S(22), S(62), S(142));
+            tabWidths[i] = Math.Clamp(_d2d.MeasureTextWidth(tabs[i].Label, 11, Win32.FW_SEMIBOLD, _dpi) + S(20), S(56), S(132));
             totalTabsInnerW += tabWidths[i];
         }
 
         int pillPad = S(3);
         int tabGap = S(2);
-        int navW = totalTabsInnerW + tabGap * 4 + pillPad * 2;
+        int navW = totalTabsInnerW + tabGap * (tabCount - 1) + pillPad * 2;
         int minNavX = titleX + S(82);
         int maxNavRight = rightEdge - S(4);
         if (minNavX + navW > maxNavRight && maxNavRight > minNavX + S(220))
         {
-            float scale = (float)(maxNavRight - minNavX - pillPad * 2 - tabGap * 4) / Math.Max(1, totalTabsInnerW);
+            float scale = (float)(maxNavRight - minNavX - pillPad * 2 - tabGap * (tabCount - 1)) / Math.Max(1, totalTabsInnerW);
             totalTabsInnerW = 0;
-            for (int i = 0; i < 5; i++)
+            for (int i = 0; i < tabCount; i++)
             {
-                tabWidths[i] = Math.Max(S(46), (int)MathF.Floor(tabWidths[i] * scale));
+                tabWidths[i] = Math.Max(S(44), (int)MathF.Floor(tabWidths[i] * scale));
                 totalTabsInnerW += tabWidths[i];
             }
-            navW = totalTabsInnerW + tabGap * 4 + pillPad * 2;
+            navW = totalTabsInnerW + tabGap * (tabCount - 1) + pillPad * 2;
         }
 
         int navX = Math.Clamp((w - navW) / 2, minNavX, Math.Max(minNavX, maxNavRight - navW));
@@ -1848,8 +1861,8 @@ internal sealed unsafe class MainWindow : IDisposable
         float targetPillX = curX;
         float targetPillW = tabWidths[0];
 
-        Span<int> tabXs = stackalloc int[5];
-        for (int i = 0; i < 5; i++)
+        Span<int> tabXs = stackalloc int[tabCount];
+        for (int i = 0; i < tabCount; i++)
         {
             tabXs[i] = curX;
             if (i == activeIdx)
@@ -1882,7 +1895,7 @@ internal sealed unsafe class MainWindow : IDisposable
         _d2d.FillLinearGradientRoundedRect(_navCurX, btnY, _navCurW, btnH, SF(8),
             Theme.Accent, 1f, Theme.AccentHover, 1f);
 
-        for (int i = 0; i < 5; i++)
+        for (int i = 0; i < tabCount; i++)
         {
             var t = tabs[i];
             int bx = tabXs[i];
@@ -2068,7 +2081,9 @@ internal sealed unsafe class MainWindow : IDisposable
             return;
         }
 
-        RefreshOutputDevicesCache(fresh: true);
+        RefreshOutputDevicesCache(fresh: false);
+        if (_outputDevices.Count == 0)
+            RefreshOutputDevicesCache(fresh: true);
         if (_outputDevices.Count == 0)
             return;
 
@@ -2264,6 +2279,7 @@ internal sealed unsafe class MainWindow : IDisposable
             TabKind.Control => DrawControlTab(padX, y, contentW, headerH, nowMs),
             TabKind.Apps => DrawAppsTab(padX, y, contentW, headerH, nowMs),
             TabKind.AudioRules => DrawAudioRulesTab(padX, y, contentW, headerH),
+            TabKind.Themes => DrawThemesTab(padX, y, contentW, headerH),
             TabKind.Hotkeys => DrawHotkeysTab(padX, y, contentW, headerH),
             _ => DrawSettingsTab(padX, y, contentW, headerH)
         };
@@ -2511,10 +2527,8 @@ internal sealed unsafe class MainWindow : IDisposable
                     focusId,
                     () => _ = _engine.FocusSessionAsync(captured.SessionId));
 
-                string? devId = _engine.GetSessionOutputDeviceId(s.SessionId);
-                uint devCol = GetEffectiveDeviceColor(devId);
                 DrawControlCenterVolumeBar($"multi_vol_{s.SessionId}", s.SessionId, s.Volume, s.IsMuted,
-                    cx + pad, y + S(66), cw - pad * 2, S(28), devCol, headerH);
+                    cx + pad, y + S(66), cw - pad * 2, S(28), headerH);
             }
         }
 
@@ -2883,7 +2897,7 @@ internal sealed unsafe class MainWindow : IDisposable
                 () => _ = _engine.DispatchMediaActionToSessionAsync(captured.SessionId, MediaActionKind.PlayPause));
 
             DrawControlCenterVolumeBar(volPrefix, session.SessionId, session.Volume, session.IsMuted,
-                volX, botY, volW, smallSz, devColor, headerH);
+                volX, botY, volW, smallSz, headerH);
 
             if (showOutBtn)
             {
@@ -2910,9 +2924,101 @@ internal sealed unsafe class MainWindow : IDisposable
         }
     }
 
+    private void DrawVolumeBarVisual(
+        int x, int y, int w, int h,
+        float dispVol, bool isMuted, bool isDragging,
+        float sliderHovT, float muteHovT)
+    {
+        var (trackBg, fillStart, fillEnd, thumbRgb, volStyle) =
+            Theme.ResolveVolumeBarColors(isMuted, isDragging);
+
+        bool mutedVisual = isMuted && !isDragging;
+        int muteW = Math.Min(w / 2, S(28));
+        float radius = SF(9);
+
+        if (volStyle == "minimal")
+        {
+            _d2d.FillAndStrokeRoundedRect(x, y, w, h, radius,
+                trackBg, 0.32f,
+                Theme.BlendRgb(Theme.BorderSubtle, fillEnd, sliderHovT), 0.55f + 0.35f * sliderHovT, 1f);
+
+            int trackX = x + muteW + S(4);
+            int pctReserve = S(42);
+            int trackW = Math.Max(S(24), w - muteW - pctReserve - S(8));
+            float trackH = SF(6);
+            float trackY = y + (h - trackH) * 0.5f;
+            float fillW = Math.Max(0f, trackW * dispVol);
+
+            _d2d.FillRoundedRect(trackX, trackY, trackW, trackH, trackH * 0.5f, trackBg, 0.95f);
+            if (fillW > 1.5f)
+                _d2d.FillRoundedRect(trackX, trackY, fillW, trackH, trackH * 0.5f, fillEnd, 0.96f);
+
+            float knobSz = SF(12);
+            float knobX = Math.Clamp(trackX + fillW - knobSz * 0.5f, trackX - knobSz * 0.25f, trackX + trackW - knobSz * 0.75f);
+            float knobY = y + (h - knobSz) * 0.5f;
+            _d2d.FillCircle(knobX, knobY, knobSz, thumbRgb);
+            _d2d.StrokeCircle(knobX, knobY, knobSz, mutedVisual ? Theme.Red : fillEnd, MathF.Max(1.2f, SF(1.3f)));
+
+            uint speakerCol = mutedVisual ? Theme.Red : Theme.TextPrimary;
+            if (muteHovT > 0.01f)
+                _d2d.FillRoundedRect(x + S(2), y + S(2), muteW - S(4), h - S(4), SF(6), Theme.TextPrimary, 0.14f * muteHovT);
+            _d2d.DrawSpeakerGlyph(x + (muteW - S(20)) * 0.5f, y + (h - S(20)) * 0.5f, S(20), mutedVisual, speakerCol, _dpi);
+
+            int dispPct = (int)MathF.Round(dispVol * 100f);
+            _d2d.DrawText(Strings.FormatPercent(dispPct), trackX + trackW + S(4), y, x + w - S(8), y + h, 11, Win32.FW_SEMIBOLD,
+                mutedVisual ? Theme.Red : Theme.TextPrimary, _dpi, align: D2DRenderer.TextAlign.Right);
+            return;
+        }
+
+        _d2d.FillAndStrokeRoundedRect(x, y, w, h, radius,
+            trackBg, 0.88f,
+            Theme.BlendRgb(Theme.BorderSubtle, fillEnd, sliderHovT), 0.70f + 0.30f * sliderHovT, 1f);
+
+        float barFillW = dispVol <= 0.003f ? 0f : muteW + Math.Max(0, w - muteW) * dispVol;
+        if (barFillW > 2f)
+        {
+            _d2d.PushClip(x, y, MathF.Min(w, barFillW), h);
+            if (volStyle == "solid")
+                _d2d.FillRoundedRect(x, y, w, h, radius, fillEnd, 0.94f);
+            else
+                _d2d.FillLinearGradientRoundedRect(x, y, w, h, radius, fillStart, 0.92f, fillEnd, 0.96f);
+            _d2d.PopClip();
+
+            if ((volStyle == "custom" || volStyle == "solid" || Theme.Current.SliderThumb.HasValue) &&
+                barFillW > muteW + S(4))
+            {
+                float thumbW = SF(3);
+                float thumbH = MathF.Max(SF(8), h - S(8));
+                float thumbX = Math.Clamp(x + barFillW - thumbW - S(2), x + muteW, x + w - thumbW - S(3));
+                float thumbY = y + (h - thumbH) * 0.5f;
+                _d2d.FillRoundedRect(thumbX, thumbY, thumbW, thumbH, thumbW * 0.5f, thumbRgb, 0.92f);
+            }
+        }
+
+        bool fillUnderSpeaker = barFillW > muteW * 0.65f;
+        uint speakerBg = fillUnderSpeaker ? fillEnd : trackBg;
+        uint speakerColor = mutedVisual
+            ? Theme.Red
+            : (Theme.RelativeLuminance(speakerBg) >= 0.52f ? 0x111827u : 0xFFFFFFu);
+        if (muteHovT > 0.01f)
+            _d2d.FillRoundedRect(x + S(2), y + S(2), muteW - S(4), h - S(4), SF(6), 0xFFFFFF, (Theme.IsLight ? 0.32f : 0.16f) * muteHovT);
+
+        _d2d.DrawSpeakerGlyph(x + (muteW - S(20)) * 0.5f, y + (h - S(20)) * 0.5f, S(20), mutedVisual, speakerColor, _dpi);
+
+        int pctVal = (int)MathF.Round(dispVol * 100f);
+        string pctText = Strings.FormatPercent(pctVal);
+        bool fillUnderText = barFillW > w - S(34);
+        uint pctBg = fillUnderText ? fillEnd : trackBg;
+        uint pctFg = mutedVisual
+            ? Theme.Red
+            : (Theme.RelativeLuminance(pctBg) >= 0.52f ? 0x111827u : 0xFFFFFFu);
+        _d2d.DrawText(pctText, x + muteW + S(4), y, x + w - S(9), y + h, 11, Win32.FW_SEMIBOLD,
+            pctFg, _dpi, align: D2DRenderer.TextAlign.Right);
+    }
+
     private void DrawControlCenterVolumeBar(
         string idPrefix, string sessionId, float volume, bool isMuted,
-        int x, int y, int w, int h, uint deviceRgb, int headerH)
+        int x, int y, int w, int h, int headerH)
     {
         string sliderId = $"{idPrefix}_slider";
         string muteId = $"{idPrefix}_mute";
@@ -2923,40 +3029,9 @@ internal sealed unsafe class MainWindow : IDisposable
         float targetVol = isMuted ? 0f : Math.Clamp(volume, 0f, 1f);
         float dispVol = GetAnimatedVolume(sessionId, targetVol, isDraggingThis, _dragPreviewVolume);
 
-        float radius = SF(9);
-        _d2d.FillAndStrokeRoundedRect(x, y, w, h, radius,
-            Theme.BgControl, 0.85f,
-            Theme.BlendRgb(Theme.BorderSubtle, deviceRgb, sliderHovT), 0.70f + 0.30f * sliderHovT, 1f);
+        DrawVolumeBarVisual(x, y, w, h, dispVol, isMuted, isDraggingThis, sliderHovT, muteHovT);
 
-        // Mute button hit region on left 28px of the bar
         int muteW = Math.Min(w / 2, S(28));
-
-        // Filled bar clipped smoothly inside the rounded track aligned to slider thumb [x+muteW .. x+w]
-        float fillW = dispVol <= 0.003f ? 0f : muteW + Math.Max(0, w - muteW) * dispVol;
-        if (fillW > 2f)
-        {
-            uint fillStart = (isMuted && !isDraggingThis) ? Theme.Red : Theme.BlendRgb(Theme.BgControl, deviceRgb, 0.65f);
-            uint fillEnd = (isMuted && !isDraggingThis) ? Theme.Red : deviceRgb;
-            _d2d.PushClip(x, y, MathF.Min(w, fillW), h);
-            _d2d.FillLinearGradientRoundedRect(x, y, w, h, radius, fillStart, 0.92f, fillEnd, 0.95f);
-            _d2d.PopClip();
-        }
-        uint speakerColor = isMuted && !isDraggingThis
-            ? Theme.Red
-            : (dispVol > 0.14f && !Theme.IsLight ? 0xFFFFFFu : Theme.TextPrimary);
-        if (muteHovT > 0.01f)
-            _d2d.FillRoundedRect(x + S(2), y + S(2), muteW - S(4), h - S(4), SF(6), 0xFFFFFF, (Theme.IsLight ? 0.32f : 0.16f) * muteHovT);
-
-        _d2d.DrawSpeakerGlyph(x + (muteW - S(20)) * 0.5f, y + (h - S(20)) * 0.5f, S(20), isMuted && !isDraggingThis, speakerColor, _dpi);
-
-        int dispPct = (int)MathF.Round(dispVol * 100f);
-        string pctStr = Strings.FormatPercent(dispPct);
-        uint pctFg = isMuted && !isDraggingThis
-            ? Theme.Red
-            : (dispVol > 0.82f && !Theme.IsLight ? 0xFFFFFFu : Theme.TextPrimary);
-        _d2d.DrawText(pctStr, x + muteW + S(4), y, x + w - S(9), y + h, 11, Win32.FW_SEMIBOLD,
-            pctFg, _dpi, align: D2DRenderer.TextAlign.Right);
-
         if (y + h > headerH)
         {
             RegisterScrollableHit(
@@ -3333,23 +3408,37 @@ internal sealed unsafe class MainWindow : IDisposable
             Strings.SetAutoDuckTitle, Strings.SetAutoDuckSub,
             _settings.AutoDuckingEnabled,
             () => _stateStore.UpdateSettings(s => s.AutoDuckingEnabled = !s.AutoDuckingEnabled));
+        int duckParentBottom = y;
         y += S(8);
 
-        y = DrawToggleSettingRow(x, y, w, headerH, "set_mic_duck",
+        int duckIndent = S(22);
+        int duckSubX = x + duckIndent;
+        int duckSubW = Math.Max(S(200), w - duckIndent);
+        int guideX = x + S(10);
+
+        int micTop = y;
+        y = DrawToggleSettingRow(duckSubX, y, duckSubW, headerH, "set_mic_duck",
             Strings.SetMicDuckTitle, Strings.SetMicDuckSub,
             _settings.MicDuckingEnabled,
             () => _stateStore.UpdateSettings(s => s.MicDuckingEnabled = !s.MicDuckingEnabled));
+        int lastChildMidY = micTop + (y - micTop) / 2;
+        _d2d.DrawLine(guideX, lastChildMidY, duckSubX - S(4), lastChildMidY, Theme.BorderStrong, MathF.Max(1f, SF(1.1f)), 0.65f);
         y += S(8);
 
         if (_settings.AutoDuckingEnabled || _settings.MicDuckingEnabled)
         {
-            y = DrawStepperSettingRow(x, y, w, headerH, "set_duck_vol",
+            int volTop = y;
+            y = DrawStepperSettingRow(duckSubX, y, duckSubW, headerH, "set_duck_vol",
                 Strings.SetDuckVolTitle, Strings.SetDuckVolSub,
                 Strings.FormatPercent(_settings.DuckVolumePercent),
                 () => _stateStore.UpdateSettings(s => s.DuckVolumePercent = Math.Max(5, s.DuckVolumePercent - 5)),
                 () => _stateStore.UpdateSettings(s => s.DuckVolumePercent = Math.Min(80, s.DuckVolumePercent + 5)));
+            lastChildMidY = volTop + (y - volTop) / 2;
+            _d2d.DrawLine(guideX, lastChildMidY, duckSubX - S(4), lastChildMidY, Theme.BorderStrong, MathF.Max(1f, SF(1.1f)), 0.65f);
             y += S(8);
         }
+
+        _d2d.DrawLine(guideX, duckParentBottom, guideX, lastChildMidY, Theme.BorderStrong, MathF.Max(1f, SF(1.1f)), 0.65f);
 
         y = DrawSiteVolumeMemoryRow(x, y, w, headerH);
         y += S(8);
@@ -3448,6 +3537,18 @@ internal sealed unsafe class MainWindow : IDisposable
             allowAnySingleKey: true);
         y += S(8);
 
+        y = DrawHotkeySettingRow(x, y, w, headerH, "global:seek_forward",
+            Strings.SetHkSeekForwardTitle, Strings.SetHkSeekForwardSub,
+            _settings.HotkeySeekForward, hk => _stateStore.SetGlobalHotkey(GlobalHotkeySlot.SeekForward, hk),
+            allowAnySingleKey: true);
+        y += S(8);
+
+        y = DrawHotkeySettingRow(x, y, w, headerH, "global:seek_backward",
+            Strings.SetHkSeekBackwardTitle, Strings.SetHkSeekBackwardSub,
+            _settings.HotkeySeekBackward, hk => _stateStore.SetGlobalHotkey(GlobalHotkeySlot.SeekBackward, hk),
+            allowAnySingleKey: true);
+        y += S(8);
+
         y = DrawHotkeySettingRow(x, y, w, headerH, "global:vol_up",
             Strings.SetHkVolUpTitle, Strings.SetHkVolUpSub,
             _settings.HotkeyVolumeUp, hk => _stateStore.SetGlobalHotkey(GlobalHotkeySlot.VolumeUp, hk));
@@ -3484,19 +3585,223 @@ internal sealed unsafe class MainWindow : IDisposable
     }
 
     // =========================================================================
-    // TAB 5: SETTINGS (Appearance, Reduced Animations, Bridge, System, Tools)
+    // TAB 4: THEMES (Presets, AMOLED Pack, Custom Studio & Volume Bar Style)
+    // =========================================================================
+    private int DrawThemesTab(int x, int y, int w, int headerH)
+    {
+        y = DrawStatusBannerIfActive(x, y, w);
+
+        _d2d.DrawText(Strings.SecThemes, x, y, x + w, y + S(20), 11, Win32.FW_BOLD, Theme.TextMuted, _dpi);
+        y += S(24);
+
+        y = DrawThemeGalleryCard(x, y, w, headerH);
+        y += S(20);
+
+        _d2d.DrawText(Strings.SecVolumeBarStyle, x, y, x + w, y + S(20), 11, Win32.FW_BOLD, Theme.TextMuted, _dpi);
+        y += S(24);
+
+        y = DrawVolumeBarCustomizerCard(x, y, w, headerH);
+        return y;
+    }
+
+    private int DrawVolumeBarCustomizerCard(int x, int y, int w, int headerH)
+    {
+        int pad = S(16);
+        int cardH = S(206);
+        _d2d.FillAndStrokeRoundedRect(x, y, w, cardH, SF(11), Theme.BgCard, 1f, Theme.BorderSubtle, 1f);
+
+        string curStyle = Theme.NormalizeVolumeBarStyle(_settings.VolumeBarStyle);
+        bool hasAnyOverride = curStyle != "accent" ||
+                              !string.IsNullOrEmpty(_settings.VolumeBarFillHex) ||
+                              !string.IsNullOrEmpty(_settings.VolumeBarTrackHex) ||
+                              !string.IsNullOrEmpty(_settings.VolumeBarThumbHex);
+
+        int resetW = hasAnyOverride ? Math.Clamp(_d2d.MeasureTextWidth(Strings.BtnResetStyle, 11, Win32.FW_SEMIBOLD, _dpi) + S(22), S(68), S(120)) : 0;
+        int resetX = x + w - pad - resetW;
+        int textRight = hasAnyOverride ? resetX - S(12) : x + w - pad;
+
+        _d2d.DrawText(Strings.VolBarCardTitle, x + pad, y + S(12), textRight, y + S(32), 13, Win32.FW_SEMIBOLD, Theme.TextPrimary, _dpi);
+        _d2d.DrawText(Strings.VolBarCardSub, x + pad, y + S(32), textRight, y + S(50), 11, Win32.FW_NORMAL, Theme.TextSecondary, _dpi);
+
+        if (hasAnyOverride && y + S(44) > headerH)
+        {
+            DrawActionButton("volbar_reset", Strings.BtnResetStyle,
+                resetX, y + S(14), resetW, S(28),
+                Theme.BgControl, Theme.BgControlHover, Theme.TextSecondary, Theme.BorderStrong,
+                () => _stateStore.UpdateSettings(s =>
+                {
+                    s.VolumeBarStyle = "accent";
+                    s.VolumeBarFillHex = string.Empty;
+                    s.VolumeBarTrackHex = string.Empty;
+                    s.VolumeBarThumbHex = string.Empty;
+                }), ptSize: 11);
+        }
+
+        // Live preview bar (72% sample)
+        int previewY = y + S(58);
+        int previewH = S(30);
+        DrawVolumeBarVisual(x + pad, previewY, w - pad * 2, previewH, 0.72f, isMuted: false, isDragging: false,
+            sliderHovT: 0f, muteHovT: 0f);
+
+        // 4 Style Preset Pills (Accent, Solid, Minimal, Custom — independent from output device colors)
+        ReadOnlySpan<(string Key, string Label)> styles =
+        [
+            ("accent", Strings.VolBarStyleAccent),
+            ("solid", Strings.VolBarStyleSolid),
+            ("minimal", Strings.VolBarStyleMinimal),
+            ("custom", Strings.VolBarStyleCustom)
+        ];
+
+        int styY = previewY + previewH + S(12);
+        int styH = S(32);
+        int styGap = S(8);
+        int styW = (w - pad * 2 - styGap * 3) / 4;
+        for (int i = 0; i < 4; i++)
+        {
+            var st = styles[i];
+            int sx = x + pad + i * (styW + styGap);
+            int sw = i == 3 ? (x + w - pad - sx) : styW;
+            bool active = string.Equals(curStyle, st.Key, StringComparison.OrdinalIgnoreCase);
+            string id = $"volbar_style_{st.Key}";
+            float hovT = active ? 0f : GetHoverT(id);
+
+            uint bg = active ? Theme.AccentSoft : Theme.BlendRgb(Theme.BgControl, Theme.BgControlHover, hovT);
+            uint fg = active ? Theme.Accent : Theme.TextPrimary;
+            uint br = active ? Theme.Accent : Theme.BorderSubtle;
+            _d2d.FillAndStrokeRoundedRect(sx, styY, sw, styH, SF(8), bg, 1f, br, active ? 1f : 0.85f, active ? 1.3f : 1f);
+            _d2d.DrawText(st.Label, sx + S(4), styY, sx + sw - S(4), styY + styH, 11,
+                active ? Win32.FW_SEMIBOLD : Win32.FW_MEDIUM, fg, _dpi, centered: true);
+
+            if (styY + styH > headerH)
+            {
+                string capturedKey = st.Key;
+                RegisterScrollableHit(
+                    new Win32.RECT { Left = sx, Top = styY, Right = sx + sw, Bottom = styY + styH },
+                    id,
+                    () => _stateStore.UpdateSettings(s =>
+                    {
+                        s.VolumeBarStyle = capturedKey;
+                        if (capturedKey != "custom")
+                        {
+                            s.VolumeBarFillHex = string.Empty;
+                            s.VolumeBarTrackHex = string.Empty;
+                            s.VolumeBarThumbHex = string.Empty;
+                        }
+                    }));
+            }
+        }
+
+        // 3 Color Override Pickers (Fill, Track, Thumb — works on both preset and custom themes)
+        int colY = styY + styH + S(12);
+        int colH = S(42);
+        int colGap = S(10);
+        int colW = (w - pad * 2 - colGap * 2) / 3;
+
+        void DrawVolColorTile(
+            int idx, string id, string label, string hexVal, uint defaultRgb,
+            Action<string> saveHex)
+        {
+            int cx = x + pad + idx * (colW + colGap);
+            int cw = idx == 2 ? (x + w - pad - cx) : colW;
+            bool hasOverride = Theme.TryParseHex(hexVal, out uint parsed);
+            uint dispRgb = hasOverride ? parsed : defaultRgb;
+            bool hovered = string.Equals(_hoverId, id, StringComparison.Ordinal);
+
+            _d2d.FillAndStrokeRoundedRect(cx, colY, cw, colH, SF(8),
+                hovered ? Theme.BgControlHover : Theme.BgCardElevated, 1f,
+                hasOverride ? Theme.Accent : Theme.BorderSubtle, 1f);
+
+            int swSz = S(20);
+            int swX = cx + S(10);
+            int swY = colY + (colH - swSz) / 2;
+            _d2d.FillAndStrokeRoundedRect(swX, swY, swSz, swSz, SF(5), dispRgb, 1f, Theme.BorderStrong, 1f);
+
+            int clrW = hasOverride ? S(22) : 0;
+            int textX = swX + swSz + S(8);
+            int textR = cx + cw - S(6) - clrW;
+            _d2d.DrawText(label, textX, colY + S(5), textR, colY + S(21), 11, Win32.FW_SEMIBOLD, Theme.TextPrimary, _dpi);
+            _d2d.DrawText(hasOverride ? Theme.FormatHex(dispRgb) : Strings.BtnAutoCard,
+                textX, colY + S(21), textR, colY + S(37), 10, Win32.FW_MEDIUM,
+                hasOverride ? Theme.Accent : Theme.TextMuted, _dpi);
+
+            if (colY + colH > headerH)
+            {
+                RegisterScrollableHit(
+                    new Win32.RECT { Left = cx, Top = colY, Right = cx + cw - clrW, Bottom = colY + colH },
+                    id,
+                    () =>
+                    {
+                        if (Win32.TryPickColor(_hwnd, dispRgb, out uint picked))
+                            saveHex(Theme.FormatHex(picked));
+                    });
+
+                if (hasOverride)
+                {
+                    int clrSz = S(18);
+                    int clrX = cx + cw - S(4) - clrSz;
+                    int clrY = colY + (colH - clrSz) / 2;
+                    string clrId = $"{id}_clr";
+                    bool clrHov = string.Equals(_hoverId, clrId, StringComparison.Ordinal);
+                    if (clrHov)
+                        _d2d.FillRoundedRect(clrX, clrY, clrSz, clrSz, SF(4), Theme.RedSoft);
+                    _d2d.DrawText("×", clrX, clrY, clrX + clrSz, clrY + clrSz, 11, Win32.FW_BOLD,
+                        clrHov ? Theme.Red : Theme.TextMuted, _dpi, centered: true);
+                    RegisterScrollableHit(
+                        new Win32.RECT { Left = clrX, Top = clrY, Right = clrX + clrSz, Bottom = clrY + clrSz },
+                        clrId,
+                        () => saveHex(string.Empty));
+                }
+            }
+        }
+
+        void UpdateVolColorOverride(Action<AppSettings> setter, string hex)
+        {
+            _stateStore.UpdateSettings(s =>
+            {
+                setter(s);
+                if (!string.IsNullOrEmpty(hex))
+                {
+                    s.VolumeBarStyle = "custom";
+                }
+                else if (string.Equals(s.VolumeBarStyle, "custom", StringComparison.OrdinalIgnoreCase) &&
+                         string.IsNullOrEmpty(s.VolumeBarFillHex) &&
+                         string.IsNullOrEmpty(s.VolumeBarTrackHex) &&
+                         string.IsNullOrEmpty(s.VolumeBarThumbHex))
+                {
+                    s.VolumeBarStyle = "accent";
+                }
+            });
+        }
+
+        DrawVolColorTile(0, "volbar_col_fill", Strings.ThemeFieldSliderFill,
+            curStyle == "custom" ? _settings.VolumeBarFillHex : string.Empty,
+            Theme.Current.SliderFill ?? Theme.Accent,
+            hex => UpdateVolColorOverride(s => s.VolumeBarFillHex = hex, hex));
+
+        DrawVolColorTile(1, "volbar_col_track", Strings.ThemeFieldSliderTrack,
+            curStyle == "custom" ? _settings.VolumeBarTrackHex : string.Empty,
+            Theme.Current.SliderTrack ?? Theme.BgControl,
+            hex => UpdateVolColorOverride(s => s.VolumeBarTrackHex = hex, hex));
+
+        DrawVolColorTile(2, "volbar_col_thumb", Strings.ThemeFieldSliderThumb,
+            curStyle == "custom" ? _settings.VolumeBarThumbHex : string.Empty,
+            Theme.Current.SliderThumb ?? (Theme.IsLight ? 0xFFFFFFu : 0xF8FAFCu),
+            hex => UpdateVolColorOverride(s => s.VolumeBarThumbHex = hex, hex));
+
+        return y + cardH;
+    }
+
+    // =========================================================================
+    // TAB 6: SETTINGS (Language, Reduced Animations, Bridge, System, Tools)
     // =========================================================================
     private int DrawSettingsTab(int x, int y, int w, int headerH)
     {
         int initialY = y;
         y = DrawStatusBannerIfActive(x, y, w);
 
-        // 0. APPEARANCE, THEME GALLERY & LANGUAGE
+        // 0. APPEARANCE & LANGUAGE
         _d2d.DrawText(Strings.SecAppearance, x, y, x + w, y + S(20), 11, Win32.FW_BOLD, Theme.TextMuted, _dpi);
         y += S(24);
-
-        y = DrawThemeGalleryCard(x, y, w, headerH);
-        y += S(8);
 
         y = DrawLanguageDropdownRow(x, y, w, headerH);
         y += S(8);
@@ -3690,8 +3995,8 @@ internal sealed unsafe class MainWindow : IDisposable
             int trackX = mainX + S(14);
             int trackW = Math.Max(S(14), mainW - S(25));
             float trackY = barY + SF(2.5f);
-            _d2d.FillRoundedRect(trackX, trackY, trackW, SF(4f), SF(2f), pal.BgControl);
-            _d2d.FillRoundedRect(trackX, trackY, trackW * 0.58f, SF(4f), SF(2f), pal.Accent);
+            _d2d.FillRoundedRect(trackX, trackY, trackW, SF(4f), SF(2f), pal.SliderTrack ?? pal.BgControl);
+            _d2d.FillRoundedRect(trackX, trackY, trackW * 0.58f, SF(4f), SF(2f), pal.SliderFill ?? pal.Accent);
             _d2d.FillCircle(mainX + mainW - S(6), barY + S(2), S(5), pal.Green);
 
             if (selected)
@@ -3707,8 +4012,8 @@ internal sealed unsafe class MainWindow : IDisposable
             }
 
             int labelY = ty + previewH + S(2);
-            int delW = pal.IsCustom ? S(20) : 0;
-            int labelRight = tx + tw - delW;
+            int actionW = pal.IsCustom ? S(40) : 0;
+            int labelRight = tx + tw - actionW;
             string labelText = pal.IsCustom ? (pal.CustomName ?? pal.Id) : Strings.ThemeName(pal.Id);
             _d2d.DrawText(labelText, tx + S(2), labelY, labelRight, ty + tileH,
                 11, selected ? Win32.FW_SEMIBOLD : Win32.FW_MEDIUM,
@@ -3718,27 +4023,58 @@ internal sealed unsafe class MainWindow : IDisposable
             {
                 string targetThemeId = pal.Id;
                 RegisterScrollableHit(
-                    new Win32.RECT { Left = tx, Top = ty, Right = tx + tw - delW, Bottom = ty + tileH },
+                    new Win32.RECT { Left = tx, Top = ty, Right = tx + tw - actionW, Bottom = ty + tileH },
                     hitId,
-                    () => _stateStore.UpdateSettings(s => s.Theme = targetThemeId));
+                    () => _stateStore.UpdateSettings(s =>
+                    {
+                        s.Theme = targetThemeId;
+                        if (string.Equals(s.VolumeBarStyle, "custom", StringComparison.OrdinalIgnoreCase))
+                        {
+                            s.VolumeBarStyle = "accent";
+                            s.VolumeBarFillHex = string.Empty;
+                            s.VolumeBarTrackHex = string.Empty;
+                            s.VolumeBarThumbHex = string.Empty;
+                        }
+                    }));
 
                 if (pal.IsCustom)
                 {
-                    int delSz = S(18);
-                    int delX = tx + tw - delSz;
-                    int delY = labelY + (labelH - delSz) / 2;
+                    int actSz = S(18);
+                    int delX = tx + tw - actSz;
+                    int editX = delX - S(2) - actSz;
+                    int actY = labelY + (labelH - actSz) / 2;
+
+                    string editId = $"theme_edit_{pal.Id}";
+                    bool editHovered = string.Equals(_hoverId, editId, StringComparison.Ordinal);
+                    if (editHovered)
+                        _d2d.FillRoundedRect(editX, actY, actSz, actSz, SF(4), Theme.AccentSoft);
+                    _d2d.DrawText("✎", editX, actY, editX + actSz, actY + actSz,
+                        10, Win32.FW_BOLD, editHovered ? Theme.Accent : Theme.TextMuted, _dpi, centered: true);
+
+                    string editTargetId = pal.Id;
+                    RegisterScrollableHit(
+                        new Win32.RECT { Left = editX, Top = actY, Right = editX + actSz, Bottom = actY + actSz },
+                        editId,
+                        () =>
+                        {
+                            var foundPreset = _settings.CustomThemes.Find(c =>
+                                string.Equals(c.Id, editTargetId, StringComparison.OrdinalIgnoreCase));
+                            if (foundPreset != null)
+                                OpenThemeStudio(foundPreset);
+                        });
+
                     string delId = $"theme_del_{pal.Id}";
                     bool delHovered = string.Equals(_hoverId, delId, StringComparison.Ordinal);
 
                     if (delHovered)
-                        _d2d.FillRoundedRect(delX, delY, delSz, delSz, SF(4), Theme.RedSoft);
-                    _d2d.DrawText("×", delX, delY, delX + delSz, delY + delSz,
+                        _d2d.FillRoundedRect(delX, actY, actSz, actSz, SF(4), Theme.RedSoft);
+                    _d2d.DrawText("×", delX, actY, delX + actSz, actY + actSz,
                         11, Win32.FW_BOLD, delHovered ? Theme.Red : Theme.TextMuted, _dpi, centered: true);
 
                     string removedName = pal.CustomName ?? pal.Id;
                     string removeId = pal.Id;
                     RegisterScrollableHit(
-                        new Win32.RECT { Left = delX, Top = delY, Right = delX + delSz, Bottom = delY + delSz },
+                        new Win32.RECT { Left = delX, Top = actY, Right = delX + actSz, Bottom = actY + actSz },
                         delId,
                         () =>
                         {
@@ -4616,8 +4952,8 @@ internal sealed unsafe class MainWindow : IDisposable
                 firefoxConnected,
                 () =>
                 {
-                    _guideWindow ??= new ExtensionGuideWindow(_hwnd, _bridgeServer);
-                    _guideWindow.ShowFor(ExtensionGuideMode.Firefox);
+                    var (ok, msg) = ExtensionSetupService.LaunchFirefoxStoreInstall();
+                    ShowStatusBanner(msg, isError: !ok);
                 });
 
             DrawActionButton("btn_ext_folder", Strings.BtnOpenExtFolder,

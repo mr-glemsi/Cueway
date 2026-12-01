@@ -564,7 +564,7 @@ function normHost(rawUrl) {
 }
 
 function getEffectiveMeta(tabId, tabObj) {
-  const prev = tabMeta.get(tabId) || { url: "", title: "", siteName: "", favIconUrl: "", audible: false };
+  const prev = tabMeta.get(tabId) || { url: "", title: "", siteName: "", favIconUrl: "", audible: false, inlinePreview: false };
   if (tabObj) {
     if (tabObj.url && (tabObj.url.startsWith("http://") || tabObj.url.startsWith("https://"))) {
       const clean = sanitizeUrl(tabObj.url);
@@ -695,7 +695,7 @@ function recomputeTabState(tabId, tabObj) {
   const best = pickWinningFrame(frames);
 
   if (!best) {
-    if (meta.audible && meta.url) {
+    if (meta.audible && meta.url && !meta.inlinePreview) {
       const prev = tabStates.get(tabId);
       const host = normHost(meta.url);
       const iconDataUrl = hostIconCache.get(host) || prev?.iconDataUrl || "";
@@ -796,9 +796,10 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
 
     if (st && st.hasMedia) {
-      if (frameId === 0 && st.siteName) {
-        const meta = tabMeta.get(tabId);
-        if (meta) meta.siteName = st.siteName;
+      const meta = tabMeta.get(tabId);
+      if (meta) {
+        meta.inlinePreview = false;
+        if (frameId === 0 && st.siteName) meta.siteName = st.siteName;
       }
       frames.set(frameId, {
         ...st,
@@ -814,9 +815,13 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       frames.set(frameId, existing);
       recomputeTabState(tabId, sender.tab);
     } else {
+      const meta = tabMeta.get(tabId);
+      const nextPreview = Boolean(st?.isInlinePreview);
+      const previewChanged = Boolean(meta && meta.inlinePreview !== nextPreview);
+      if (meta) meta.inlinePreview = nextPreview;
       const deleted = frames.delete(frameId);
       if (frames.size === 0) tabFrames.delete(tabId);
-      if (deleted || tabStates.has(tabId)) {
+      if (deleted || tabStates.has(tabId) || previewChanged) {
         recomputeTabState(tabId, sender.tab);
       }
     }

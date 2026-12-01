@@ -13,6 +13,9 @@ Lightweight native media & audio controller for Windows — priority media key r
   <a href="https://microsoftedge.microsoft.com/addons/detail/cueway-companion/cebckhofejojabmcfeinkdclglibafmk">
     <img src="https://img.shields.io/badge/Edge%20Add--ons-Available-0078D7?style=flat-square" alt="Edge Add-ons" />
   </a>
+  <a href="https://addons.mozilla.org/firefox/addon/cueway-companion/">
+    <img src="https://img.shields.io/badge/Firefox%20Add--ons-Available-FF7139?style=flat-square" alt="Firefox Add-ons" />
+  </a>
   <img src="https://img.shields.io/badge/Platform-Windows-111827?style=flat-square" alt="Windows" />
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-MIT-374151?style=flat-square" alt="MIT License" />
@@ -34,7 +37,7 @@ Download the latest Windows installer (`Cueway-Setup-x64.exe`) from the [Release
 ## Features
 
 **Media Routing & Browser Control**
-- Priority-based routing for hardware media keys across desktop apps and individual browser tabs 
+- Priority-based routing for hardware media keys across desktop apps and individual browser tabs (Chrome, Edge, Brave, Opera, Firefox, Zen)
 - Automatic detection of desktop audio sources (with or without Windows SMTC) and embedded iframe web players
 - Manual target lock, solo mode, and fullscreen game guard
 
@@ -74,7 +77,7 @@ The companion extensions talk to the desktop app over a local loopback WebSocket
 
 - **Microsoft Edge:** [Cueway Companion on Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/cueway-companion/cebckhofejojabmcfeinkdclglibafmk)
 - **Chromium (Chrome, Brave, Opera):** `BrowserExtension/Chromium` (Manifest V3)
-- **Firefox:** `BrowserExtension/Firefox` (Manifest V2)
+- **Firefox / Zen:** [Cueway Companion on Firefox Add-ons](https://addons.mozilla.org/firefox/addon/cueway-companion/)
 
 ## Building from Source
 
@@ -89,3 +92,12 @@ dotnet publish Cueway.csproj -c Release -r win-x64
 
 # Installer (optional)
 & "C:\Program Files\Inno Setup 7\ISCC.exe" Cueway.iss
+```
+
+## Privacy
+
+Cueway runs entirely locally and does not collect or send user data. See [PRIVACY.md](PRIVACY.md) for details.
+
+## License
+
+[MIT](LICENSE)

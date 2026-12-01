@@ -54,6 +54,12 @@ internal sealed unsafe class ThemeEditorWindow : IDisposable
     private uint _cardRgb = 0x1C212E;
     private uint _accentRgb = 0x6366F1;
     private bool _autoCard = true;
+    private bool _advancedExpanded;
+    private uint? _borderRgb;
+    private uint? _cardElevatedRgb;
+    private uint? _sliderFillRgb;
+    private uint? _sliderTrackRgb;
+    private uint? _sliderThumbRgb;
 
     private string? _hoverId;
     private bool _trackingMouse;
@@ -98,8 +104,8 @@ internal sealed unsafe class ThemeEditorWindow : IDisposable
         uint ownerDpi = _ownerHwnd != 0 ? Win32.GetDpiForWindow(_ownerHwnd) : 96;
         if (ownerDpi >= 96) _dpi = ownerDpi;
 
-        int initW = Theme.Scale(496, _dpi);
-        int initH = Theme.Scale(628, _dpi);
+        int initW = Theme.Scale(520, _dpi);
+        int initH = Theme.Scale(664, _dpi);
 
         _hwnd = Win32.CreateWindowExW(
             Win32.WS_EX_TOOLWINDOW,
@@ -208,6 +214,12 @@ internal sealed unsafe class ThemeEditorWindow : IDisposable
         _cardRgb = seed.BgCard;
         _accentRgb = seed.Accent;
         _autoCard = false;
+        _advancedExpanded = false;
+        _borderRgb = null;
+        _cardElevatedRgb = null;
+        _sliderFillRgb = null;
+        _sliderTrackRgb = null;
+        _sliderThumbRgb = null;
 
         if (_editHwnd != 0)
         {
@@ -216,6 +228,7 @@ internal sealed unsafe class ThemeEditorWindow : IDisposable
             Win32.SetWindowTextW(_editHwnd, n > 1 ? $"{baseName} {n}" : baseName);
         }
 
+        ResizeWindowForAccordion();
         ApplyLivePreview();
         ShowCenteredOverOwner();
     }
@@ -229,12 +242,47 @@ internal sealed unsafe class ThemeEditorWindow : IDisposable
         _cardRgb = Theme.TryParseHex(preset.CardHex, out uint c) ? c : Theme.SuggestCardColor(_bgRgb);
         _accentRgb = Theme.TryParseHex(preset.AccentHex, out uint a) ? a : 0x6366F1u;
         _autoCard = _cardRgb == Theme.SuggestCardColor(_bgRgb);
+        _borderRgb = Theme.TryParseHex(preset.BorderHex, out uint br) ? br : null;
+        _cardElevatedRgb = Theme.TryParseHex(preset.CardElevatedHex, out uint ce) ? ce : null;
+        _sliderFillRgb = Theme.TryParseHex(preset.SliderFillHex, out uint sf) ? sf : null;
+        _sliderTrackRgb = Theme.TryParseHex(preset.SliderTrackHex, out uint st) ? st : null;
+        _sliderThumbRgb = Theme.TryParseHex(preset.SliderThumbHex, out uint sth) ? sth : null;
+        _advancedExpanded = _borderRgb.HasValue || _cardElevatedRgb.HasValue ||
+                            _sliderFillRgb.HasValue || _sliderTrackRgb.HasValue || _sliderThumbRgb.HasValue;
 
         if (_editHwnd != 0)
             Win32.SetWindowTextW(_editHwnd, preset.Name);
 
+        ResizeWindowForAccordion();
         ApplyLivePreview();
         ShowCenteredOverOwner();
+    }
+
+    private void ResizeWindowForAccordion()
+    {
+        if (_hwnd == 0) return;
+        int targetW = Theme.Scale(520, _dpi);
+        int targetH = _advancedExpanded ? Theme.Scale(820, _dpi) : Theme.Scale(664, _dpi);
+
+        nint mon = Win32.MonitorFromWindow(_hwnd, Win32.MONITOR_DEFAULTTONEAREST);
+        var mi = new Win32.MONITORINFO { cbSize = (uint)sizeof(Win32.MONITORINFO) };
+        if (mon != 0 && Win32.GetMonitorInfoW(mon, &mi))
+        {
+            targetH = Math.Min(targetH, Math.Max(Theme.Scale(520, _dpi), mi.rcWork.Height - Theme.Scale(24, _dpi)));
+        }
+
+        if (Win32.GetWindowRect(_hwnd, out var rc) && rc.Width > 0 && rc.Height > 0 && Win32.IsWindowVisible(_hwnd))
+        {
+            int x = rc.Left;
+            int y = rc.Top;
+            if (mon != 0 && mi.rcWork.Height > 0 && y + targetH > mi.rcWork.Bottom)
+                y = Math.Max(mi.rcWork.Top, mi.rcWork.Bottom - targetH);
+            Win32.SetWindowPos(_hwnd, 0, x, y, targetW, targetH, Win32.SWP_NOZORDER | Win32.SWP_NOACTIVATE);
+        }
+        else
+        {
+            Win32.SetWindowPos(_hwnd, 0, 0, 0, targetW, targetH, Win32.SWP_NOMOVE | Win32.SWP_NOZORDER | Win32.SWP_NOACTIVATE);
+        }
     }
 
     private void ShowCenteredOverOwner()
@@ -252,8 +300,8 @@ internal sealed unsafe class ThemeEditorWindow : IDisposable
         }
 
         Win32.GetWindowRect(_hwnd, out var dlgRc);
-        int w = dlgRc.Width > 0 ? dlgRc.Width : Theme.Scale(496, _dpi);
-        int h = dlgRc.Height > 0 ? dlgRc.Height : Theme.Scale(628, _dpi);
+        int w = dlgRc.Width > 0 ? dlgRc.Width : Theme.Scale(520, _dpi);
+        int h = dlgRc.Height > 0 ? dlgRc.Height : Theme.Scale(664, _dpi);
         int x = targetRect.Left + (targetRect.Width - w) / 2;
         int y = targetRect.Top + (targetRect.Height - h) / 2;
 
@@ -272,7 +320,17 @@ internal sealed unsafe class ThemeEditorWindow : IDisposable
         string name = ReadNameInput();
         if (string.IsNullOrWhiteSpace(name))
             name = Strings.ThemeDefaultCustomName;
-        return Theme.GenerateCustomPalette(_editingThemeId ?? "custom:preview", name, _bgRgb, _cardRgb, _accentRgb);
+        return Theme.GenerateCustomPalette(
+            _editingThemeId ?? "custom:preview",
+            name,
+            _bgRgb,
+            _cardRgb,
+            _accentRgb,
+            _borderRgb,
+            _cardElevatedRgb,
+            _sliderFillRgb,
+            _sliderTrackRgb,
+            _sliderThumbRgb);
     }
 
     private void ApplyLivePreview()
@@ -304,7 +362,18 @@ internal sealed unsafe class ThemeEditorWindow : IDisposable
         string name = ReadNameInput();
         _previewActive = false;
         Theme.SetPreviewPalette(null);
-        var saved = _stateStore.SaveCustomTheme(_editingThemeId, name, _bgRgb, _cardRgb, _accentRgb, activate: true);
+        var saved = _stateStore.SaveCustomTheme(
+            _editingThemeId,
+            name,
+            _bgRgb,
+            _cardRgb,
+            _accentRgb,
+            activate: true,
+            _borderRgb,
+            _cardElevatedRgb,
+            _sliderFillRgb,
+            _sliderTrackRgb,
+            _sliderThumbRgb);
         _onPreviewChanged();
         _onStatusBanner?.Invoke(Strings.MsgCustomThemeSaved(saved.Name), false);
         if (_hwnd != 0)
@@ -618,12 +687,16 @@ internal sealed unsafe class ThemeEditorWindow : IDisposable
                     }
                 },
                 onSwatch: _ => { });
-            y += S(14);
+            y += S(10);
 
             // Live mini preview
             DrawText(dc, Strings.ThemePreviewHeading, pad, y, w - pad, y + S(18), 10, Win32.FW_BOLD, Theme.TextMuted);
-            y += S(22);
+            y += S(20);
             DrawMiniPreviewCard(dc, gfx, pad, y, contentW);
+            y += S(78) + S(12);
+
+            // Collapsible Advanced Settings section at bottom (above footer)
+            y = DrawAdvancedAccordion(dc, gfx, pad, y, contentW);
 
             // Footer buttons pinned at bottom
             int btnH = S(36);
@@ -736,6 +809,130 @@ internal sealed unsafe class ThemeEditorWindow : IDisposable
         return y + rowH;
     }
 
+    private int DrawAdvancedAccordion(nint dc, nint gfx, int x, int y, int w)
+    {
+        int hdrH = S(36);
+        bool hovered = string.Equals(_hoverId, "adv_toggle", StringComparison.Ordinal);
+        uint hdrBg = hovered ? Theme.BgCardHover : Theme.BgCard;
+        uint hdrBorder = _advancedExpanded ? Theme.Accent : Theme.BorderSubtle;
+        GdiPlus.FillAndStrokeRoundedRect(gfx, x, y, w, hdrH, SF(9),
+            GdiPlus.Argb(hdrBg), GdiPlus.Argb(hdrBorder));
+
+        int overrideCount = (_borderRgb.HasValue ? 1 : 0) +
+                            (_cardElevatedRgb.HasValue ? 1 : 0) +
+                            (_sliderFillRgb.HasValue ? 1 : 0) +
+                            (_sliderTrackRgb.HasValue ? 1 : 0) +
+                            (_sliderThumbRgb.HasValue ? 1 : 0);
+
+        string chevron = _advancedExpanded ? "▾" : "▸";
+        DrawText(dc, chevron, x + S(12), y, x + S(28), y + hdrH, 12, Win32.FW_BOLD, Theme.Accent);
+        int titleRight = x + w - (overrideCount > 0 ? S(44) : S(14));
+        DrawText(dc, Strings.ThemeAdvancedTitle, x + S(30), y, titleRight, y + hdrH, 12, Win32.FW_SEMIBOLD, Theme.TextPrimary);
+
+        if (overrideCount > 0)
+        {
+            int badgeW = S(26);
+            int badgeH = S(20);
+            int badgeX = x + w - S(10) - badgeW;
+            int badgeY = y + (hdrH - badgeH) / 2;
+            GdiPlus.FillRoundedRect(gfx, badgeX, badgeY, badgeW, badgeH, badgeH / 2f, GdiPlus.Argb(Theme.AccentSoft));
+            DrawText(dc, overrideCount.ToString(), badgeX, badgeY, badgeX + badgeW, badgeY + badgeH,
+                10, Win32.FW_BOLD, Theme.Accent, centered: true);
+        }
+
+        _hitRegions.Add(new HitRegion(
+            new Win32.RECT { Left = x, Top = y, Right = x + w, Bottom = y + hdrH },
+            "adv_toggle",
+            () =>
+            {
+                _advancedExpanded = !_advancedExpanded;
+                ResizeWindowForAccordion();
+                RequestRepaint();
+            }));
+
+        y += hdrH;
+        if (!_advancedExpanded)
+            return y;
+
+        y += S(8);
+        int gap = S(8);
+        int colW = (w - gap) / 2;
+        int cellH = S(42);
+
+        void DrawAdvColorCell(
+            int cx, int cy, int cw, string cellId, string label,
+            uint? val, uint fallbackRgb, Action<uint?> applyVal)
+        {
+            bool hasVal = val.HasValue;
+            uint dispRgb = val ?? fallbackRgb;
+            bool cellHov = string.Equals(_hoverId, cellId, StringComparison.Ordinal);
+            GdiPlus.FillAndStrokeRoundedRect(gfx, cx, cy, cw, cellH, SF(8),
+                GdiPlus.Argb(cellHov ? Theme.BgCardHover : Theme.BgCard),
+                GdiPlus.Argb(hasVal ? Theme.Accent : Theme.BorderSubtle));
+
+            int swSz = S(20);
+            int swX = cx + S(10);
+            int swY = cy + (cellH - swSz) / 2;
+            GdiPlus.FillAndStrokeRoundedRect(gfx, swX, swY, swSz, swSz, SF(5),
+                GdiPlus.Argb(dispRgb), GdiPlus.Argb(Theme.BorderStrong), 1.1f);
+
+            int clrW = hasVal ? S(22) : 0;
+            int hexW = S(58);
+            int hexX = cx + cw - S(8) - clrW - hexW;
+            int textX = swX + swSz + S(8);
+            DrawText(dc, label, textX, cy, hexX - S(4), cy + cellH, 11, Win32.FW_SEMIBOLD, Theme.TextPrimary);
+            DrawText(dc, hasVal ? Theme.FormatHex(dispRgb) : Strings.BtnAutoCard,
+                hexX, cy, cx + cw - S(8) - clrW, cy + cellH,
+                10, Win32.FW_MEDIUM, hasVal ? Theme.Accent : Theme.TextMuted);
+
+            _hitRegions.Add(new HitRegion(
+                new Win32.RECT { Left = cx, Top = cy, Right = cx + cw - clrW, Bottom = cy + cellH },
+                cellId,
+                () =>
+                {
+                    if (Win32.TryPickColor(_hwnd, dispRgb, out uint picked))
+                    {
+                        applyVal(picked);
+                        ApplyLivePreview();
+                    }
+                }));
+
+            if (hasVal)
+            {
+                int clrX = cx + cw - S(4) - clrW;
+                int clrY = cy + (cellH - S(20)) / 2;
+                string clrId = $"{cellId}_clr";
+                bool clrHov = string.Equals(_hoverId, clrId, StringComparison.Ordinal);
+                if (clrHov)
+                    GdiPlus.FillRoundedRect(gfx, clrX, clrY, clrW - S(2), S(20), SF(4), GdiPlus.Argb(Theme.RedSoft));
+                DrawText(dc, "×", clrX, clrY, clrX + clrW - S(2), clrY + S(20),
+                    11, Win32.FW_BOLD, clrHov ? Theme.Red : Theme.TextMuted, centered: true);
+                _hitRegions.Add(new HitRegion(
+                    new Win32.RECT { Left = clrX, Top = clrY, Right = clrX + clrW, Bottom = clrY + S(20) },
+                    clrId,
+                    () =>
+                    {
+                        applyVal(null);
+                        ApplyLivePreview();
+                    }));
+            }
+        }
+
+        var pal = Theme.Current;
+        DrawAdvColorCell(x, y, colW, "adv_card_elev", Strings.ThemeFieldCardElevated, _cardElevatedRgb, pal.BgCardElevated, v => _cardElevatedRgb = v);
+        DrawAdvColorCell(x + colW + gap, y, w - colW - gap, "adv_border", Strings.ThemeFieldBorder, _borderRgb, pal.BorderSubtle, v => _borderRgb = v);
+        y += cellH + S(6);
+
+        DrawAdvColorCell(x, y, colW, "adv_sl_fill", Strings.ThemeFieldSliderFill, _sliderFillRgb, pal.Accent, v => _sliderFillRgb = v);
+        DrawAdvColorCell(x + colW + gap, y, w - colW - gap, "adv_sl_track", Strings.ThemeFieldSliderTrack, _sliderTrackRgb, pal.BgControl, v => _sliderTrackRgb = v);
+        y += cellH + S(6);
+
+        DrawAdvColorCell(x, y, colW, "adv_sl_thumb", Strings.ThemeFieldSliderThumb, _sliderThumbRgb, pal.IsLight ? 0xFFFFFFu : 0xF8FAFCu, v => _sliderThumbRgb = v);
+        y += cellH;
+
+        return y;
+    }
+
     private void DrawMiniPreviewCard(nint dc, nint gfx, int x, int y, int w)
     {
         var p = Theme.Current;
@@ -743,7 +940,7 @@ internal sealed unsafe class ThemeEditorWindow : IDisposable
         uint rowBg = Theme.BlendRgb(p.BgCardElevated, p.Accent, p.IsLight ? 0.08f : 0.13f);
 
         GdiPlus.FillAndStrokeRoundedRect(gfx, x, y, w, cardH, SF(10),
-            GdiPlus.Argb(rowBg), GdiPlus.Argb(p.Accent, 235), 1.6f);
+            GdiPlus.Argb(rowBg), GdiPlus.Argb(p.BorderStrong, 235), 1.4f);
         GdiPlus.FillRoundedRect(gfx, x + S(4), y + S(10), S(3), cardH - S(20), SF(2), GdiPlus.Argb(p.Accent, 245));
 
         int iconX = x + S(14);
@@ -759,8 +956,13 @@ internal sealed unsafe class ThemeEditorWindow : IDisposable
 
         int barW = S(84);
         int barY = y + S(48);
-        GdiPlus.FillRoundedRect(gfx, pillX, barY, barW, S(6), SF(3), GdiPlus.Argb(p.BgControl));
-        GdiPlus.FillRoundedRect(gfx, pillX, barY, (int)(barW * 0.68f), S(6), SF(3), GdiPlus.Argb(p.Accent));
+        uint barTrack = p.SliderTrack ?? p.BgControl;
+        uint barFill = p.SliderFill ?? p.Accent;
+        uint barThumb = p.SliderThumb ?? (p.IsLight ? 0xFFFFFFu : 0xF8FAFCu);
+        int fillW = (int)(barW * 0.68f);
+        GdiPlus.FillRoundedRect(gfx, pillX, barY, barW, S(6), SF(3), GdiPlus.Argb(barTrack));
+        GdiPlus.FillRoundedRect(gfx, pillX, barY, fillW, S(6), SF(3), GdiPlus.Argb(barFill));
+        GdiPlus.FillRoundedRect(gfx, pillX + fillW - S(2), barY - S(2), S(4), S(10), SF(2), GdiPlus.Argb(barThumb));
 
         int textX = iconX + S(44);
         int prioW = S(74);

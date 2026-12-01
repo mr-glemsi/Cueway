@@ -336,6 +336,10 @@ internal static class Strings
         {
             "light" => T("Açık", "Light", "浅色", "Claro", "Светлая", "Hell", "Clair", "ライト", "라이트", "Claro", "Chiaro", "Jasny", "Vaalea"),
             "midnight" => "AMOLED Black",
+            "amoled_crimson" => T("Kırmızı AMOLED", "AMOLED Crimson", "深红 AMOLED", "AMOLED Carmesí", "AMOLED Кармин", "AMOLED Karmin", "AMOLED Carmin", "AMOLED クリムゾン", "AMOLED 크림슨", "AMOLED Carmesim", "AMOLED Cremisi", "AMOLED Karmazyn", "AMOLED Karmiini"),
+            "amoled_cyber" => T("Siber AMOLED", "AMOLED Cyber", "赛博 AMOLED", "AMOLED Cyber", "AMOLED Кибер", "AMOLED Cyber", "AMOLED Cyber", "AMOLED サイバー", "AMOLED 사이버", "AMOLED Cyber", "AMOLED Cyber", "AMOLED Cyber", "AMOLED Kyber"),
+            "amoled_emerald" => T("Zümrüt AMOLED", "AMOLED Emerald", "翡翠 AMOLED", "AMOLED Esmeralda", "AMOLED Изумруд", "AMOLED Smaragd", "AMOLED Émeraude", "AMOLED エメラルド", "AMOLED 에메랄드", "AMOLED Esmeralda", "AMOLED Smeraldo", "AMOLED Szmaragd", "AMOLED Smaragdi"),
+            "carbon_stealth" => T("Karbon Mat", "Carbon Stealth", "碳黑哑光", "Carbono Mate", "Карбон", "Carbon Matt", "Carbone Mat", "カーボンマット", "카본 스텔스", "Carbono Fosco", "Carbonio Opaco", "Karbonowy", "Hiilimusta"),
             "gruvbox_material" => "Gruvbox Material",
             "gruvbox_soft" => "Gruvbox Dark Soft",
             "dracula" => "Dracula",
@@ -371,6 +375,49 @@ internal static class Strings
     public static string BtnSaveTheme => T("Temayı Kaydet", "Save Theme", "保存主题", "Guardar tema", "Сохранить", "Speichern", "Enregistrer", "保存", "테마 저장", "Salvar Tema", "Salva tema", "Zapisz motyw", "Tallenna teema");
     public static string BtnDeleteTheme => T("Sil", "Delete", "删除", "Eliminar", "Удалить", "Löschen", "Supprimer", "削除", "삭제", "Excluir", "Elimina", "Usuń", "Poista");
     public static string BtnCancel => T("İptal", "Cancel", "取消", "Cancelar", "Отмена", "Abbrechen", "Annuler", "キャンセル", "취소", "Cancelar", "Annulla", "Anuluj", "Peruuta");
+    public static string BtnEditTheme => T("Düzenle", "Edit", "编辑", "Editar", "Изм.", "Bearbeiten", "Modifier", "編集", "편집", "Editar", "Modifica", "Edytuj", "Muokkaa");
+    public static string ThemeAdvancedTitle => T(
+        "Gelişmiş Ayarlar (Slider, Kenarlık & Yüzey)",
+        "Advanced Settings (Slider, Border & Surface)",
+        "高级设置（滑块、边框与表面）",
+        "Ajustes avanzados (Deslizador, Borde y Superficie)",
+        "Дополнительно (Слайдер, Рамка и Поверхность)",
+        "Erweitert (Regler, Rahmen & Oberfläche)",
+        "Paramètres avancés (Curseur, Bordure & Surface)",
+        "詳細設定（スライダー・枠線・サーフェス）",
+        "고급 설정 (슬라이더, 테두리 및 표면)",
+        "Configurações Avançadas (Slider, Borda e Superfície)",
+        "Impostazioni avanzate (Slider, Bordo e Superficie)",
+        "Zaawansowane (Suwak, Obramowanie i Powierzchnia)",
+        "Lisäasetukset (Liukusäädin, Reunus ja Pinta)");
+    public static string ThemeFieldBorder => T("Kenarlık", "Border", "边框", "Borde", "Рамка", "Rahmen", "Bordure", "枠線", "테두리", "Borda", "Bordo", "Obramowanie", "Reunus");
+    public static string ThemeFieldCardElevated => T("Üst Kart", "Elevated Card", "悬浮卡片", "Tarjeta elevada", "Верхняя карта", "Erhöhte Karte", "Carte élevée", "浮上カード", "상단 카드", "Cartão Elevado", "Scheda elevata", "Karta nadrzędna", "Korotettu kortti");
+    public static string ThemeFieldSliderFill => T("Bar Dolgu", "Bar Fill", "滑块填充", "Relleno barra", "Заливка", "Füllung", "Remplissage", "バー塗り", "바 채우기", "Preenchimento", "Riempimento", "Wypełnienie", "Palkin täyttö");
+    public static string ThemeFieldSliderTrack => T("Bar Zemin", "Bar Track", "滑块轨道", "Fondo barra", "Фон шкалы", "Leiste", "Piste", "バー背景", "바 배경", "Trilha", "Traccia", "Tło paska", "Palkin tausta");
+    public static string ThemeFieldSliderThumb => T("Bar İmleci", "Bar Thumb", "滑块指示器", "Indicador", "Бегунок", "Reglergriff", "Curseur", "つまみ", "슬라이더 핸들", "Controle", "Cursore", "Uchwyt", "Liuku");
+    public static string SecThemes => T("RENK TEMALARI", "COLOR THEMES", "色彩主题", "TEMAS DE COLOR", "ЦВЕТОВЫЕ ТЕМЫ", "FARBSCHEMATA", "THÈMES DE COULEUR", "カラーテーマ", "색상 테마", "TEMAS DE CORES", "TEMI COLORE", "MOTYWY KOLORYSTYCZNE", "VÄRITEEMAT");
+    public static string SecVolumeBarStyle => T("SES ÇUBUĞU ÖZELLEŞTİRME", "VOLUME BAR CUSTOMIZATION", "音量条自定义", "PERSONALIZACIÓN DE BARRA DE VOLUMEN", "НАСТРОЙКА ПОЛЗУНКА ГРОМКОСТИ", "LAUTSTÄRKEREGLER-STIL", "STYLE DE LA BARRE DE VOLUME", "音量バーのカスタマイズ", "볼륨 바 사용자 지정", "PERSONALIZAÇÃO DA BARRA DE VOLUME", "STILE BARRA VOLUME", "DOSTOSOWANIE PASKA GŁOŚNOŚCI", "ÄÄNENVOIMAKKUUSPALKKI");
+    public static string VolBarCardTitle => T("Ses Ayarlama Barı Stili & Renkleri", "Volume Bar Style & Colors", "音量条样式与颜色", "Estilo y colores de la barra", "Стиль и цвета шкалы громкости", "Stil & Farben des Reglers", "Style et couleurs de la barre", "音量バーのスタイルと色", "볼륨 바 스타일 및 색상", "Estilo e Cores da Barra", "Stile e colori della barra", "Styl i kolory paska głośności", "Äänipalkin tyyli ja värit");
+    public static string VolBarCardSub => T(
+        "Hazır veya özel tüm temalarda ses barının görünümünü ve renklerini özelleştir",
+        "Customize the volume slider appearance and colors on top of any preset or custom theme",
+        "在任意预设或自定义主题上自由调整音量滑块外观与颜色",
+        "Personaliza el estilo y los colores de la barra de volumen sobre cualquier tema",
+        "Настройте внешний вид и цвета ползунка поверх любой готовой или своей темы",
+        "Passe Aussehen und Farben des Reglers auf jedem Standard- oder eigenen Theme an",
+        "Personnalisez l'apparence et les couleurs du curseur sur n'importe quel thème",
+        "プリセットやカスタムテーマの上から音量バーの見た目と色を調整できます",
+        "기본 또는 사용자 테마 위에서 볼륨 바 스타일과 색상을 자유롭게 변경합니다",
+        "Personalize a aparência e cores da barra em qualquer tema predefinido ou próprio",
+        "Personalizza aspetto e colori della barra su qualsiasi tema predefinito o custom",
+        "Dostosuj wygląd i kolory paska głośności w dowolnym motywie",
+        "Mukauta äänenvoimakkuuspalkin tyyliä ja värejä missä tahansa teemassa");
+    public static string VolBarStyleDevice => T("Cihaz Rengi", "Device", "设备色", "Dispositivo", "Устройство", "Gerätefarbe", "Appareil", "デバイス色", "장치 색상", "Dispositivo", "Dispositivo", "Urządzenie", "Laiteväri");
+    public static string VolBarStyleAccent => T("Tema Vurgusu", "Accent", "主题强调", "Acento", "Акцент", "Akzent", "Accent", "アクセント", "강조색", "Destaque", "Accento", "Akcent", "Korostus");
+    public static string VolBarStyleSolid => T("Düz Dolgu", "Solid", "纯色", "Sólido", "Сплошной", "Voll", "Uni", "ソリッド", "단색", "Sólido", "Solido", "Jednolity", "Tasainen");
+    public static string VolBarStyleMinimal => T("Minimal Ray", "Minimal", "极简", "Minimal", "Минимал", "Minimal", "Minimal", "ミニマル", "미니멀", "Minimal", "Minimal", "Minimalny", "Minimal");
+    public static string VolBarStyleCustom => T("Özel Renk", "Custom", "自定义", "Propio", "Свои", "Eigene", "Perso", "カスタム", "사용자", "Próprio", "Pers.", "Własny", "Oma");
+    public static string BtnResetStyle => T("Sıfırla", "Reset", "重置", "Restablecer", "Сброс", "Zurücksetzen", "Réinit.", "リセット", "초기화", "Redefinir", "Ripristina", "Resetuj", "Nollaa");
     public static string MsgCustomThemeSaved(string name) => T(
         $"\"{name}\" teması kaydedildi ve uygulandı.",
         $"Theme \"{name}\" saved and applied.",
@@ -819,6 +866,62 @@ internal static class Strings
         "Sposta l'app o la scheda attualmente in riproduzione in cima alle priorità",
         "Przenosi aktualnie odtwarzającą aplikację lub kartę na szczyt priorytetów",
         "Siirtää parhaillaan toistavan sovelluksen tai välilehden prioriteettilistan kärkeen");
+    public static string SetHkSeekForwardTitle => T(
+        "İleri Sar Kısayolu",
+        "Seek Forward Shortcut",
+        "快进快捷键",
+        "Atajo Avanzar",
+        "Перемотка вперёд",
+        "Vorspulen-Kürzel",
+        "Raccourci Avance rapide",
+        "早送りショートカット",
+        "앞으로 감기 단축키",
+        "Atalho Avançar",
+        "Scorciatoia Avanti veloce",
+        "Skrót Przewiń do przodu",
+        "Pikakelaus eteenpäin -pikanäppäin");
+    public static string SetHkSeekForwardSub => T(
+        "Aktif oynayan (veya son oynatılan) medyayı duraklatma durumunu bozmadan ileri sarar",
+        "Seeks forward in the currently playing (or last played) media without changing pause state",
+        "在不改变暂停状态的情况下快进当前正在播放（或最近播放）的媒体",
+        "Avanza el medio en reproducción (o el último reproducido) sin cambiar su estado de pausa",
+        "Перематывает вперёд текущее (или последнее) медиа без изменения состояния паузы",
+        "Spult das aktuell spielende (oder zuletzt gespielte) Medium vor, ohne den Pausenstatus zu ändern",
+        "Avance dans le média en cours (ou le dernier lu) sans modifier son état de pause",
+        "再生中（または直近）のメディアを一時停止状態を変えずに早送りします",
+        "일시정지 상태를 바꾸지 않고 현재(또는 최근) 재생 중인 미디어를 앞으로 감습니다",
+        "Avança a mídia em reprodução (ou a última reproduzida) sem alterar o estado de pausa",
+        "Manda avanti il media in riproduzione (o l'ultimo riprodotto) senza cambiare lo stato di pausa",
+        "Przewija do przodu odtwarzane (lub ostatnie) multimedia bez zmiany stanu wstrzymania",
+        "Kelaa parhaillaan toistettavaa (tai viimeisintä) mediaa eteenpäin muuttamatta taukotilaa");
+    public static string SetHkSeekBackwardTitle => T(
+        "Geri Sar Kısayolu",
+        "Seek Backward Shortcut",
+        "快退快捷键",
+        "Atajo Retroceder",
+        "Перемотка назад",
+        "Zurückspulen-Kürzel",
+        "Raccourci Retour rapide",
+        "巻き戻しショートカット",
+        "뒤로 감기 단축키",
+        "Atalho Retroceder",
+        "Scorciatoia Riavvolgi",
+        "Skrót Przewiń do tyłu",
+        "Pikakelaus taaksepäin -pikanäppäin");
+    public static string SetHkSeekBackwardSub => T(
+        "Aktif oynayan (veya son oynatılan) medyayı duraklatma durumunu bozmadan geri sarar",
+        "Seeks backward in the currently playing (or last played) media without changing pause state",
+        "在不改变暂停状态的情况下快退当前正在播放（或最近播放）的媒体",
+        "Retrocede el medio en reproducción (o el último reproducido) sin cambiar su estado de pausa",
+        "Перематывает назад текущее (или последнее) медиа без изменения состояния паузы",
+        "Spult das aktuell spielende (oder zuletzt gespielte) Medium zurück, ohne den Pausenstatus zu ändern",
+        "Recule dans le média en cours (ou le dernier lu) sans modifier son état de pause",
+        "再生中（または直近）のメディアを一時停止状態を変えずに巻き戻します",
+        "일시정지 상태를 바꾸지 않고 현재(또는 최근) 재생 중인 미디어를 뒤로 감습니다",
+        "Retrocede a mídia em reprodução (ou a última reproduzida) sem alterar o estado de pausa",
+        "Riavvolge il media in riproduzione (o l'ultimo riprodotto) senza cambiare lo stato di pausa",
+        "Przewija do tyłu odtwarzane (lub ostatnie) multimedia bez zmiany stanu wstrzymania",
+        "Kelaa parhaillaan toistettavaa (tai viimeisintä) mediaa taaksepäin muuttamatta taukotilaa");
     public static string SetHkVolUpTitle => T("Hedef Sesi Artır", "Increase Target Volume", "调高目标音量", "Subir volumen objetivo", "Увеличить громкость цели", "Ziel-Lautstärke erhöhen", "Monter le volume cible", "対象の音量を上げる", "대상 음량 높이기", "Aumentar Volume do Alvo", "Aumenta volume destinazione", "Zwiększ głośność celu", "Lisää kohteen äänenvoimakkuutta");
     public static string SetHkVolUpSub => T(
         "Oyundan veya tam ekrandan çıkmadan yalnızca aktif hedefin sesini yükseltir",
@@ -1097,7 +1200,7 @@ internal static class Strings
     public static string BadgeBridgeDisconnected => T("Bağlı Değil", "Not Connected", "未连接", "Desconectado", "Не подключено", "Nicht verbunden", "Non connecté", "未接続", "연결 안 됨", "Desconectado", "Non connesso", "Niepołączono", "Ei yhteyttä");
     public static string BtnInstallEdge => T("Edge (Mağaza)", "Edge Add-ons", "Edge 商店", "Edge Add-ons", "Edge Add-ons", "Edge Add-ons", "Edge Add-ons", "Edge アドオン", "Edge 추가 기능", "Edge Add-ons", "Edge Add-ons", "Dodatki Edge", "Edge-lisäosat");
     public static string BtnInstallChromium => T("Chrome Kur", "Install Chrome", "安装 Chrome", "Instalar Chrome", "Уст. Chrome", "Chrome", "Installer Chrome", "Chrome 導入", "Chrome 설치", "Instalar Chrome", "Installa Chrome", "Zainstaluj Chrome", "Asenna Chrome");
-    public static string BtnInstallFirefox => T("Firefox Kur", "Install Firefox", "安装 Firefox", "Instalar Firefox", "Уст. Firefox", "Firefox", "Installer Firefox", "Firefox 導入", "Firefox 설치", "Instalar Firefox", "Installa Firefox", "Zainstaluj Firefox", "Asenna Firefox");
+    public static string BtnInstallFirefox => T("Firefox (Mağaza)", "Firefox Add-ons", "Firefox 商店", "Firefox Add-ons", "Firefox Add-ons", "Firefox Add-ons", "Firefox Add-ons", "Firefox アドオン", "Firefox 부가 기능", "Firefox Add-ons", "Firefox Add-ons", "Dodatki Firefox", "Firefox-lisäosat");
     public static string BtnOpenExtFolder => T("Klasörü Aç", "Open Folder", "打开目录", "Abrir carpeta", "Папка", "Ordner öffnen", "Ouvrir dossier", "フォルダを開く", "폴더 열기", "Abrir Pasta", "Apri cartella", "Otwórz folder", "Avaa kansio");
     public static string MsgBridgeEdgeStoreOpened => T(
         "Microsoft Edge Add-ons sayfası açıldı — \"Al\" butonuna tıklayıp eklentiyi kurun.",
@@ -1127,6 +1230,34 @@ internal static class Strings
         "Impossibile aprire la pagina di Edge Add-ons.",
         "Nie udało się otworzyć strony dodatków Edge.",
         "Edge-lisäosasivun avaaminen epäonnistui.");
+    public static string MsgBridgeFirefoxStoreOpened => T(
+        "Firefox Add-ons sayfası açıldı — \"Firefox'a Ekle\" butonuna tıklayıp eklentiyi kurun.",
+        "Firefox Add-ons page opened — click \"Add to Firefox\" to install the extension.",
+        "已打开 Firefox 附加组件页面 — 点击“添加到 Firefox”即可安装扩展。",
+        "Se abrió Firefox Add-ons — haz clic en \"Agregar a Firefox\" para instalar.",
+        "Открыта страница Firefox Add-ons — нажмите «Добавить в Firefox» для установки.",
+        "Firefox Add-ons geöffnet — klicken Sie auf „Zu Firefox hinzufügen“ zum Installieren.",
+        "Page Firefox Add-ons ouverte — cliquez sur « Ajouter à Firefox » pour installer.",
+        "Firefox アドオンページを開きました —「Firefox へ追加」をクリックしてインストールしてください。",
+        "Firefox 부가 기능 페이지가 열렸습니다 — 'Firefox에 추가'를 클릭해 설치하세요.",
+        "Página do Firefox Add-ons aberta — clique em \"Adicionar ao Firefox\" para instalar a extensão.",
+        "Pagina di Firefox Add-ons aperta — fai clic su \"Aggiungi a Firefox\" per installare.",
+        "Otwarto stronę dodatków Firefox — kliknij „Dodaj do Firefoksa”, aby zainstalować.",
+        "Firefox-lisäosasivu avattu — napsauta \"Lisää Firefoxiin\" asentaaksesi laajennuksen.");
+    public static string MsgBridgeFirefoxStoreFailed => T(
+        "Firefox mağaza sayfası açılamadı.",
+        "Failed to open the Firefox Add-ons page.",
+        "无法打开 Firefox 商店页面。",
+        "No se pudo abrir la página de Firefox Add-ons.",
+        "Не удалось открыть страницу Firefox Add-ons.",
+        "Firefox Add-ons-Seite konnte nicht geöffnet werden.",
+        "Impossible d'ouvrir la page Firefox Add-ons.",
+        "Firefox アドオンページを開けませんでした。",
+        "Firefox 부가 기능 페이지를 열지 못했습니다.",
+        "Não foi possível abrir a página do Firefox Add-ons.",
+        "Impossibile aprire la pagina di Firefox Add-ons.",
+        "Nie udało się otworzyć strony dodatków Firefox.",
+        "Firefox-lisäosasivun avaaminen epäonnistui.");
     public static string MsgBridgeChromiumOpened(string browserName) => Current switch
     {
         AppLanguage.En => $"Extension path copied to clipboard & {browserName} opened: enable Developer mode → Load unpacked → Ctrl+V.",
@@ -1312,7 +1443,7 @@ internal static class Strings
     public static string GuideAnimPasteHint => T("Ctrl+V ile yol yapıştırıldı", "Path pasted with Ctrl+V", "已按 Ctrl+V 粘贴路径", "Ruta pegada con Ctrl+V", "Путь вставлен (Ctrl+V)", "Pfad mit Strg+V eingefügt", "Chemin collé (Ctrl+V)", "Ctrl+V でパスを貼り付けました", "Ctrl+V로 경로가 붙여넣어졌습니다", "Caminho colado com Ctrl+V", "Percorso incollato (Ctrl+V)", "Wklejono ścieżkę (Ctrl+V)", "Polku liitetty (Ctrl+V)");
     public static string GuideAnimShortcutKey => T("Ctrl + V", "Ctrl + V", "Ctrl + V", "Ctrl + V", "Ctrl + V", "Strg + V", "Ctrl + V", "Ctrl + V", "Ctrl + V", "Ctrl + V", "Ctrl + V", "Ctrl + V", "Ctrl + V");
     public static string GuideAnimConnectedLive => T("● Bağlı (Canlı)", "● Connected (Live)", "● 已连接（实时）", "● Conectado (En vivo)", "● Подключено (Live)", "● Verbunden (Aktiv)", "● Connecté (Direct)", "● 接続済み (Live)", "● 연결됨 (실시간)", "● Conectado (Ao vivo)", "● Connesso (Attivo)", "● Połączono (Na żywo)", "● Yhdistetty (Suora)");
-    public static string GuideAnimActiveVer => T("● Etkin 1.2.6", "● Active 1.2.6", "● 已启用 1.2.6", "● Activa 1.2.6", "● Активно 1.2.6", "● Aktiv 1.2.6", "● Active 1.2.6", "● 有効 1.2.6", "● 활성 1.2.6", "● Ativa 1.2.6", "● Attiva 1.2.6", "● Aktywna 1.2.6", "● Aktiivinen 1.2.6");
+    public static string GuideAnimActiveVer => T("● Etkin 1.2.7", "● Active 1.2.7", "● 已启用 1.2.7", "● Activa 1.2.7", "● Активно 1.2.7", "● Aktiv 1.2.7", "● Active 1.2.7", "● 有効 1.2.7", "● 활성 1.2.7", "● Ativa 1.2.7", "● Attiva 1.2.7", "● Aktywna 1.2.7", "● Aktiivinen 1.2.7");
     public static string GuideAnimRunningConnected => T("● Çalışıyor • Bağlı", "● Running • Connected", "● 运行中 • 已连接", "● En ejecución • Conectado", "● Работает • Подкл.", "● Aktiv • Verbunden", "● Actif • Connecté", "● 実行中 • 接続済", "● 실행 중 • 연결됨", "● Ativo • Conectado", "● Attivo • Connesso", "● Działa • Połączono", "● Käynnissä • Yhdistetty");
     public static string GuideAnimRunning => T("● Çalışıyor", "● Running", "● 运行中", "● En ejecución", "● Выполняется", "● Läuft", "● En cours", "● 実行中", "● 실행 중", "● Em execução", "● In esecuzione", "● Działa", "● Käynnissä");
     public static string GuideAnimFileNamePrompt => T("Dosya adı:", "File name:", "文件名:", "Nombre:", "Имя файла:", "Dateiname:", "Nom du fichier :", "ファイル名:", "파일 이름:", "Nome:", "Nome file:", "Nazwa pliku:", "Tiedostonimi:");
@@ -1965,6 +2096,11 @@ internal static class Strings
         "Ses & Kurallar", "Audio & Rules", "音频与规则", "Audio y reglas", "Звук и правила",
         "Audio & Regeln", "Audio & Règles", "音声とルール", "오디오 및 규칙",
         "Áudio e Regras", "Audio e Regole", "Dźwięk i reguły", "Ääni ja säännöt");
+
+    public static string TabThemes => T(
+        "Temalar", "Themes", "主题", "Temas", "Темы",
+        "Themes", "Thèmes", "テーマ", "테마",
+        "Temas", "Temi", "Motywy", "Teemat");
 
     public static string TabHotkeys => T(
         "Kısayollar", "Shortcuts", "快捷键", "Atajos", "Горячие клавиши",

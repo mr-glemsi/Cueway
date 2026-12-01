@@ -15,6 +15,8 @@ internal sealed unsafe class KeyboardHookService : IDisposable
         HotkeyBinding ManualLock,
         HotkeyBinding PlayPause,
         HotkeyBinding PromotePlaying,
+        HotkeyBinding SeekForward,
+        HotkeyBinding SeekBackward,
         HotkeyBinding VolumeUp,
         HotkeyBinding VolumeDown,
         HotkeyBinding VolumeMute,
@@ -64,7 +66,8 @@ internal sealed unsafe class KeyboardHookService : IDisposable
     private volatile int _longPressThresholdMs = 400;
     private volatile int _volumeStepPercent = 5;
     private long _lastVolHotkeyTick;
-    private volatile HotkeySnapshot _hotkeys = new(default, default, default, default, default, default, default, default, []);
+    private long _lastSeekHotkeyTick;
+    private volatile HotkeySnapshot _hotkeys = new(default, default, default, default, default, default, default, default, default, default, []);
 
     public event Action? ToggleWindowRequested;
     public bool IsCapturingHotkey => _onCaptureResult != null;
@@ -93,6 +96,8 @@ internal sealed unsafe class KeyboardHookService : IDisposable
         HotkeyHelper.TryParse(s.HotkeyManualLock, out var manualLock);
         HotkeyHelper.TryParse(s.HotkeyPlayPause, out var playPause, allowAnySingleKey: true);
         HotkeyHelper.TryParse(s.HotkeyPromotePlaying, out var promotePlaying, allowAnySingleKey: true);
+        HotkeyHelper.TryParse(s.HotkeySeekForward, out var seekForward, allowAnySingleKey: true);
+        HotkeyHelper.TryParse(s.HotkeySeekBackward, out var seekBackward, allowAnySingleKey: true);
         HotkeyHelper.TryParse(s.HotkeyVolumeUp, out var volUp);
         HotkeyHelper.TryParse(s.HotkeyVolumeDown, out var volDown);
         HotkeyHelper.TryParse(s.HotkeyVolumeMute, out var volMute);
@@ -105,7 +110,7 @@ internal sealed unsafe class KeyboardHookService : IDisposable
                 appEntries.Add(new AppHotkeyEntry(appBinding, app.AppKey));
         }
 
-        _hotkeys = new HotkeySnapshot(toggleWin, manualLock, playPause, promotePlaying, volUp, volDown, volMute, cycleAudioDevice, [.. appEntries]);
+        _hotkeys = new HotkeySnapshot(toggleWin, manualLock, playPause, promotePlaying, seekForward, seekBackward, volUp, volDown, volMute, cycleAudioDevice, [.. appEntries]);
     }
 
     public void BeginHotkeyCapture(
@@ -338,6 +343,28 @@ internal sealed unsafe class KeyboardHookService : IDisposable
                 {
                     if (TryMarkCustomKeyDown(vkCode, nowTick))
                         _ = Task.Run(() => _engine.PromoteNowPlayingToTop());
+                    return true;
+                }
+
+                if (!snap.SeekForward.IsEmpty && snap.SeekForward.VkCode == vkCode && snap.SeekForward.Modifiers == mods)
+                {
+                    bool firstPress = TryMarkCustomKeyDown(vkCode, nowTick);
+                    if (firstPress || nowTick - _lastSeekHotkeyTick >= 220)
+                    {
+                        _lastSeekHotkeyTick = nowTick;
+                        _ = Task.Run(() => _engine.DispatchSeekHotkeyAsync(forward: true));
+                    }
+                    return true;
+                }
+
+                if (!snap.SeekBackward.IsEmpty && snap.SeekBackward.VkCode == vkCode && snap.SeekBackward.Modifiers == mods)
+                {
+                    bool firstPress = TryMarkCustomKeyDown(vkCode, nowTick);
+                    if (firstPress || nowTick - _lastSeekHotkeyTick >= 220)
+                    {
+                        _lastSeekHotkeyTick = nowTick;
+                        _ = Task.Run(() => _engine.DispatchSeekHotkeyAsync(forward: false));
+                    }
                     return true;
                 }
 

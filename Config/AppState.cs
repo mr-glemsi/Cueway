@@ -4,6 +4,10 @@ public sealed class AppSettings
 {
     public string Language { get; set; } = "tr";
     public string Theme { get; set; } = "dark";
+    public string VolumeBarStyle { get; set; } = "accent";
+    public string VolumeBarFillHex { get; set; } = string.Empty;
+    public string VolumeBarTrackHex { get; set; } = string.Empty;
+    public string VolumeBarThumbHex { get; set; } = string.Empty;
     public bool StartMinimized { get; set; } = false;
     public bool MinimizeToTrayOnClose { get; set; } = true;
     public bool AlwaysOnTop { get; set; } = false;
@@ -29,6 +33,8 @@ public sealed class AppSettings
     public string HotkeyManualLock { get; set; } = string.Empty;
     public string HotkeyPlayPause { get; set; } = string.Empty;
     public string HotkeyPromotePlaying { get; set; } = string.Empty;
+    public string HotkeySeekForward { get; set; } = string.Empty;
+    public string HotkeySeekBackward { get; set; } = string.Empty;
     public string HotkeyVolumeUp { get; set; } = string.Empty;
     public string HotkeyVolumeDown { get; set; } = string.Empty;
     public string HotkeyVolumeMute { get; set; } = string.Empty;
@@ -61,6 +67,11 @@ public sealed class CustomThemePreset
     public string BgHex { get; set; } = "#13161F";
     public string CardHex { get; set; } = "#1C212E";
     public string AccentHex { get; set; } = "#6366F1";
+    public string BorderHex { get; set; } = string.Empty;
+    public string CardElevatedHex { get; set; } = string.Empty;
+    public string SliderFillHex { get; set; } = string.Empty;
+    public string SliderTrackHex { get; set; } = string.Empty;
+    public string SliderThumbHex { get; set; } = string.Empty;
 }
 
 public sealed class DiscoveredApp

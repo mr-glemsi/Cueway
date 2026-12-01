@@ -24,12 +24,23 @@ internal sealed class MediaSessionManager : IDisposable
     private readonly Dictionary<string, string> _lastSentSiteIcons = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, GlobalSystemMediaTransportControlsSession> _smtcSessions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (string ConnectionId, int TabId)> _bridgeTargets = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, (bool ExpectedPlaying, long UntilTick)> _optimisticPlayback = new(StringComparer.Ordinal);
+    private sealed class PendingPlaybackCommand
+    {
+        public bool DesiredPlaying;
+        public long Version;
+        public bool WorkerRunning;
+    }
+
+    private readonly Dictionary<string, (bool ExpectedPlaying, long MinHoldUntilTick, long MaxUntilTick)> _optimisticPlayback = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, PendingPlaybackCommand> _pendingPlayback = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (float Volume, bool IsMuted, long UntilTick)> _optimisticVolume = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (long BaseTimelineTicks, long TargetTicks, long RecordedTick, long UntilTick)> _optimisticSeekPos = new(StringComparer.Ordinal);
     private readonly Dictionary<string, long> _audioLastPeakTick = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, long> _audioLastHeardTick = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _userAttenuatedAudioGroups = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (MediaSessionInfo Info, long LastSeenTick)> _recentSmtcBrowserTabs = new(StringComparer.OrdinalIgnoreCase);
     private List<MediaSessionInfo> _currentSessions = [];
+    private long _postCommandRefreshSeq;
     private bool _disposed;
 
     public event Action? SessionsUpdated;
@@ -390,7 +401,10 @@ internal sealed class MediaSessionManager : IDisposable
                     seenBridgeIds[baseId] = occ + 1;
                     string sessionId = occ == 0 ? baseId : $"{baseId}#{occ + 1}";
 
-                    var (hasAudio, _, procMuted, procVolume, _) = AggregateAudioState(pids, audioByPid);
+                    var (hasAudio, hasActiveAudio, procMuted, procVolume, procPeak) = AggregateAudioState(pids, audioByPid);
+                    if (IsLikelyYouTubeInlinePreview(tab, hasAudio, hasActiveAudio, procPeak))
+                        continue;
+
                     float tabVol = Math.Clamp((float)tab.Volume, 0f, 1f);
                     bool tabMuted = tab.IsMuted || tabVol <= 0.005f;
                     ApplyOptimisticVolumeLatch(sessionId, ref tabVol, ref tabMuted);
@@ -859,7 +873,9 @@ internal sealed class MediaSessionManager : IDisposable
         bool hasStickyTracking;
         lock (_sessionsLock)
         {
-            hasStickyTracking = _audioLastPeakTick.Count > 0 || _audioLastHeardTick.Count > 0;
+            hasStickyTracking = _audioLastPeakTick.Count > 0 ||
+                                _audioLastHeardTick.Count > 0 ||
+                                _userAttenuatedAudioGroups.Count > 0;
         }
 
         if (hasStickyTracking)
@@ -876,6 +892,7 @@ internal sealed class MediaSessionManager : IDisposable
             {
                 PruneMissingKeys(_audioLastPeakTick, runningGroups);
                 PruneMissingKeys(_audioLastHeardTick, runningGroups);
+                PruneMissingKeys(_userAttenuatedAudioGroups, runningGroups);
             }
         }
 
@@ -972,10 +989,12 @@ internal sealed class MediaSessionManager : IDisposable
                 continue;
 
             bool isKnownMedia = ProcessResolver.IsKnownMediaAudioProcess(groupKey);
-            bool hasPeakNow = hasActiveSession && maxPeak > 0.0008f && !isMuted && volume > 0.005f;
+            bool isSilencedInWasapi = isMuted || volume <= 0.005f;
+            bool hasPeakNow = hasActiveSession && maxPeak > 0.0008f && !isSilencedInWasapi;
 
             long lastPeakTick;
             long lastHeardTick;
+            bool userAttenuated;
             lock (_sessionsLock)
             {
                 if (hasPeakNow)
@@ -985,6 +1004,7 @@ internal sealed class MediaSessionManager : IDisposable
                 }
                 _audioLastPeakTick.TryGetValue(groupKey, out lastPeakTick);
                 _audioLastHeardTick.TryGetValue(groupKey, out lastHeardTick);
+                userAttenuated = _userAttenuatedAudioGroups.Contains(groupKey);
             }
 
             nint mainHwnd = Win32.FindMainWindowInSnapshot(visibleWindows, groupPids, null, out string matchedWinTitle);
@@ -992,10 +1012,10 @@ internal sealed class MediaSessionManager : IDisposable
             bool isBrowser = ProcessResolver.IsBrowserProcessName(groupKey);
 
             bool shouldAdmit = isBrowser
-                ? (hasPeakNow || (lastPeakTick > 0 && (now - lastPeakTick) <= 4_000))
+                ? (hasPeakNow || userAttenuated || (lastPeakTick > 0 && (now - lastPeakTick) <= 4_000))
                 : (isKnownMedia
-                    ? (hasActiveSession || recentlyHeard || mainHwnd != 0)
-                    : (mainHwnd != 0 && (hasPeakNow || recentlyHeard)));
+                    ? (hasActiveSession || recentlyHeard || mainHwnd != 0 || userAttenuated || isSilencedInWasapi)
+                    : (userAttenuated || (mainHwnd != 0 && (hasPeakNow || recentlyHeard || isSilencedInWasapi))));
             if (!shouldAdmit)
                 continue;
 
@@ -1059,6 +1079,67 @@ internal sealed class MediaSessionManager : IDisposable
         }
     }
 
+    private static void PruneMissingKeys(HashSet<string> set, HashSet<string> runningGroups)
+    {
+        if (set.Count == 0)
+            return;
+        List<string>? stale = null;
+        foreach (string k in set)
+        {
+            if (!runningGroups.Contains(k))
+                (stale ??= []).Add(k);
+        }
+        if (stale != null)
+        {
+            foreach (string k in stale)
+                set.Remove(k);
+        }
+    }
+
+    private static bool IsLikelyYouTubeInlinePreview(
+        BridgeTabDto tab,
+        bool hasAudio,
+        bool hasActiveAudio,
+        float procPeak)
+    {
+        if (!Uri.TryCreate(tab.Url, UriKind.Absolute, out var uri))
+            return false;
+
+        string host = uri.Host.ToLowerInvariant();
+        if (host == "music.youtube.com")
+            return false;
+        if (host != "youtube.com" && !host.EndsWith(".youtube.com", StringComparison.Ordinal))
+            return false;
+
+        string path = uri.AbsolutePath;
+        if (path.StartsWith("/watch", StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWith("/shorts/", StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWith("/live/", StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWith("/embed/", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (tab.IsMuted || tab.Volume <= 0.005)
+            return true;
+
+        if (tab.IsPlaying && (!hasAudio || !hasActiveAudio || procPeak <= 0.0008f))
+            return true;
+
+        if (string.IsNullOrWhiteSpace(tab.Artist))
+        {
+            string title = (tab.Title ?? string.Empty).Trim();
+            if (title.Length == 0 ||
+                title.Equals("YouTube", StringComparison.OrdinalIgnoreCase) ||
+                title.EndsWith(" - YouTube", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static void PruneExpiredOptimistic<T>(Dictionary<string, T> dict)
     {
         if (dict.Count == 0)
@@ -1070,6 +1151,7 @@ internal sealed class MediaSessionManager : IDisposable
             long until = kv.Value switch
             {
                 ValueTuple<bool, long> p => p.Item2,
+                ValueTuple<bool, long, long> p3 => p3.Item3,
                 ValueTuple<float, bool, long> v => v.Item3,
                 _ => long.MaxValue
             };
@@ -1140,9 +1222,9 @@ internal sealed class MediaSessionManager : IDisposable
             if (_optimisticPlayback.TryGetValue(sessionId, out var opt))
             {
                 long nowTick = Environment.TickCount64;
-                if (nowTick < opt.UntilTick)
+                if (nowTick < opt.MaxUntilTick)
                 {
-                    if (isPlaying == opt.ExpectedPlaying)
+                    if (nowTick >= opt.MinHoldUntilTick && isPlaying == opt.ExpectedPlaying)
                     {
                         _optimisticPlayback.Remove(sessionId);
                     }
@@ -1229,251 +1311,264 @@ internal sealed class MediaSessionManager : IDisposable
         return (true, false, allMuted, maxVolume, maxPeak);
     }
 
-    public async Task<bool> TogglePlayPauseAsync(string sessionId)
+    public async Task<(bool Ok, bool TargetPlaying)> TogglePlaybackStateAsync(string sessionId)
     {
-        var info = FindSessionInfo(sessionId);
-        if (info == null) return false;
+        MediaSessionInfo? info;
+        bool hasActivePendingOrLatch;
+        (string ConnectionId, int TabId) bridgeTarget = default;
+        bool hasBridge;
+        GlobalSystemMediaTransportControlsSession? smtc;
 
-        if (info.Source == SessionSource.BrowserBridge && TryGetBridgeTarget(sessionId, out var bTarget))
-        {
-            bool curPlaying = _bridgeServer.TryGetTabIsPlaying(bTarget.ConnectionId, bTarget.TabId) ?? info.IsPlaying;
-            bool ok = await _bridgeServer.SendCommandAsync(bTarget.ConnectionId, bTarget.TabId, curPlaying ? "pause" : "play");
-            if (ok)
-            {
-                UpdateCachedPlaybackState(sessionId, !curPlaying);
-                SchedulePostCommandRefresh();
-            }
-            return ok;
-        }
-
-        if (info.Source == SessionSource.MpvIpc)
-        {
-            bool nextPlaying = !info.IsPlaying;
-            bool ok = _mpvClient.TogglePlayPause(_stateStore.GetSettingsSnapshot().MpvPipeName);
-            if (ok)
-            {
-                UpdateCachedPlaybackState(sessionId, nextPlaying);
-                SchedulePostCommandRefresh();
-            }
-            return ok;
-        }
-
-        if (info.Source == SessionSource.AudioSession)
-        {
-            nint hwnd = Win32.TryFindMainWindowForPids(info.ProcessIds, info.Title);
-            if (hwnd == 0) return false;
-            bool nextPlaying = !info.IsPlaying;
-            bool ok = Win32.TrySendAppCommand(hwnd, Win32.APPCOMMAND_MEDIA_PLAY_PAUSE);
-            if (ok)
-            {
-                TouchAudioPeak(info.AppKey, nextPlaying);
-                UpdateCachedPlaybackState(sessionId, nextPlaying);
-                SchedulePostCommandRefresh();
-            }
-            return ok;
-        }
-
-        if (TryGetSmtcSession(sessionId, out var smtc))
-        {
-            try
-            {
-                var playbackInfo = smtc.GetPlaybackInfo();
-                if (playbackInfo == null) return false;
-                var status = playbackInfo.PlaybackStatus;
-                bool isCurrentlyPlaying = status == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
-                bool ok = isCurrentlyPlaying
-                    ? await smtc.TryPauseAsync().AsTask()
-                    : await smtc.TryPlayAsync().AsTask();
-
-                if (!ok)
-                {
-                    ok = await smtc.TryTogglePlayPauseAsync().AsTask();
-                }
-
-                if (ok)
-                {
-                    UpdateCachedPlaybackState(sessionId, !isCurrentlyPlaying);
-                    SchedulePostCommandRefresh();
-                }
-                return ok;
-            }
-            catch { }
-        }
-        return false;
-    }
-
-    public async Task<bool> PlayAsync(string sessionId)
-    {
-        var info = FindSessionInfo(sessionId);
-        if (info == null) return false;
-
-        if (info.Source == SessionSource.BrowserBridge && TryGetBridgeTarget(sessionId, out var bTarget))
-        {
-            bool ok = await _bridgeServer.SendCommandAsync(bTarget.ConnectionId, bTarget.TabId, "play");
-            if (ok)
-            {
-                UpdateCachedPlaybackState(sessionId, true);
-                SchedulePostCommandRefresh();
-            }
-            return ok;
-        }
-
-        if (info.Source == SessionSource.MpvIpc)
-        {
-            bool ok = _mpvClient.SetPause(_stateStore.GetSettingsSnapshot().MpvPipeName, false);
-            if (ok)
-            {
-                UpdateCachedPlaybackState(sessionId, true);
-                SchedulePostCommandRefresh();
-            }
-            return ok;
-        }
-
-        if (info.Source == SessionSource.AudioSession)
-        {
-            if (info.IsPlaying) return true;
-            nint hwnd = Win32.TryFindMainWindowForPids(info.ProcessIds, info.Title);
-            if (hwnd == 0) return false;
-            bool ok = Win32.TrySendAppCommand(hwnd, Win32.APPCOMMAND_MEDIA_PLAY_PAUSE);
-            if (ok)
-            {
-                TouchAudioPeak(info.AppKey, true);
-                UpdateCachedPlaybackState(sessionId, true);
-                SchedulePostCommandRefresh();
-            }
-            return ok;
-        }
-
-        if (TryGetSmtcSession(sessionId, out var smtc))
-        {
-            try
-            {
-                bool ok = await smtc.TryPlayAsync().AsTask();
-                if (!ok)
-                {
-                    var playbackInfo = smtc.GetPlaybackInfo();
-                if (playbackInfo == null) return false;
-                var status = playbackInfo.PlaybackStatus;
-                    if (status != GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing)
-                        ok = await smtc.TryTogglePlayPauseAsync().AsTask();
-                }
-                if (ok)
-                {
-                    UpdateCachedPlaybackState(sessionId, true);
-                    SchedulePostCommandRefresh();
-                }
-                return ok;
-            }
-            catch { }
-        }
-        return false;
-    }
-
-    public async Task<bool> PauseAsync(string sessionId)
-    {
-        var info = FindSessionInfo(sessionId);
-        if (info == null) return false;
-
-        if (info.Source == SessionSource.BrowserBridge && TryGetBridgeTarget(sessionId, out var bTarget))
-        {
-            bool ok = await _bridgeServer.SendCommandAsync(bTarget.ConnectionId, bTarget.TabId, "pause");
-            if (ok)
-            {
-                UpdateCachedPlaybackState(sessionId, false);
-                SchedulePostCommandRefresh();
-            }
-            return ok;
-        }
-
-        if (info.Source == SessionSource.MpvIpc)
-        {
-            bool ok = _mpvClient.SetPause(_stateStore.GetSettingsSnapshot().MpvPipeName, true);
-            if (ok)
-            {
-                UpdateCachedPlaybackState(sessionId, false);
-                SchedulePostCommandRefresh();
-            }
-            return ok;
-        }
-
-        if (info.Source == SessionSource.AudioSession)
-        {
-            if (!info.IsPlaying) return true;
-            nint hwnd = Win32.TryFindMainWindowForPids(info.ProcessIds, info.Title);
-            if (hwnd == 0) return false;
-            bool ok = Win32.TrySendAppCommand(hwnd, Win32.APPCOMMAND_MEDIA_PLAY_PAUSE);
-            if (ok)
-            {
-                TouchAudioPeak(info.AppKey, false);
-                UpdateCachedPlaybackState(sessionId, false);
-                SchedulePostCommandRefresh();
-            }
-            return ok;
-        }
-
-        if (TryGetSmtcSession(sessionId, out var smtc))
-        {
-            try
-            {
-                bool ok = await smtc.TryPauseAsync().AsTask();
-                if (!ok)
-                {
-                    var playbackInfo = smtc.GetPlaybackInfo();
-                if (playbackInfo == null) return false;
-                var status = playbackInfo.PlaybackStatus;
-                    if (status == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing)
-                        ok = await smtc.TryTogglePlayPauseAsync().AsTask();
-                }
-                if (ok)
-                {
-                    UpdateCachedPlaybackState(sessionId, false);
-                    SchedulePostCommandRefresh();
-                }
-                return ok;
-            }
-            catch { }
-        }
-        return false;
-    }
-
-    private void UpdateCachedPlaybackState(string sessionId, bool isPlaying)
-    {
-        bool updated = false;
         lock (_sessionsLock)
         {
-            _optimisticPlayback[sessionId] = (isPlaying, Environment.TickCount64 + 650);
-            int idx = _currentSessions.FindIndex(s => string.Equals(s.SessionId, sessionId, StringComparison.Ordinal));
-            if (idx >= 0)
+            info = _currentSessions.Find(s => string.Equals(s.SessionId, sessionId, StringComparison.Ordinal));
+            if (info == null) return (false, false);
+
+            long now = Environment.TickCount64;
+            hasActivePendingOrLatch =
+                (_pendingPlayback.TryGetValue(sessionId, out var pend) && pend.WorkerRunning) ||
+                (_optimisticPlayback.TryGetValue(sessionId, out var opt) && now < opt.MaxUntilTick);
+
+            hasBridge = _bridgeTargets.TryGetValue(sessionId, out bridgeTarget);
+            _smtcSessions.TryGetValue(sessionId, out smtc);
+        }
+
+        bool? liveState = null;
+        if (!hasActivePendingOrLatch)
+        {
+            if (info.Source == SessionSource.BrowserBridge && hasBridge)
             {
-                var cur = _currentSessions[idx];
-                bool eff = isPlaying && !cur.IsMuted && cur.Volume > 0.005f;
-                if (cur.IsPlaying != isPlaying || cur.IsEffectivelyPlaying != eff)
+                liveState = _bridgeServer.TryGetTabIsPlaying(bridgeTarget.ConnectionId, bridgeTarget.TabId);
+            }
+            else if (info.Source == SessionSource.Smtc && smtc != null)
+            {
+                try
                 {
-                    _currentSessions[idx] = new MediaSessionInfo
+                    var playbackInfo = smtc.GetPlaybackInfo();
+                    if (playbackInfo != null)
+                        liveState = playbackInfo.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+                }
+                catch { }
+            }
+        }
+
+        bool targetPlaying;
+        lock (_sessionsLock)
+        {
+            info = _currentSessions.Find(s => string.Equals(s.SessionId, sessionId, StringComparison.Ordinal));
+            if (info == null) return (false, false);
+
+            long now = Environment.TickCount64;
+            if (_pendingPlayback.TryGetValue(sessionId, out var pend) && pend.WorkerRunning)
+                targetPlaying = !pend.DesiredPlaying;
+            else if (_optimisticPlayback.TryGetValue(sessionId, out var opt) && now < opt.MaxUntilTick)
+                targetPlaying = !opt.ExpectedPlaying;
+            else
+                targetPlaying = !(liveState ?? info.IsPlaying);
+        }
+
+        return await EnqueuePlaybackCommandAsync(sessionId, targetPlaying).ConfigureAwait(false);
+    }
+
+    public async Task<bool> TogglePlayPauseAsync(string sessionId)
+        => (await TogglePlaybackStateAsync(sessionId).ConfigureAwait(false)).Ok;
+
+    public async Task<bool> PlayAsync(string sessionId)
+        => (await EnqueuePlaybackCommandAsync(sessionId, true).ConfigureAwait(false)).Ok;
+
+    public async Task<bool> PauseAsync(string sessionId)
+        => (await EnqueuePlaybackCommandAsync(sessionId, false).ConfigureAwait(false)).Ok;
+
+    private async Task<(bool Ok, bool TargetPlaying)> EnqueuePlaybackCommandAsync(string sessionId, bool targetPlaying)
+    {
+        bool startWorker = false;
+        bool updatedUi = false;
+        Interlocked.Increment(ref _postCommandRefreshSeq);
+
+        lock (_sessionsLock)
+        {
+            var cur = _currentSessions.Find(s => string.Equals(s.SessionId, sessionId, StringComparison.Ordinal));
+            if (cur == null) return (false, targetPlaying);
+
+            long now = Environment.TickCount64;
+            _optimisticPlayback[sessionId] = (targetPlaying, now + 550, now + 1600);
+            updatedUi = ApplyCachedPlaybackStateLocked(sessionId, targetPlaying);
+
+            if (!_pendingPlayback.TryGetValue(sessionId, out var pending))
+            {
+                pending = new PendingPlaybackCommand();
+                _pendingPlayback[sessionId] = pending;
+            }
+            pending.DesiredPlaying = targetPlaying;
+            pending.Version++;
+            if (!pending.WorkerRunning)
+            {
+                pending.WorkerRunning = true;
+                startWorker = true;
+            }
+        }
+
+        if (updatedUi)
+            _ = Task.Run(() => SessionsUpdated?.Invoke());
+
+        if (startWorker)
+            _ = Task.Run(() => DrainPlaybackCommandsAsync(sessionId));
+
+        return (true, targetPlaying);
+    }
+
+    private async Task DrainPlaybackCommandsAsync(string sessionId)
+    {
+        bool hasSentOnce = false;
+        bool lastSentPlaying = false;
+        bool lastOk = false;
+
+        try
+        {
+            while (!_disposed)
+            {
+                bool targetPlaying;
+                long targetVersion;
+                lock (_sessionsLock)
+                {
+                    if (!_pendingPlayback.TryGetValue(sessionId, out var state))
+                        return;
+                    targetPlaying = state.DesiredPlaying;
+                    targetVersion = state.Version;
+                    long now = Environment.TickCount64;
+                    _optimisticPlayback[sessionId] = (targetPlaying, now + 550, now + 1600);
+                }
+
+                if (hasSentOnce && targetPlaying == lastSentPlaying)
+                {
+                    lastOk = true;
+                }
+                else
+                {
+                    lastOk = await ExecutePlaybackCommandCoreAsync(sessionId, targetPlaying).ConfigureAwait(false);
+                    hasSentOnce = true;
+                    lastSentPlaying = targetPlaying;
+                }
+
+                await Task.Delay(110).ConfigureAwait(false);
+
+                bool done = false;
+                lock (_sessionsLock)
+                {
+                    if (!_pendingPlayback.TryGetValue(sessionId, out var state) || state.Version == targetVersion)
                     {
-                        SessionId = cur.SessionId,
-                        AppKey = cur.AppKey,
-                        SiteKey = cur.SiteKey,
-                        DisplayName = cur.DisplayName,
-                        ExePath = cur.ExePath,
-                        ProcessIds = cur.ProcessIds,
-                        Title = cur.Title,
-                        Artist = cur.Artist,
-                        IsPlaying = isPlaying,
-                        IsEffectivelyPlaying = eff,
-                        IsBrowser = cur.IsBrowser,
-                        IsVideoLikely = cur.IsVideoLikely,
-                        IsMuted = cur.IsMuted,
-                        Volume = cur.Volume,
-                        Source = cur.Source,
-                        IsPassiveTab = cur.IsPassiveTab
-                    };
-                    updated = true;
+                        if (state != null)
+                        {
+                            state.WorkerRunning = false;
+                            _pendingPlayback.Remove(sessionId);
+                        }
+                        if (!lastOk)
+                            _optimisticPlayback.Remove(sessionId);
+                        done = true;
+                    }
+                }
+
+                if (done)
+                {
+                    if (lastOk)
+                        SchedulePostCommandRefresh();
+                    else
+                        _ = RefreshAsync();
+                    return;
                 }
             }
         }
-        if (updated)
-            SessionsUpdated?.Invoke();
+        catch
+        {
+            lock (_sessionsLock)
+            {
+                _pendingPlayback.Remove(sessionId);
+                _optimisticPlayback.Remove(sessionId);
+            }
+            _ = RefreshAsync();
+        }
+    }
+
+    private async Task<bool> ExecutePlaybackCommandCoreAsync(string sessionId, bool targetPlaying)
+    {
+        var info = FindSessionInfo(sessionId);
+        if (info == null) return false;
+
+        if (info.Source == SessionSource.BrowserBridge && TryGetBridgeTarget(sessionId, out var bTarget))
+        {
+            return await _bridgeServer.SendCommandAsync(bTarget.ConnectionId, bTarget.TabId, targetPlaying ? "play" : "pause").ConfigureAwait(false);
+        }
+
+        if (info.Source == SessionSource.MpvIpc)
+        {
+            return _mpvClient.SetPause(_stateStore.GetSettingsSnapshot().MpvPipeName, !targetPlaying);
+        }
+
+        if (info.Source == SessionSource.AudioSession)
+        {
+            nint hwnd = Win32.TryFindMainWindowForPids(info.ProcessIds, info.Title);
+            if (hwnd == 0) return false;
+            bool ok = Win32.TrySendAppCommand(hwnd, Win32.APPCOMMAND_MEDIA_PLAY_PAUSE);
+            if (ok)
+                TouchAudioPeak(info.AppKey, targetPlaying);
+            return ok;
+        }
+
+        if (TryGetSmtcSession(sessionId, out var smtc))
+        {
+            try
+            {
+                bool ok = targetPlaying
+                    ? await smtc.TryPlayAsync().AsTask().ConfigureAwait(false)
+                    : await smtc.TryPauseAsync().AsTask().ConfigureAwait(false);
+
+                if (!ok)
+                {
+                    var playbackInfo = smtc.GetPlaybackInfo();
+                    if (playbackInfo == null) return false;
+                    bool isCurrentlyPlaying = playbackInfo.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+                    if (isCurrentlyPlaying != targetPlaying)
+                        ok = await smtc.TryTogglePlayPauseAsync().AsTask().ConfigureAwait(false);
+                    else
+                        ok = true;
+                }
+                return ok;
+            }
+            catch { }
+        }
+        return false;
+    }
+
+    private bool ApplyCachedPlaybackStateLocked(string sessionId, bool isPlaying)
+    {
+        int idx = _currentSessions.FindIndex(s => string.Equals(s.SessionId, sessionId, StringComparison.Ordinal));
+        if (idx < 0) return false;
+
+        var cur = _currentSessions[idx];
+        bool eff = isPlaying && !cur.IsMuted && cur.Volume > 0.005f;
+        if (cur.IsPlaying == isPlaying && cur.IsEffectivelyPlaying == eff)
+            return false;
+
+        _currentSessions[idx] = new MediaSessionInfo
+        {
+            SessionId = cur.SessionId,
+            AppKey = cur.AppKey,
+            SiteKey = cur.SiteKey,
+            DisplayName = cur.DisplayName,
+            ExePath = cur.ExePath,
+            ProcessIds = cur.ProcessIds,
+            Title = cur.Title,
+            Artist = cur.Artist,
+            IsPlaying = isPlaying,
+            IsEffectivelyPlaying = eff,
+            IsBrowser = cur.IsBrowser,
+            IsVideoLikely = cur.IsVideoLikely,
+            IsMuted = cur.IsMuted,
+            Volume = cur.Volume,
+            Source = cur.Source,
+            IsPassiveTab = cur.IsPassiveTab
+        };
+        return true;
     }
 
     public bool? TryGetLiveIsPlaying(string sessionId)
@@ -1483,9 +1578,12 @@ internal sealed class MediaSessionManager : IDisposable
         bool hasBridge;
         lock (_sessionsLock)
         {
+            if (_pendingPlayback.TryGetValue(sessionId, out var pend) && pend.WorkerRunning)
+                return pend.DesiredPlaying;
+
             if (_optimisticPlayback.TryGetValue(sessionId, out var opt))
             {
-                if (Environment.TickCount64 < opt.UntilTick)
+                if (Environment.TickCount64 < opt.MaxUntilTick)
                     return opt.ExpectedPlaying;
                 _optimisticPlayback.Remove(sessionId);
             }
@@ -1518,15 +1616,18 @@ internal sealed class MediaSessionManager : IDisposable
 
     private void SchedulePostCommandRefresh()
     {
+        long seq = Interlocked.Increment(ref _postCommandRefreshSeq);
         _ = Task.Run(async () =>
         {
-            await Task.Delay(240).ConfigureAwait(false);
-            if (!_disposed)
-                await RefreshAsync().ConfigureAwait(false);
+            await Task.Delay(500).ConfigureAwait(false);
+            if (_disposed || Interlocked.Read(ref _postCommandRefreshSeq) != seq)
+                return;
+            await RefreshAsync().ConfigureAwait(false);
 
-            await Task.Delay(510).ConfigureAwait(false);
-            if (!_disposed)
-                await RefreshAsync().ConfigureAwait(false);
+            await Task.Delay(750).ConfigureAwait(false);
+            if (_disposed || Interlocked.Read(ref _postCommandRefreshSeq) != seq)
+                return;
+            await RefreshAsync().ConfigureAwait(false);
         });
     }
 
@@ -1634,18 +1735,46 @@ internal sealed class MediaSessionManager : IDisposable
                 var playback = smtc.GetPlaybackInfo();
                 if (playback != null && timeline != null && timeline.EndTime > timeline.StartTime)
                 {
-                    TimeSpan current = timeline.Position;
-                    if (playback.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing &&
-                        timeline.LastUpdatedTime > DateTimeOffset.MinValue)
+                    bool isPlaying = playback.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+                    long now = Environment.TickCount64;
+                    long baseTicks = timeline.Position.Ticks;
+                    long currentTicks = baseTicks;
+                    bool usedOptimistic = false;
+
+                    lock (_sessionsLock)
+                    {
+                        if (_optimisticSeekPos.TryGetValue(sessionId, out var opt))
+                        {
+                            if (now < opt.UntilTick && Math.Abs(baseTicks - opt.BaseTimelineTicks) < TimeSpan.TicksPerSecond)
+                            {
+                                currentTicks = opt.TargetTicks + (isPlaying ? TimeSpan.FromMilliseconds(Math.Max(0, now - opt.RecordedTick)).Ticks : 0);
+                                usedOptimistic = true;
+                            }
+                            else
+                            {
+                                _optimisticSeekPos.Remove(sessionId);
+                            }
+                        }
+                    }
+
+                    if (!usedOptimistic && isPlaying && timeline.LastUpdatedTime > DateTimeOffset.MinValue)
                     {
                         var elapsed = DateTimeOffset.UtcNow - timeline.LastUpdatedTime;
                         if (elapsed > TimeSpan.Zero && elapsed < TimeSpan.FromMinutes(1))
-                            current += elapsed;
+                            currentTicks += elapsed.Ticks;
                     }
 
-                    long targetTicks = current.Ticks + TimeSpan.FromSeconds(deltaSeconds).Ticks;
+                    long targetTicks = currentTicks + TimeSpan.FromSeconds(deltaSeconds).Ticks;
                     targetTicks = Math.Clamp(targetTicks, timeline.StartTime.Ticks, timeline.EndTime.Ticks);
-                    return await smtc.TryChangePlaybackPositionAsync(targetTicks).AsTask();
+                    bool ok = await smtc.TryChangePlaybackPositionAsync(targetTicks).AsTask().ConfigureAwait(false);
+                    if (ok)
+                    {
+                        lock (_sessionsLock)
+                        {
+                            _optimisticSeekPos[sessionId] = (baseTicks, targetTicks, now, now + 900);
+                        }
+                    }
+                    return ok;
                 }
             }
             catch { }
@@ -1653,7 +1782,7 @@ internal sealed class MediaSessionManager : IDisposable
         return false;
     }
 
-    public async Task<int?> SetSessionVolumeAsync(string sessionId, float level)
+    public async Task<int?> SetSessionVolumeAsync(string sessionId, float level, bool isUserAction = false)
     {
         var info = FindSessionInfo(sessionId);
         if (info == null) return null;
@@ -1676,11 +1805,13 @@ internal sealed class MediaSessionManager : IDisposable
         }
 
         bool desktopMuted = clamped > 0.005f ? false : info.IsMuted;
+        if (isUserAction)
+            MarkUserAudioAttenuation(info, desktopMuted, clamped);
         UpdateCachedVolumeState(sessionId, clamped, desktopMuted);
         return _audioService.SetAppVolume(info.ProcessIds, clamped);
     }
 
-    public async Task<int?> AdjustSessionVolumeAsync(string sessionId, float delta)
+    public async Task<int?> AdjustSessionVolumeAsync(string sessionId, float delta, bool isUserAction = false)
     {
         var info = FindSessionInfo(sessionId);
         if (info == null) return null;
@@ -1689,7 +1820,7 @@ internal sealed class MediaSessionManager : IDisposable
         {
             float baseVol = info.IsMuted && delta > 0f && info.Volume <= 0.005f ? 0f : info.Volume;
             float next = Math.Clamp(baseVol + delta, 0f, 1f);
-            return await SetSessionVolumeAsync(sessionId, next).ConfigureAwait(false);
+            return await SetSessionVolumeAsync(sessionId, next, isUserAction).ConfigureAwait(false);
         }
 
         int? pct = _audioService.AdjustAppVolume(info.ProcessIds, delta);
@@ -1697,6 +1828,8 @@ internal sealed class MediaSessionManager : IDisposable
         {
             float nextVol = Math.Clamp(pct.Value / 100f, 0f, 1f);
             bool nextMuted = delta > 0f ? false : info.IsMuted;
+            if (isUserAction)
+                MarkUserAudioAttenuation(info, nextMuted, nextVol);
             UpdateCachedVolumeState(sessionId, nextVol, nextMuted);
         }
         return pct;
@@ -1725,9 +1858,27 @@ internal sealed class MediaSessionManager : IDisposable
         if (result.HasValue)
         {
             float nextVol = (!result.Value && info.Volume <= 0.005f) ? 0.5f : info.Volume;
+            MarkUserAudioAttenuation(info, result.Value, nextVol);
             UpdateCachedVolumeState(sessionId, nextVol, result.Value);
         }
         return result;
+    }
+
+    private void MarkUserAudioAttenuation(MediaSessionInfo info, bool isMuted, float volume)
+    {
+        string gKey = ProcessResolver.NormalizeAppGroupKey(info.AppKey);
+        if (string.IsNullOrEmpty(gKey))
+            return;
+
+        lock (_sessionsLock)
+        {
+            if (isMuted || volume < 0.99f)
+                _userAttenuatedAudioGroups.Add(gKey);
+            else
+                _userAttenuatedAudioGroups.Remove(gKey);
+
+            _audioLastHeardTick[gKey] = Environment.TickCount64;
+        }
     }
 
     public async Task<bool> FocusSessionAsync(string sessionId)

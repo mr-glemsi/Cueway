@@ -14,7 +14,9 @@ internal enum GlobalHotkeySlot
     VolumeUp = 5,
     VolumeDown = 6,
     VolumeMute = 7,
-    CycleAudioDevice = 8
+    CycleAudioDevice = 8,
+    SeekForward = 9,
+    SeekBackward = 10
 }
 
 internal sealed class StateStore : IDisposable
@@ -146,6 +148,20 @@ internal sealed class StateStore : IDisposable
         SanitizeCustomThemes(s.CustomThemes);
         UI.Theme.SetCustomThemes(s.CustomThemes);
         s.Theme = UI.Theme.NormalizeId(s.Theme);
+        s.VolumeBarStyle = UI.Theme.NormalizeVolumeBarStyle(s.VolumeBarStyle);
+        if (s.VolumeBarStyle != "custom")
+        {
+            s.VolumeBarFillHex = string.Empty;
+            s.VolumeBarTrackHex = string.Empty;
+            s.VolumeBarThumbHex = string.Empty;
+        }
+        else
+        {
+            s.VolumeBarFillHex = UI.Theme.NormalizeOptionalHex(s.VolumeBarFillHex);
+            s.VolumeBarTrackHex = UI.Theme.NormalizeOptionalHex(s.VolumeBarTrackHex);
+            s.VolumeBarThumbHex = UI.Theme.NormalizeOptionalHex(s.VolumeBarThumbHex);
+        }
+        UI.Theme.SetVolumeBarStyle(s.VolumeBarStyle, s.VolumeBarFillHex, s.VolumeBarTrackHex, s.VolumeBarThumbHex);
         s.VolumeStepPercent = Math.Clamp(s.VolumeStepPercent, 1, 20);
         s.DuckVolumePercent = Math.Clamp(s.DuckVolumePercent, 5, 80);
         s.SeekSeconds = Math.Clamp(s.SeekSeconds, 1, 120);
@@ -154,6 +170,8 @@ internal sealed class StateStore : IDisposable
         s.HotkeyManualLock = HotkeyHelper.Normalize(s.HotkeyManualLock);
         s.HotkeyPlayPause = HotkeyHelper.Normalize(s.HotkeyPlayPause, allowAnySingleKey: true);
         s.HotkeyPromotePlaying = HotkeyHelper.Normalize(s.HotkeyPromotePlaying, allowAnySingleKey: true);
+        s.HotkeySeekForward = HotkeyHelper.Normalize(s.HotkeySeekForward, allowAnySingleKey: true);
+        s.HotkeySeekBackward = HotkeyHelper.Normalize(s.HotkeySeekBackward, allowAnySingleKey: true);
         s.HotkeyVolumeUp = HotkeyHelper.Normalize(s.HotkeyVolumeUp);
         s.HotkeyVolumeDown = HotkeyHelper.Normalize(s.HotkeyVolumeDown);
         s.HotkeyVolumeMute = HotkeyHelper.Normalize(s.HotkeyVolumeMute);
@@ -260,6 +278,10 @@ internal sealed class StateStore : IDisposable
         {
             Language = s.Language,
             Theme = s.Theme,
+            VolumeBarStyle = s.VolumeBarStyle,
+            VolumeBarFillHex = s.VolumeBarFillHex,
+            VolumeBarTrackHex = s.VolumeBarTrackHex,
+            VolumeBarThumbHex = s.VolumeBarThumbHex,
             StartMinimized = s.StartMinimized,
             MinimizeToTrayOnClose = s.MinimizeToTrayOnClose,
             AlwaysOnTop = s.AlwaysOnTop,
@@ -285,6 +307,8 @@ internal sealed class StateStore : IDisposable
             HotkeyManualLock = s.HotkeyManualLock,
             HotkeyPlayPause = s.HotkeyPlayPause,
             HotkeyPromotePlaying = s.HotkeyPromotePlaying,
+            HotkeySeekForward = s.HotkeySeekForward,
+            HotkeySeekBackward = s.HotkeySeekBackward,
             HotkeyVolumeUp = s.HotkeyVolumeUp,
             HotkeyVolumeDown = s.HotkeyVolumeDown,
             HotkeyVolumeMute = s.HotkeyVolumeMute,
@@ -511,7 +535,7 @@ internal sealed class StateStore : IDisposable
     {
         string normalized = HotkeyHelper.Normalize(
             hotkey,
-            allowAnySingleKey: slot is GlobalHotkeySlot.PlayPause or GlobalHotkeySlot.PromotePlaying);
+            allowAnySingleKey: slot is GlobalHotkeySlot.PlayPause or GlobalHotkeySlot.PromotePlaying or GlobalHotkeySlot.SeekForward or GlobalHotkeySlot.SeekBackward);
         lock (_lock)
         {
             ClearDuplicateHotkeyLocked(normalized, exceptGlobalSlot: slot);
@@ -528,6 +552,12 @@ internal sealed class StateStore : IDisposable
                     break;
                 case GlobalHotkeySlot.PromotePlaying:
                     _state.Settings.HotkeyPromotePlaying = normalized;
+                    break;
+                case GlobalHotkeySlot.SeekForward:
+                    _state.Settings.HotkeySeekForward = normalized;
+                    break;
+                case GlobalHotkeySlot.SeekBackward:
+                    _state.Settings.HotkeySeekBackward = normalized;
                     break;
                 case GlobalHotkeySlot.VolumeUp:
                     _state.Settings.HotkeyVolumeUp = normalized;
@@ -608,6 +638,14 @@ internal sealed class StateStore : IDisposable
             string.Equals(_state.Settings.HotkeyPromotePlaying, normalizedHotkey, StringComparison.OrdinalIgnoreCase))
             _state.Settings.HotkeyPromotePlaying = string.Empty;
 
+        if (exceptGlobalSlot != GlobalHotkeySlot.SeekForward &&
+            string.Equals(_state.Settings.HotkeySeekForward, normalizedHotkey, StringComparison.OrdinalIgnoreCase))
+            _state.Settings.HotkeySeekForward = string.Empty;
+
+        if (exceptGlobalSlot != GlobalHotkeySlot.SeekBackward &&
+            string.Equals(_state.Settings.HotkeySeekBackward, normalizedHotkey, StringComparison.OrdinalIgnoreCase))
+            _state.Settings.HotkeySeekBackward = string.Empty;
+
         if (exceptGlobalSlot != GlobalHotkeySlot.VolumeUp &&
             string.Equals(_state.Settings.HotkeyVolumeUp, normalizedHotkey, StringComparison.OrdinalIgnoreCase))
             _state.Settings.HotkeyVolumeUp = string.Empty;
@@ -667,7 +705,18 @@ internal sealed class StateStore : IDisposable
         StateChanged?.Invoke();
     }
 
-    public CustomThemePreset SaveCustomTheme(string? existingId, string name, uint bgRgb, uint cardRgb, uint accentRgb, bool activate = true)
+    public CustomThemePreset SaveCustomTheme(
+        string? existingId,
+        string name,
+        uint bgRgb,
+        uint cardRgb,
+        uint accentRgb,
+        bool activate = true,
+        uint? borderRgb = null,
+        uint? cardElevatedRgb = null,
+        uint? sliderFillRgb = null,
+        uint? sliderTrackRgb = null,
+        uint? sliderThumbRgb = null)
     {
         string cleanName = string.IsNullOrWhiteSpace(name) ? Strings.ThemeDefaultCustomName : name.Trim();
         if (cleanName.Length > 28)
@@ -678,6 +727,11 @@ internal sealed class StateStore : IDisposable
         string bgHex = UI.Theme.FormatHex(bgRgb);
         string cardHex = UI.Theme.FormatHex(cardRgb);
         string accentHex = UI.Theme.FormatHex(accentRgb);
+        string borderHex = borderRgb.HasValue ? UI.Theme.FormatHex(borderRgb.Value) : string.Empty;
+        string cardElevatedHex = cardElevatedRgb.HasValue ? UI.Theme.FormatHex(cardElevatedRgb.Value) : string.Empty;
+        string sliderFillHex = sliderFillRgb.HasValue ? UI.Theme.FormatHex(sliderFillRgb.Value) : string.Empty;
+        string sliderTrackHex = sliderTrackRgb.HasValue ? UI.Theme.FormatHex(sliderTrackRgb.Value) : string.Empty;
+        string sliderThumbHex = sliderThumbRgb.HasValue ? UI.Theme.FormatHex(sliderThumbRgb.Value) : string.Empty;
 
         CustomThemePreset saved;
         lock (_lock)
@@ -696,6 +750,11 @@ internal sealed class StateStore : IDisposable
                 target.BgHex = bgHex;
                 target.CardHex = cardHex;
                 target.AccentHex = accentHex;
+                target.BorderHex = borderHex;
+                target.CardElevatedHex = cardElevatedHex;
+                target.SliderFillHex = sliderFillHex;
+                target.SliderTrackHex = sliderTrackHex;
+                target.SliderThumbHex = sliderThumbHex;
                 saved = CloneCustomTheme(target);
             }
             else
@@ -707,7 +766,12 @@ internal sealed class StateStore : IDisposable
                     Name = cleanName,
                     BgHex = bgHex,
                     CardHex = cardHex,
-                    AccentHex = accentHex
+                    AccentHex = accentHex,
+                    BorderHex = borderHex,
+                    CardElevatedHex = cardElevatedHex,
+                    SliderFillHex = sliderFillHex,
+                    SliderTrackHex = sliderTrackHex,
+                    SliderThumbHex = sliderThumbHex
                 };
                 if (_state.Settings.CustomThemes.Count >= 20)
                     _state.Settings.CustomThemes.RemoveAt(0);
@@ -716,7 +780,16 @@ internal sealed class StateStore : IDisposable
             }
 
             if (activate)
+            {
                 _state.Settings.Theme = saved.Id;
+                if (string.Equals(_state.Settings.VolumeBarStyle, "custom", StringComparison.OrdinalIgnoreCase))
+                {
+                    _state.Settings.VolumeBarStyle = "accent";
+                    _state.Settings.VolumeBarFillHex = string.Empty;
+                    _state.Settings.VolumeBarTrackHex = string.Empty;
+                    _state.Settings.VolumeBarThumbHex = string.Empty;
+                }
+            }
 
             NormalizeSettings(_state.Settings);
             UI.Theme.SetCustomThemes(_state.Settings.CustomThemes);
@@ -958,7 +1031,12 @@ internal sealed class StateStore : IDisposable
         Name = src.Name,
         BgHex = src.BgHex,
         CardHex = src.CardHex,
-        AccentHex = src.AccentHex
+        AccentHex = src.AccentHex,
+        BorderHex = src.BorderHex,
+        CardElevatedHex = src.CardElevatedHex,
+        SliderFillHex = src.SliderFillHex,
+        SliderTrackHex = src.SliderTrackHex,
+        SliderThumbHex = src.SliderThumbHex
     };
 
     private static void SanitizeCustomThemes(List<CustomThemePreset> list)
@@ -989,6 +1067,11 @@ internal sealed class StateStore : IDisposable
             item.BgHex = UI.Theme.FormatHex(bg);
             item.CardHex = UI.Theme.FormatHex(card);
             item.AccentHex = UI.Theme.FormatHex(accent);
+            item.BorderHex = UI.Theme.NormalizeOptionalHex(item.BorderHex);
+            item.CardElevatedHex = UI.Theme.NormalizeOptionalHex(item.CardElevatedHex);
+            item.SliderFillHex = UI.Theme.NormalizeOptionalHex(item.SliderFillHex);
+            item.SliderTrackHex = UI.Theme.NormalizeOptionalHex(item.SliderTrackHex);
+            item.SliderThumbHex = UI.Theme.NormalizeOptionalHex(item.SliderThumbHex);
         }
         if (list.Count > 20)
             list.RemoveRange(0, list.Count - 20);
