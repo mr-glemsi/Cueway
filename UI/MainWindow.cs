@@ -3888,11 +3888,14 @@ internal sealed unsafe class MainWindow : IDisposable
             () => _stateStore.UpdateSettings(s => s.AlwaysOnTop = !s.AlwaysOnTop));
         y += S(8);
 
-        y = DrawToggleSettingRow(x, y, w, headerH, "set_auto_update",
-            Strings.SetAutoUpdateTitle, Strings.SetAutoUpdateSub,
-            _settings.AutoCheckUpdates,
-            () => _stateStore.UpdateSettings(s => s.AutoCheckUpdates = !s.AutoCheckUpdates));
-        y += S(8);
+        if (!_updateService.IsStoreManaged)
+        {
+            y = DrawToggleSettingRow(x, y, w, headerH, "set_auto_update",
+                Strings.SetAutoUpdateTitle, Strings.SetAutoUpdateSub,
+                _settings.AutoCheckUpdates,
+                () => _stateStore.UpdateSettings(s => s.AutoCheckUpdates = !s.AutoCheckUpdates));
+            y += S(8);
+        }
 
         y = DrawUpdateCheckRow(x, y, w, headerH);
 
@@ -4276,52 +4279,64 @@ internal sealed unsafe class MainWindow : IDisposable
         uint btnBorder;
         Action onBtnClick;
 
-        switch (snap.Phase)
+        if (_updateService.IsStoreManaged)
         {
-            case UpdatePhase.Checking:
-                btnLabel = Strings.BtnCheckingUpdates;
-                btnBg = Theme.BgControl;
-                btnBgHover = Theme.BgControl;
-                btnFg = Theme.TextSecondary;
-                btnBorder = Theme.BorderSubtle;
-                onBtnClick = () => { };
-                break;
+            btnLabel = Strings.BtnOpenStore;
+            btnBg = Theme.BgControl;
+            btnBgHover = Theme.BgControlHover;
+            btnFg = Theme.TextPrimary;
+            btnBorder = Theme.BorderStrong;
+            onBtnClick = AppUpdateService.OpenMicrosoftStoreUpdates;
+        }
+        else
+        {
+            switch (snap.Phase)
+            {
+                case UpdatePhase.Checking:
+                    btnLabel = Strings.BtnCheckingUpdates;
+                    btnBg = Theme.BgControl;
+                    btnBgHover = Theme.BgControl;
+                    btnFg = Theme.TextSecondary;
+                    btnBorder = Theme.BorderSubtle;
+                    onBtnClick = () => { };
+                    break;
 
-            case UpdatePhase.Available:
-                btnLabel = Strings.UpdateBtnDownload;
-                btnBg = Theme.AccentSoft;
-                btnBgHover = Theme.Accent;
-                btnFg = string.Equals(_hoverId, "set_upd_action", StringComparison.Ordinal) ? Theme.OnAccent : Theme.TextPrimary;
-                btnBorder = Theme.Accent;
-                onBtnClick = () => _updateService.StartDownload();
-                break;
+                case UpdatePhase.Available:
+                    btnLabel = Strings.UpdateBtnDownload;
+                    btnBg = Theme.AccentSoft;
+                    btnBgHover = Theme.Accent;
+                    btnFg = string.Equals(_hoverId, "set_upd_action", StringComparison.Ordinal) ? Theme.OnAccent : Theme.TextPrimary;
+                    btnBorder = Theme.Accent;
+                    onBtnClick = () => _updateService.StartDownload();
+                    break;
 
-            case UpdatePhase.Downloading:
-                btnLabel = Strings.UpdateBtnCancel;
-                btnBg = Theme.BgControl;
-                btnBgHover = Theme.BgControlHover;
-                btnFg = Theme.TextPrimary;
-                btnBorder = Theme.BorderStrong;
-                onBtnClick = () => _updateService.CancelDownload();
-                break;
+                case UpdatePhase.Downloading:
+                    btnLabel = Strings.UpdateBtnCancel;
+                    btnBg = Theme.BgControl;
+                    btnBgHover = Theme.BgControlHover;
+                    btnFg = Theme.TextPrimary;
+                    btnBorder = Theme.BorderStrong;
+                    onBtnClick = () => _updateService.CancelDownload();
+                    break;
 
-            case UpdatePhase.ReadyToInstall:
-                btnLabel = Strings.UpdateBtnInstall;
-                btnBg = Theme.GreenSoft;
-                btnBgHover = Theme.Green;
-                btnFg = string.Equals(_hoverId, "set_upd_action", StringComparison.Ordinal) ? Theme.OnAccent : Theme.Green;
-                btnBorder = Theme.Green;
-                onBtnClick = LaunchDownloadedUpdate;
-                break;
+                case UpdatePhase.ReadyToInstall:
+                    btnLabel = Strings.UpdateBtnInstall;
+                    btnBg = Theme.GreenSoft;
+                    btnBgHover = Theme.Green;
+                    btnFg = string.Equals(_hoverId, "set_upd_action", StringComparison.Ordinal) ? Theme.OnAccent : Theme.Green;
+                    btnBorder = Theme.Green;
+                    onBtnClick = LaunchDownloadedUpdate;
+                    break;
 
-            default:
-                btnLabel = Strings.BtnCheckUpdates;
-                btnBg = Theme.BgControl;
-                btnBgHover = Theme.BgControlHover;
-                btnFg = Theme.TextPrimary;
-                btnBorder = Theme.BorderStrong;
-                onBtnClick = () => _ = _updateService.CheckForUpdatesAsync(silent: false);
-                break;
+                default:
+                    btnLabel = Strings.BtnCheckUpdates;
+                    btnBg = Theme.BgControl;
+                    btnBgHover = Theme.BgControlHover;
+                    btnFg = Theme.TextPrimary;
+                    btnBorder = Theme.BorderStrong;
+                    onBtnClick = () => _ = _updateService.CheckForUpdatesAsync(silent: false);
+                    break;
+            }
         }
 
         int btnH = S(32);
@@ -4343,7 +4358,9 @@ internal sealed unsafe class MainWindow : IDisposable
         if (bx + verPillW <= rightLimit)
             DrawPillBadge(bx, y + S(10), verBadge, Theme.Accent, Theme.AccentSoft);
 
-        string subtitle = snap.Phase switch
+        string subtitle = _updateService.IsStoreManaged
+            ? Strings.SetUpdateSubStoreManaged(snap.CurrentVersion)
+            : snap.Phase switch
         {
             UpdatePhase.Checking => Strings.SetUpdateSubChecking,
             UpdatePhase.UpToDate => Strings.SetUpdateSubUpToDate(snap.CurrentVersion),
@@ -4358,7 +4375,9 @@ internal sealed unsafe class MainWindow : IDisposable
             UpdatePhase.Failed => snap.ResolveErrorMessage() ?? Strings.SetUpdateSubFailed,
             _ => Strings.SetUpdateSubCurrent(snap.CurrentVersion)
         };
-        uint subFg = snap.Phase switch
+        uint subFg = _updateService.IsStoreManaged
+            ? Theme.TextSecondary
+            : snap.Phase switch
         {
             UpdatePhase.Available => Theme.Accent,
             UpdatePhase.ReadyToInstall or UpdatePhase.UpToDate => Theme.Green,

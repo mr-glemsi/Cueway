@@ -104,6 +104,7 @@ internal sealed class AppUpdateService : IDisposable
     public event Action<string>? UpdateAvailableNotified;
 
     public string CurrentVersion => _currentVersion;
+    public bool IsStoreManaged { get; } = Interop.Win32.IsRunningAsMsixPackage();
 
     public AppUpdateService()
         : this(
@@ -172,6 +173,9 @@ internal sealed class AppUpdateService : IDisposable
 
     public Task CheckIfStaleAsync()
     {
+        if (IsStoreManaged)
+            return Task.CompletedTask;
+
         lock (_syncLock)
         {
             if (_disposed || _checkInFlight)
@@ -189,6 +193,8 @@ internal sealed class AppUpdateService : IDisposable
 
     public async Task CheckForUpdatesAsync(bool silent = false, int initialDelayMs = 0)
     {
+        if (IsStoreManaged)
+            return;
         if (initialDelayMs > 0)
         {
             try
@@ -392,6 +398,9 @@ internal sealed class AppUpdateService : IDisposable
 
     public void StartDownload()
     {
+        if (IsStoreManaged)
+            return;
+
         string url;
         string targetVer;
         long expectedSize;
@@ -643,8 +652,28 @@ internal sealed class AppUpdateService : IDisposable
         }
     }
 
+    public static void OpenMicrosoftStoreUpdates()
+    {
+        try
+        {
+            using var _ = Process.Start(new ProcessStartInfo("ms-windows-store://pdp/?productid=9P6C20S6SF2Z")
+            {
+                UseShellExecute = true
+            });
+        }
+        catch
+        {
+        }
+    }
+
     public bool TryLaunchInstaller(out string? errorMessage)
     {
+        if (IsStoreManaged)
+        {
+            errorMessage = null;
+            return false;
+        }
+
         string? path;
         lock (_syncLock)
         {
