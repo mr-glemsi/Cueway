@@ -965,10 +965,11 @@ internal sealed unsafe class ThemeEditorWindow : IDisposable
         GdiPlus.FillRoundedRect(gfx, pillX + fillW - S(2), barY - S(2), S(4), S(10), SF(2), GdiPlus.Argb(barThumb));
 
         int textX = iconX + S(44);
-        int prioW = S(74);
+        int maxPrioW = Math.Max(S(60), pillX - S(10) - (textX + S(78)));
+        int prioW = Math.Clamp(MeasureTextWidth(dc, Strings.BadgePriorityTarget, 10, Win32.FW_SEMIBOLD) + S(16), S(60), maxPrioW);
         DrawText(dc, "YouTube", textX, y + S(14), textX + S(74), y + S(36), 13, Win32.FW_BOLD, p.TextPrimary);
         GdiPlus.FillRoundedRect(gfx, textX + S(78), y + S(14), prioW, pillH, pillH / 2f, GdiPlus.Argb(p.AccentSoft));
-        DrawText(dc, Strings.BadgePriorityTarget, textX + S(78), y + S(14), textX + S(78) + prioW, y + S(14) + pillH,
+        DrawText(dc, Strings.BadgePriorityTarget, textX + S(78) + S(6), y + S(14), textX + S(78) + prioW - S(6), y + S(14) + pillH,
             10, Win32.FW_SEMIBOLD, p.Accent, centered: true);
 
         DrawText(dc, "Cueway Companion • 100%", textX, y + S(40), pillX - S(10), y + S(62), 11, Win32.FW_NORMAL, p.TextSecondary);
@@ -979,11 +980,31 @@ internal sealed unsafe class ThemeEditorWindow : IDisposable
         uint bgNormal, uint bgHover, uint fg, uint border, Action onClick)
     {
         bool hovered = string.Equals(_hoverId, id, StringComparison.Ordinal);
-        GdiPlus.FillAndStrokeRoundedRect(gfx, x, y, w, h, SF(7),
+        GdiPlus.FillAndStrokeRoundedRect(gfx, x, y, w, h, SF(8),
             GdiPlus.Argb(hovered ? bgHover : bgNormal),
             GdiPlus.Argb(border));
-        DrawText(dc, text, x, y, x + w, y + h, 12, Win32.FW_SEMIBOLD, fg, centered: true);
+        DrawText(dc, text, x + S(6), y, x + w - S(6), y + h, 12, Win32.FW_SEMIBOLD, fg, centered: true);
         _hitRegions.Add(new HitRegion(new Win32.RECT { Left = x, Top = y, Right = x + w, Bottom = y + h }, id, onClick));
+    }
+
+    private int MeasureTextWidth(nint dc, string text, int ptSize, int weight)
+    {
+        if (string.IsNullOrEmpty(text)) return 0;
+        nint font = GetOrCreateFont(ptSize, weight);
+        if (font == 0)
+            return (int)MathF.Ceiling(text.Length * S(ptSize) * 0.6f);
+
+        nint old = Win32.SelectObject(dc, font);
+        try
+        {
+            var rc = new Win32.RECT { Left = 0, Top = 0, Right = 2000, Bottom = S(40) };
+            Win32.DrawTextW(dc, text, -1, &rc, Win32.DT_CALCRECT | Win32.DT_SINGLELINE | Win32.DT_NOPREFIX);
+            return Math.Max(0, rc.Right - rc.Left);
+        }
+        finally
+        {
+            Win32.SelectObject(dc, old);
+        }
     }
 
     private void DrawText(nint dc, string text, int left, int top, int right, int bottom, int ptSize, int weight, uint rgb, bool centered = false)

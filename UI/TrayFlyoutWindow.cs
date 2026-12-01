@@ -1646,11 +1646,12 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
         int topRowY = bandY + S(5);
         int topRowH = S(18);
 
-        string label = $"{Strings.QuickPriorityLabel}:";
-        _d2d.DrawText(label, padX, topRowY, w - padX, topRowY + topRowH, 10, Win32.FW_BOLD, Theme.TextMuted, _dpi);
-
         int manageW = Math.Clamp(_d2d.MeasureTextWidth(Strings.BtnManageAll, 10, Win32.FW_SEMIBOLD, _dpi) + S(8), S(96), S(168));
         int manageX = w - padX - manageW;
+
+        string label = $"{Strings.QuickPriorityLabel}:";
+        _d2d.DrawText(label, padX, topRowY, manageX - S(8), topRowY + topRowH, 10, Win32.FW_BOLD, Theme.TextMuted, _dpi);
+
         const string manageId = "fly_qp_manage";
         float manHovT = GetHoverT(manageId);
         _d2d.DrawText(Strings.BtnManageAll, manageX, topRowY, manageX + manageW, topRowY + topRowH, 10, Win32.FW_SEMIBOLD,
@@ -1690,7 +1691,7 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
             float hovT = isTop ? 0f : GetHoverT(hitId);
             uint chipBg = isTop ? Theme.AccentSoft : Theme.BlendRgb(Theme.BgControl, Theme.BgControlHover, hovT);
             uint chipBorder = isTop ? Theme.Accent : Theme.BlendRgb(Theme.BorderSubtle, Theme.Accent, hovT);
-            _d2d.FillAndStrokeRoundedRect(curX, pillY, chipW, pillH, SF(7),
+            _d2d.FillAndStrokeRoundedRect(curX, pillY, chipW, pillH, SF(8),
                 chipBg, 1f, chipBorder, isTop ? 0.5f : (0.9f + 0.1f * hovT), 1f);
             _d2d.DrawText(chipText, curX + S(5), pillY, curX + chipW - S(5), pillY + pillH, 10,
                 Win32.FW_SEMIBOLD, isTop ? Theme.Accent : Theme.TextPrimary, _dpi, centered: true);

@@ -33,3 +33,4 @@
 - **D2D Cache & İkonlar:** TextFormat, TextWidth, IconBitmap, gradient brush ve ArcGeometry önbelleklenir; tepsiye küçülünce render target sıcak kalır; ikon yükleme UI thread'ini bloklamadan `DynamicIconRenderer.GetIconForAppNonBlocking` / `WarmupIconsAsync` ile yapılır.
 - **DPI & 13 Dil Fontu:** DirectWrite font/locale daima `Strings.ResolveDirectWriteFontFamily()` / `ResolveDirectWriteLocale()` üzerinden çözülmeli; metin/geometri çizimlerinde güncel pencere DPI'ı kullanılmalı.
 - **Build & Paket:** Debug `dotnet build -c Debug`, Release AOT `dotnet publish -c Release -r win-x64`, kurulum `ISCC.exe /Q /DMyAppVersion=<ver> Cueway.iss`.
+- **Sürümleme:** Her sürümde patch +1 artırılır (1.6.1 -> 1.6.2 -> ... -> 1.6.9 -> 1.7.0); kullanıcı onaylamadan minor/major atlanmaz.

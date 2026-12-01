@@ -625,14 +625,14 @@ internal sealed unsafe class ExtensionGuideWindow : IDisposable
         {
             uint bFg = _bannerIsError ? Theme.Red : Theme.Green;
             uint bBg = _bannerIsError ? Theme.RedSoft : Theme.GreenSoft;
-            GdiPlus.FillAndStrokeRoundedRect(gfx, pad, stripY, contentW, stripH, SF(7),
+            GdiPlus.FillAndStrokeRoundedRect(gfx, pad, stripY, contentW, stripH, SF(8),
                 GdiPlus.Argb(bBg), GdiPlus.Argb(bFg, 160));
             DrawText(dc, _bannerText!, pad + S(12), stripY, pad + contentW - S(12), stripY + stripH,
                 11, Win32.FW_SEMIBOLD, bFg);
         }
         else if (isConnected)
         {
-            GdiPlus.FillAndStrokeRoundedRect(gfx, pad, stripY, contentW, stripH, SF(7),
+            GdiPlus.FillAndStrokeRoundedRect(gfx, pad, stripY, contentW, stripH, SF(8),
                 GdiPlus.Argb(Theme.GreenSoft), GdiPlus.Argb(Theme.Green, 160));
             DrawText(dc, Strings.GuideConnectedNow, pad + S(12), stripY, pad + contentW - S(12), stripY + stripH,
                 11, Win32.FW_SEMIBOLD, Theme.Green, centered: true);
@@ -642,7 +642,7 @@ internal sealed unsafe class ExtensionGuideWindow : IDisposable
             string targetPath = isFirefox
                 ? Path.Combine(ExtensionSetupService.GetFirefoxExtensionDir(), "manifest.json")
                 : ExtensionSetupService.GetChromiumExtensionDir();
-            GdiPlus.FillAndStrokeRoundedRect(gfx, pad, stripY, contentW, stripH, SF(7),
+            GdiPlus.FillAndStrokeRoundedRect(gfx, pad, stripY, contentW, stripH, SF(8),
                 GdiPlus.Argb(Theme.BgHeader), GdiPlus.Argb(Theme.BorderSubtle));
             DrawText(dc, targetPath, pad + S(12), stripY, pad + contentW - S(12), stripY + stripH,
                 10, Win32.FW_NORMAL, Theme.TextMuted);
@@ -1191,10 +1191,10 @@ internal sealed unsafe class ExtensionGuideWindow : IDisposable
         uint bgNormal, uint bgHover, uint fg, uint border, Action onClick)
     {
         bool hovered = string.Equals(_hoverId, id, StringComparison.Ordinal);
-        GdiPlus.FillAndStrokeRoundedRect(gfx, x, y, w, h, SF(7),
+        GdiPlus.FillAndStrokeRoundedRect(gfx, x, y, w, h, SF(8),
             GdiPlus.Argb(hovered ? bgHover : bgNormal),
             GdiPlus.Argb(border));
-        DrawText(dc, text, x + S(4), y, x + w - S(4), y + h, 11, Win32.FW_SEMIBOLD, fg, centered: true);
+        DrawText(dc, text, x + S(6), y, x + w - S(6), y + h, 11, Win32.FW_SEMIBOLD, fg, centered: true);
         _hitRegions.Add(new HitRegion(new Win32.RECT { Left = x, Top = y, Right = x + w, Bottom = y + h }, id, onClick));
     }
 

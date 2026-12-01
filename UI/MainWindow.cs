@@ -2149,10 +2149,10 @@ internal sealed unsafe class MainWindow : IDisposable
             string msg = Strings.UpdateAvailableBanner(snap.LatestVersion);
             _d2d.DrawText(msg, padX + badgeW + S(10), y, dlX - S(12), y + barH, 12, Win32.FW_SEMIBOLD, Theme.TextPrimary, _dpi);
 
-            bool dlHovered = string.Equals(_hoverId, "upd_btn_dl", StringComparison.Ordinal);
-            _d2d.FillAndStrokeRoundedRect(dlX, btnY, dlW, btnH, SF(7),
-                dlHovered ? Theme.AccentHover : Theme.Accent, 1f, Theme.Accent, 1f);
-            _d2d.DrawText(Strings.UpdateBtnDownload, dlX, btnY, dlX + dlW, btnY + btnH, 12, Win32.FW_SEMIBOLD, Theme.OnAccent, _dpi, centered: true);
+            float dlHovT = GetHoverT("upd_btn_dl");
+            _d2d.FillAndStrokeRoundedRect(dlX, btnY, dlW, btnH, SF(8),
+                Theme.BlendRgb(Theme.Accent, Theme.AccentHover, dlHovT), 1f, Theme.Accent, 1f);
+            _d2d.DrawText(Strings.UpdateBtnDownload, dlX + S(6), btnY, dlX + dlW - S(6), btnY + btnH, 12, Win32.FW_SEMIBOLD, Theme.OnAccent, _dpi, centered: true);
             _hitRegions.Add(new HitRegion(
                 new Win32.RECT { Left = dlX, Top = btnY, Right = dlX + dlW, Bottom = btnY + btnH },
                 "upd_btn_dl",
@@ -2215,10 +2215,10 @@ internal sealed unsafe class MainWindow : IDisposable
             _d2d.DrawText(Strings.UpdateReadyBanner(snap.LatestVersion), padX + dotSz + S(10), y, instX - S(12), y + barH,
                 12, Win32.FW_SEMIBOLD, Theme.TextPrimary, _dpi);
 
-            bool instHover = string.Equals(_hoverId, "upd_btn_install", StringComparison.Ordinal);
-            _d2d.FillAndStrokeRoundedRect(instX, btnY, instW, btnH, SF(7),
-                Theme.Green, instHover ? 1f : 0.90f, Theme.Green, 1f);
-            _d2d.DrawText(Strings.UpdateBtnInstall, instX, btnY, instX + instW, btnY + btnH, 12, Win32.FW_SEMIBOLD, Theme.OnAccent, _dpi, centered: true);
+            float instHovT = GetHoverT("upd_btn_install");
+            _d2d.FillAndStrokeRoundedRect(instX, btnY, instW, btnH, SF(8),
+                Theme.Green, 0.90f + 0.10f * instHovT, Theme.Green, 1f);
+            _d2d.DrawText(Strings.UpdateBtnInstall, instX + S(6), btnY, instX + instW - S(6), btnY + btnH, 12, Win32.FW_SEMIBOLD, Theme.OnAccent, _dpi, centered: true);
             _hitRegions.Add(new HitRegion(
                 new Win32.RECT { Left = instX, Top = btnY, Right = instX + instW, Bottom = btnY + btnH },
                 "upd_btn_install",
@@ -2337,8 +2337,8 @@ internal sealed unsafe class MainWindow : IDisposable
         if (playingCount >= 2)
         {
             int shownCount = Math.Min(playingCount, 3);
-            _d2d.DrawText(Strings.SecLivePlayersCount(shownCount), x, y, x + w, y + S(18), 11, Win32.FW_BOLD, Theme.TextMuted, _dpi);
-            y += S(22);
+            _d2d.DrawText(Strings.SecLivePlayersCount(shownCount), x, y, x + w, y + S(20), 11, Win32.FW_BOLD, Theme.TextMuted, _dpi);
+            y += S(24);
             y = DrawMultiLivePlayerCards(x, y, w, headerH, _snapshot.NowPlayingSessions, nowMs);
         }
         else
@@ -2346,11 +2346,11 @@ internal sealed unsafe class MainWindow : IDisposable
             bool isLivePlaying = _snapshot.NowPlayingTarget != null &&
                                  !_snapshot.IsNowPlayingClosed &&
                                  _snapshot.NowPlayingTarget.IsPlaying;
-            _d2d.DrawText(isLivePlaying ? Strings.SecLivePlayer : Strings.SecNowPlaying, x, y, x + w, y + S(18), 11, Win32.FW_BOLD, Theme.TextMuted, _dpi);
-            y += S(22);
+            _d2d.DrawText(isLivePlaying ? Strings.SecLivePlayer : Strings.SecNowPlaying, x, y, x + w, y + S(20), 11, Win32.FW_BOLD, Theme.TextMuted, _dpi);
+            y += S(24);
             y = DrawNowPlayingHeroCard(x, y, w, headerH, nowMs);
         }
-        y += S(18);
+        y += S(22);
 
         // 2. LIVE MEDIA SESSIONS (2-Col C1 Mixer Deck)
         int liveHeaderY = y;
@@ -2365,11 +2365,13 @@ internal sealed unsafe class MainWindow : IDisposable
         {
             float refHovT = GetHoverT("btn_refresh");
             int refBtnY = liveHeaderY - S(2);
+            uint refFg = Theme.BlendRgb(Theme.TextSecondary, Theme.TextPrimary, refHovT);
             _d2d.FillAndStrokeRoundedRect(refX, refBtnY, refW, refH, SF(8),
-                Theme.BlendRgb(Theme.BgCard, Theme.BgControlHover, refHovT), 1f, Theme.BorderSubtle, 1f);
-            _d2d.DrawRefreshGlyph(refX + S(14), refBtnY + refH * 0.5f, S(13), Theme.TextSecondary, _dpi);
-            _d2d.DrawText(Strings.BtnRefresh, refX + S(24), refBtnY, refX + refW - S(6), refBtnY + refH,
-                11, Win32.FW_SEMIBOLD, Theme.TextSecondary, _dpi, centered: true);
+                Theme.BlendRgb(Theme.BgCard, Theme.BgControlHover, refHovT), 1f,
+                Theme.BlendRgb(Theme.BorderSubtle, Theme.BorderStrong, refHovT), 1f);
+            _d2d.DrawRefreshGlyph(refX + S(14), refBtnY + refH * 0.5f, S(13), refFg, _dpi);
+            _d2d.DrawText(Strings.BtnRefresh, refX + S(24), refBtnY, refX + refW - S(8), refBtnY + refH,
+                11, Win32.FW_SEMIBOLD, refFg, _dpi, centered: true);
             RegisterScrollableHit(
                 new Win32.RECT { Left = refX, Top = refBtnY, Right = refX + refW, Bottom = refBtnY + refH },
                 "btn_refresh",
@@ -3080,10 +3082,10 @@ internal sealed unsafe class MainWindow : IDisposable
     private int DrawQuickPriorityStrip(int x, int y, int w, int headerH)
     {
         int stripH = S(42);
-        _d2d.FillAndStrokeRoundedRect(x, y, w, stripH, SF(11),
+        _d2d.FillAndStrokeRoundedRect(x, y, w, stripH, SF(10),
             Theme.BgCard, 1f, Theme.BorderSubtle, 1f);
 
-        int pad = S(14);
+        int pad = S(16);
         string label = $"{Strings.QuickPriorityLabel}:";
         int labelW = _d2d.MeasureTextWidth(label, 10, Win32.FW_BOLD, _dpi) + S(8);
         _d2d.DrawText(label, x + pad, y, x + pad + labelW, y + stripH, 10, Win32.FW_BOLD, Theme.TextMuted, _dpi);
@@ -3165,7 +3167,7 @@ internal sealed unsafe class MainWindow : IDisposable
         {
             DrawActionButton("btn_clear_hist", Strings.BtnResetHistory, x + w - clearW, y - S(2), clearW, S(26),
                 Theme.BgCard, Theme.RedSoft, Theme.Red, Theme.BorderSubtle,
-                () => _stateStore.ClearPriorityHistory());
+                () => _stateStore.ClearPriorityHistory(), ptSize: 11);
         }
         y += S(28);
 
@@ -3246,7 +3248,7 @@ internal sealed unsafe class MainWindow : IDisposable
             y = listTopY + _priorityApps.Count * (rowH + rowGap) - rowGap;
         }
 
-        y += S(18);
+        y += S(22);
         y = DrawIgnoredAppsSection(x, y, w, headerH);
         return y;
     }
@@ -3533,7 +3535,7 @@ internal sealed unsafe class MainWindow : IDisposable
             _settings.MediaHookEnabled,
             () => _stateStore.UpdateSettings(s => s.MediaHookEnabled = !s.MediaHookEnabled));
 
-        y += S(20);
+        y += S(22);
         _d2d.DrawText(Strings.SecGlobalHotkeys, x, y, x + w, y + S(20), 11, Win32.FW_BOLD, Theme.TextMuted, _dpi);
         y += S(24);
 
@@ -3617,7 +3619,7 @@ internal sealed unsafe class MainWindow : IDisposable
         y += S(24);
 
         y = DrawThemeGalleryCard(x, y, w, headerH);
-        y += S(20);
+        y += S(22);
 
         _d2d.DrawText(Strings.SecVolumeBarStyle, x, y, x + w, y + S(20), 11, Win32.FW_BOLD, Theme.TextMuted, _dpi);
         y += S(24);
@@ -3630,7 +3632,7 @@ internal sealed unsafe class MainWindow : IDisposable
     {
         int pad = S(16);
         int cardH = S(206);
-        _d2d.FillAndStrokeRoundedRect(x, y, w, cardH, SF(11), Theme.BgCard, 1f, Theme.BorderSubtle, 1f);
+        _d2d.FillAndStrokeRoundedRect(x, y, w, cardH, SF(10), Theme.BgCard, 1f, Theme.BorderSubtle, 1f);
 
         string curStyle = Theme.NormalizeVolumeBarStyle(_settings.VolumeBarStyle);
         bool hasAnyOverride = curStyle != "accent" ||
@@ -3905,7 +3907,7 @@ internal sealed unsafe class MainWindow : IDisposable
         y += S(24);
 
         y = DrawUtilityActionsRow(x, y, w, headerH);
-        y += S(10);
+        y += S(8);
 
         int pathH = S(42);
         _d2d.FillAndStrokeRoundedRect(x, y, w, pathH, SF(10), Theme.BgCard, 1f, Theme.BorderSubtle, 1f);
@@ -3933,7 +3935,7 @@ internal sealed unsafe class MainWindow : IDisposable
         int gridTopOffset = S(58);
         int cardH = gridTopOffset + rows * tileH + Math.Max(0, rows - 1) * rowGap + S(16);
 
-        _d2d.FillAndStrokeRoundedRect(x, y, w, cardH, SF(11), Theme.BgCard, 1f, Theme.BorderSubtle, 1f);
+        _d2d.FillAndStrokeRoundedRect(x, y, w, cardH, SF(10), Theme.BgCard, 1f, Theme.BorderSubtle, 1f);
 
         var active = Theme.FindById(Theme.CurrentId) ?? presets[0];
         int customBtnW = Math.Clamp(_d2d.MeasureTextWidth(Strings.BtnCustomTheme, 12, Win32.FW_SEMIBOLD, _dpi) + S(24), S(92), S(168));
@@ -4124,7 +4126,7 @@ internal sealed unsafe class MainWindow : IDisposable
         uint bFg = _statusBannerIsError ? Theme.Red : Theme.Green;
         uint bBg = _statusBannerIsError ? Theme.RedSoft : Theme.GreenSoft;
         _d2d.FillAndStrokeRoundedRect(x, y, w, bannerH, SF(8), bBg, 1f, bFg, 0.62f, 1f);
-        _d2d.DrawText(_statusBanner, x + S(14), y, x + w - S(14), y + bannerH, 12, Win32.FW_SEMIBOLD, bFg, _dpi);
+        _d2d.DrawText(_statusBanner, x + S(16), y, x + w - S(16), y + bannerH, 12, Win32.FW_SEMIBOLD, bFg, _dpi);
         return y + bannerH + S(14);
     }
 
@@ -4149,7 +4151,7 @@ internal sealed unsafe class MainWindow : IDisposable
             int rowH = S(48);
             _d2d.FillAndStrokeRoundedRect(x, y, w, rowH, SF(10), Theme.BgCard, 1f, Theme.BorderSubtle, 1f);
 
-            int pad = S(14);
+            int pad = S(16);
             int icoSz = S(22);
             DrawAppIconOrMonogram(entry.AppKey, entry.ExePath, entry.DisplayName,
                 x + pad, y + (rowH - icoSz) * 0.5f, icoSz, SF(6));
@@ -4185,12 +4187,12 @@ internal sealed unsafe class MainWindow : IDisposable
                             _ = _sessionManager.RefreshAsync();
                             ShowStatusBanner(Strings.MsgAppRestored(captured.DisplayName));
                         }
-                    });
+                    }, ptSize: 11);
             }
 
             y += rowH;
             if (i < ignored.Count - 1)
-                y += S(6);
+                y += S(8);
         }
 
         return y;
@@ -4250,14 +4252,18 @@ internal sealed unsafe class MainWindow : IDisposable
         string id, string text,
         int x, int y, int w, int h, bool isCapturing, bool hasValue, Action onClick, int hitY = -1)
     {
-        bool hovered = string.Equals(_hoverId, id, StringComparison.Ordinal);
+        float hovT = GetHoverT(id);
         uint bg = isCapturing
             ? Theme.AccentSoft
-            : (hasValue ? (hovered ? Theme.BgControlHover : Theme.AccentSoft) : (hovered ? Theme.BgControlHover : Theme.BgControl));
+            : (hasValue
+                ? Theme.BlendRgb(Theme.AccentSoft, Theme.Accent, 0.16f * hovT)
+                : Theme.BlendRgb(Theme.BgControl, Theme.BgControlHover, hovT));
         uint border = isCapturing || hasValue ? Theme.Accent : Theme.BorderStrong;
-        uint fg = isCapturing || hasValue ? Theme.Accent : (hovered ? Theme.TextPrimary : Theme.TextSecondary);
+        uint fg = isCapturing || hasValue
+            ? Theme.Accent
+            : Theme.BlendRgb(Theme.TextSecondary, Theme.TextPrimary, hovT);
 
-        _d2d.FillAndStrokeRoundedRect(x, y, w, h, SF(7), bg, 1f, border,
+        _d2d.FillAndStrokeRoundedRect(x, y, w, h, SF(8), bg, 1f, border,
             isCapturing || hasValue ? 0.86f : 1f, isCapturing ? 1.4f : 1f);
         _d2d.DrawText(text, x + S(6), y, x + w - S(6), y + h, 11, Win32.FW_SEMIBOLD, fg, _dpi, centered: true);
         int regY = hitY >= 0 ? hitY : y;
@@ -4428,7 +4434,7 @@ internal sealed unsafe class MainWindow : IDisposable
         bool isOpen = _openDropdown == DropdownKind.Language;
         float hovT = isOpen ? 1f : GetHoverT(triggerId);
 
-        _d2d.FillAndStrokeRoundedRect(comboX, comboY, comboW, comboH, SF(7),
+        _d2d.FillAndStrokeRoundedRect(comboX, comboY, comboW, comboH, SF(8),
             Theme.BlendRgb(Theme.BgControl, Theme.BgControlHover, hovT), 1f,
             isOpen ? Theme.Accent : Theme.BorderStrong, 1f);
 
@@ -4821,7 +4827,7 @@ internal sealed unsafe class MainWindow : IDisposable
             if (y + rowH > headerH)
             {
                 DrawActionButton("set_restart_admin", Strings.BtnRestartAdmin, elevBtnX, btnY, elevBtnW, btnH,
-                    Theme.AmberSoft, Theme.AmberSoft, Theme.Amber, Theme.Amber,
+                    Theme.AmberSoft, Theme.BlendRgb(Theme.AmberSoft, Theme.Amber, 0.22f), Theme.Amber, Theme.Amber,
                     () =>
                     {
                         if (_startupService.RestartAsAdministrator())
@@ -4837,14 +4843,13 @@ internal sealed unsafe class MainWindow : IDisposable
 
         if (y + rowH > headerH)
         {
-            bool taskHovered = string.Equals(_hoverId, "set_sched_task", StringComparison.Ordinal);
             if (hasTask || _taskOpBusy)
             {
                 DrawActionButton("set_sched_task",
                     _taskOpBusy ? Strings.BtnTaskBusy : Strings.BtnTaskRemove,
                     taskBtnX, btnY, taskBtnW, btnH,
                     hasTask ? Theme.RedSoft : Theme.AccentSoft,
-                    hasTask ? Theme.RedSoft : Theme.Accent,
+                    hasTask ? Theme.BlendRgb(Theme.RedSoft, Theme.Red, 0.22f) : Theme.Accent,
                     hasTask ? Theme.Red : Theme.TextPrimary,
                     hasTask ? Theme.Red : Theme.Accent,
                     () =>
@@ -4861,9 +4866,10 @@ internal sealed unsafe class MainWindow : IDisposable
             else
             {
                 bool taskOpen = _openDropdown == DropdownKind.TaskInstall;
-                uint btnBg = taskOpen || taskHovered ? Theme.Accent : Theme.AccentSoft;
-                uint btnFg = taskOpen || taskHovered ? Theme.OnAccent : Theme.TextPrimary;
-                _d2d.FillAndStrokeRoundedRect(taskBtnX, btnY, taskBtnW, btnH, SF(7), btnBg, 1f, Theme.Accent, 1f);
+                float taskHovT = taskOpen ? 1f : GetHoverT("set_sched_task");
+                uint btnBg = Theme.BlendRgb(Theme.AccentSoft, Theme.Accent, taskHovT);
+                uint btnFg = taskHovT > 0.5f ? Theme.OnAccent : Theme.TextPrimary;
+                _d2d.FillAndStrokeRoundedRect(taskBtnX, btnY, taskBtnW, btnH, SF(8), btnBg, 1f, Theme.Accent, 1f);
                 _d2d.DrawText(Strings.BtnTaskInstall, taskBtnX + S(10), btnY, taskBtnX + taskBtnW - S(22), btnY + btnH,
                     12, Win32.FW_SEMIBOLD, btnFg, _dpi, centered: true);
                 _d2d.DrawDropdownChevron(taskBtnX + taskBtnW - S(15), btnY + btnH * 0.5f, taskOpen, btnFg, _dpi);
@@ -5015,7 +5021,7 @@ internal sealed unsafe class MainWindow : IDisposable
         int rowH = S(56);
         _d2d.FillAndStrokeRoundedRect(x, y, w, rowH, SF(10), Theme.BgCard, 1f, Theme.BorderSubtle, 1f);
 
-        int pad = S(14);
+        int pad = S(16);
         int gap = S(10);
         int btnW = (w - pad * 2 - gap * 2) / 3;
         int btnH = S(34);
@@ -5141,12 +5147,12 @@ internal sealed unsafe class MainWindow : IDisposable
                 int clearY = y + (rowH - clearH) / 2;
                 DrawActionButton("set_site_vol_clear", Strings.BtnClearSavedVols(savedCount),
                     clearX, clearY, clearW, clearH,
-                    Theme.BgControl, Theme.RedSoft, Theme.TextSecondary, Theme.BorderStrong,
+                    Theme.BgControl, Theme.RedSoft, Theme.Red, Theme.BorderStrong,
                     () =>
                     {
                         _stateStore.ClearSavedSiteVolumes();
                         ShowStatusBanner(Strings.MsgSavedVolsCleared, isError: false);
-                    });
+                    }, ptSize: 11);
             }
         }
 
@@ -5188,7 +5194,7 @@ internal sealed unsafe class MainWindow : IDisposable
     private int DrawEmptyCard(int x, int y, int w, string heading, string detail)
     {
         int h = S(76);
-        _d2d.FillAndStrokeRoundedRect(x, y, w, h, SF(12), Theme.BgCard, 1f, Theme.BorderSubtle, 1f);
+        _d2d.FillAndStrokeRoundedRect(x, y, w, h, SF(10), Theme.BgCard, 1f, Theme.BorderSubtle, 1f);
         _d2d.DrawText(heading, x + S(16), y + S(14), x + w - S(16), y + S(36), 13, Win32.FW_SEMIBOLD, Theme.TextPrimary, _dpi);
         _d2d.DrawWrappedText(detail, x + S(16), y + S(38), x + w - S(16), y + S(66), 11, Win32.FW_NORMAL, Theme.TextSecondary, _dpi);
         return y + h;
@@ -5287,7 +5293,7 @@ internal sealed unsafe class MainWindow : IDisposable
             borderRgb = active ? Theme.Accent : Theme.BorderSubtle;
         }
 
-        _d2d.FillAndStrokeRoundedRect(x, y, sz, sz, SF(7), bgRgb, bgAlpha, borderRgb, borderAlpha, strokeW);
+        _d2d.FillAndStrokeRoundedRect(x, y, sz, sz, SF(8), bgRgb, bgAlpha, borderRgb, borderAlpha, strokeW);
 
         float cx = x + sz * 0.5f;
         float cy = y + sz * 0.5f;
@@ -5354,7 +5360,7 @@ internal sealed unsafe class MainWindow : IDisposable
         float hovT = GetHoverT(id);
         uint bg = Theme.BlendRgb(bgNormal, bgHover, hovT);
         _d2d.FillAndStrokeRoundedRect(x, y, w, h, SF(8), bg, 1f, border, 1f);
-        _d2d.DrawText(text, x + S(4), y, x + w - S(4), y + h, ptSize, Win32.FW_SEMIBOLD, fg, _dpi, centered: true);
+        _d2d.DrawText(text, x + S(6), y, x + w - S(6), y + h, ptSize, Win32.FW_SEMIBOLD, fg, _dpi, centered: true);
         var rect = new Win32.RECT { Left = x, Top = y, Right = x + w, Bottom = y + h };
         if (scrollable)
             RegisterScrollableHit(rect, id, onClick);
