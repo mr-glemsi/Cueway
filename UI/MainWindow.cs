@@ -129,6 +129,7 @@ internal sealed unsafe class MainWindow : IDisposable
     private bool _statusBannerIsError;
     private long _statusBannerUntilTick;
     private bool _taskOpBusy;
+    private bool _launchingUpdate;
     private KeyboardHookService? _keyboardHook;
     private string? _capturingTargetId;
     private string? _capturingHitId;
@@ -2249,10 +2250,31 @@ internal sealed unsafe class MainWindow : IDisposable
 
     private void LaunchDownloadedUpdate()
     {
-        if (_updateService.TryLaunchInstaller(out string? err))
-            ExitRequested?.Invoke();
-        else if (!string.IsNullOrEmpty(err))
-            ShowStatusBanner(err, isError: true);
+        if (_launchingUpdate)
+            return;
+        _launchingUpdate = true;
+
+        _ = Task.Run(() =>
+        {
+            bool ok = _updateService.TryLaunchInstaller(out string? err);
+            BeginInvoke(() =>
+            {
+                _launchingUpdate = false;
+                if (_disposed)
+                    return;
+                if (ok)
+                {
+                    ExitRequested?.Invoke();
+                }
+                else if (!string.IsNullOrEmpty(err))
+                {
+                    _scrollTargetY = 0;
+                    _scrollY = 0;
+                    _scrollYFloat = 0f;
+                    ShowStatusBanner(err, isError: true);
+                }
+            });
+        });
     }
 
     private void DrawScrollableBody(int w, int h, int headerH, double nowMs)

@@ -601,6 +601,48 @@ internal sealed class AppUpdateService : IDisposable
         }
     }
 
+    private static bool IsPathInsideDir(string path, string dir)
+    {
+        if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(dir))
+            return false;
+        string p = Path.TrimEndingDirectorySeparator(path);
+        string d = Path.TrimEndingDirectorySeparator(dir);
+        return p.Equals(d, StringComparison.OrdinalIgnoreCase) ||
+               p.StartsWith(d + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsCurrentInstallAdminScope()
+    {
+        string baseDir = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
+        if (IsPathInsideDir(baseDir, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles)) ||
+            IsPathInsideDir(baseDir, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86)))
+        {
+            return true;
+        }
+
+        if (IsPathInsideDir(baseDir, Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)))
+            return false;
+
+        string probePath = Path.Combine(baseDir, ".cueway_upd_probe.tmp");
+        try
+        {
+            using (File.Create(probePath, 1, FileOptions.DeleteOnClose)) { }
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            TryDeleteFile(probePath);
+        }
+    }
+
     public bool TryLaunchInstaller(out string? errorMessage)
     {
         string? path;
@@ -632,15 +674,42 @@ internal sealed class AppUpdateService : IDisposable
             return false;
         }
 
+        bool needsAdmin = IsCurrentInstallAdminScope();
+        bool elevated = StartupService.QueryIsElevated();
+        string modeArg = needsAdmin ? "/ALLUSERS" : "/CURRENTUSER";
+        string verb = (needsAdmin && !elevated) ? "runas" : string.Empty;
+
         try
         {
-            var psi = new ProcessStartInfo
+            using var proc = Process.Start(new ProcessStartInfo
             {
                 FileName = path,
-                Arguments = "/SP- /SILENT /SUPPRESSMSGBOXES /NORESTART",
-                UseShellExecute = true
-            };
-            using var _ = Process.Start(psi);
+                Arguments = $"/SP- /SILENT /NORESTART {modeArg}",
+                UseShellExecute = true,
+                Verb = verb
+            });
+            if (proc == null)
+            {
+                errorMessage = Strings.UpdateFailedBanner;
+                return false;
+            }
+
+            if (proc.WaitForExit(450) && proc.ExitCode != 0)
+            {
+                using var fallback = Process.Start(new ProcessStartInfo
+                {
+                    FileName = path,
+                    Arguments = $"/SP- /NORESTART {modeArg}",
+                    UseShellExecute = true,
+                    Verb = verb
+                });
+                if (fallback == null || (fallback.WaitForExit(350) && fallback.ExitCode != 0))
+                {
+                    errorMessage = Strings.UpdateFailedBanner;
+                    return false;
+                }
+            }
+
             errorMessage = null;
             return true;
         }
