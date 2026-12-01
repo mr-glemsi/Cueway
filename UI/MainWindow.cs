@@ -579,15 +579,15 @@ internal sealed unsafe class MainWindow : IDisposable
         KickAnimations();
     }
 
-    public void ShowAndFocus(bool settingsTab = false)
+    public void ShowAndFocus(bool settingsTab = false, bool appsTab = false)
     {
         if (_hwnd == 0) return;
         Win32.KillTimer(_hwnd, TIMER_IDLE_RELEASE);
         CloseOpenDropdown();
         RefreshOutputDevicesCache();
-        if (settingsTab)
+        if (settingsTab || appsTab)
         {
-            _activeTab = TabKind.Settings;
+            _activeTab = settingsTab ? TabKind.Settings : TabKind.Apps;
             _pendingScrollToBrowserBridge = false;
             _scrollY = 0;
             _scrollYFloat = 0f;

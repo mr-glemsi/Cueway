@@ -163,6 +163,7 @@ internal static unsafe class Program
             };
             flyout.OpenDashboardRequested += () => mainWindow.ShowAndFocus(settingsTab: false);
             flyout.OpenSettingsRequested += () => mainWindow.ShowAndFocus(settingsTab: true);
+            flyout.OpenAppsRequested += () => mainWindow.ShowAndFocus(appsTab: true);
             tray.ToggleManualLockRequested += () => engine.ToggleManualLockOnActiveOrSelected();
             tray.SleepTimerSelected += mins => engine.StartSleepTimer(mins);
             tray.SleepTimerCancelRequested += () => engine.CancelSleepTimer();

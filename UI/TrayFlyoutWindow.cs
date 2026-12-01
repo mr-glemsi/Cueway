@@ -25,6 +25,7 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
 
     private const int FlyoutWidthPx = 392;
     private const int HeaderHeightPx = 52;
+    private const int QuickPriorityHeightPx = 58;
     private const int FooterHeightPx = 48;
     private const int CardHeightPx = 96;
     private const int CardGapPx = 10;
@@ -92,6 +93,7 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
 
     private RouterStateSnapshot _snapshot;
     private AppSettings _settings;
+    private List<DiscoveredApp> _priorityApps = [];
     private string _lastLanguage = string.Empty;
     private uint _lastDwmBorder = uint.MaxValue;
     private bool _lastDwmIsLight;
@@ -131,6 +133,7 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
 
     public event Action? OpenDashboardRequested;
     public event Action? OpenSettingsRequested;
+    public event Action? OpenAppsRequested;
 
     public TrayFlyoutWindow(
         StateStore stateStore,
@@ -144,6 +147,8 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
         _getTrayRect = getTrayRect;
         _snapshot = _engine.GetSnapshot();
         _settings = _stateStore.GetSettingsSnapshot();
+        _priorityApps = _stateStore.GetPriorityAppsSnapshot();
+        _priorityApps = _stateStore.GetPriorityAppsSnapshot();
         _lastLanguage = _settings.Language;
         _instance = this;
 
@@ -265,6 +270,7 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
         Win32.KillTimer(_hwnd, TIMER_IDLE_RELEASE);
         _snapshot = _engine.GetSnapshot();
         _settings = _stateStore.GetSettingsSnapshot();
+        _priorityApps = _stateStore.GetPriorityAppsSnapshot();
         if (!string.Equals(_lastLanguage, _settings.Language, StringComparison.OrdinalIgnoreCase))
         {
             _lastLanguage = _settings.Language;
@@ -382,6 +388,8 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
             _d2d.ClearIconCache();
 
         _settings = _stateStore.GetSettingsSnapshot();
+        bool hadQuickPrio = _priorityApps.Count > 0;
+        _priorityApps = _stateStore.GetPriorityAppsSnapshot();
         if (!string.Equals(_lastLanguage, _settings.Language, StringComparison.OrdinalIgnoreCase))
         {
             _lastLanguage = _settings.Language;
@@ -390,7 +398,7 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
 
         int prevCount = _snapshot.Sessions.Count;
         _snapshot = _engine.GetSnapshot();
-        if (_snapshot.Sessions.Count != prevCount)
+        if (_snapshot.Sessions.Count != prevCount || hadQuickPrio != (_priorityApps.Count > 0))
             PositionAndResize();
         else
             SyncDwmStyleIfNeeded();
@@ -426,9 +434,11 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
         _ => 0
     };
 
+    private int ComputeQuickPriorityHeightPx() => _priorityApps.Count > 0 ? QuickPriorityHeightPx : 0;
+
     private int ComputeDesiredHeightPx()
     {
-        int extra = FooterHeightPx + ComputeDrawerHeightPx();
+        int extra = ComputeQuickPriorityHeightPx() + FooterHeightPx + ComputeDrawerHeightPx();
         int count = _snapshot.Sessions.Count;
         int padV = 12;
         if (count == 0)
@@ -1022,7 +1032,7 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
     private void ClampScroll()
     {
         int headerH = S(HeaderHeightPx);
-        int bottomH = S(FooterHeightPx + ComputeDrawerHeightPx());
+        int bottomH = S(ComputeQuickPriorityHeightPx() + FooterHeightPx + ComputeDrawerHeightPx());
         int viewH = Math.Max(1, _clientH - headerH - bottomH);
         int maxScroll = Math.Max(0, _contentTotalH - viewH);
         _scrollTargetY = Math.Clamp(_scrollTargetY, 0, maxScroll);
@@ -1108,14 +1118,17 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
                 _d2d.FillSpecularRim(S(14), 0, Math.Max(1f, w - S(28)), MathF.Max(1.5f, SF(1.8f)), Theme.Accent, Theme.Green, 0.72f);
                 _d2d.PopClip();
 
+                int quickPrioH = S(ComputeQuickPriorityHeightPx());
                 int footerH = S(FooterHeightPx);
                 int drawerH = S(ComputeDrawerHeightPx());
-                int bodyBottom = Math.Max(headerH + 1, h - footerH - drawerH);
+                int bodyBottom = Math.Max(headerH + 1, h - quickPrioH - footerH - drawerH);
 
                 DrawBody(w, bodyBottom, headerH, nowMs);
                 DrawHeader(w, headerH);
+                if (quickPrioH > 0)
+                    DrawQuickPriorityBand(w, bodyBottom, quickPrioH);
                 if (drawerH > 0)
-                    DrawDrawer(w, bodyBottom, drawerH, nowMs);
+                    DrawDrawer(w, bodyBottom + quickPrioH, drawerH, nowMs);
                 DrawFooter(w, h - footerH, footerH);
 
                 _d2d.ResetTransform();
@@ -1622,6 +1635,91 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
             bounds.Bottom = bodyBottom;
         if (bounds.Bottom > bounds.Top && bounds.Right > bounds.Left)
             _hitRegions.Add(new HitRegion(bounds, id, onClick));
+    }
+
+    private void DrawQuickPriorityBand(int w, int bandY, int bandH)
+    {
+        _d2d.PushClip(0, bandY, w, bandH);
+        _d2d.FillRect(0, bandY, w, 1, Theme.BorderSubtle, 0.85f);
+
+        int padX = S(12);
+        int topRowY = bandY + S(5);
+        int topRowH = S(18);
+
+        string label = $"{Strings.QuickPriorityLabel}:";
+        _d2d.DrawText(label, padX, topRowY, w - padX, topRowY + topRowH, 10, Win32.FW_BOLD, Theme.TextMuted, _dpi);
+
+        int manageW = Math.Clamp(_d2d.MeasureTextWidth(Strings.BtnManageAll, 10, Win32.FW_SEMIBOLD, _dpi) + S(8), S(96), S(168));
+        int manageX = w - padX - manageW;
+        const string manageId = "fly_qp_manage";
+        float manHovT = GetHoverT(manageId);
+        _d2d.DrawText(Strings.BtnManageAll, manageX, topRowY, manageX + manageW, topRowY + topRowH, 10, Win32.FW_SEMIBOLD,
+            Theme.BlendRgb(Theme.Accent, Theme.AccentHover, manHovT), _dpi, align: D2DRenderer.TextAlign.Right);
+        _hitRegions.Add(new HitRegion(
+            new Win32.RECT { Left = manageX, Top = topRowY, Right = manageX + manageW, Bottom = topRowY + topRowH },
+            manageId,
+            () =>
+            {
+                Hide();
+                OpenAppsRequested?.Invoke();
+            }));
+
+        int pillH = S(24);
+        int pillY = bandY + S(27);
+        int curX = padX;
+        int maxRight = w - padX;
+        int maxCount = Math.Min(_priorityApps.Count, 4);
+        int sepW = S(10);
+
+        for (int i = 0; i < maxCount; i++)
+        {
+            var app = _priorityApps[i];
+            string chipText = $"#{i + 1} {app.DisplayName}";
+            int chipW = Math.Clamp(_d2d.MeasureTextWidth(chipText, 10, Win32.FW_SEMIBOLD, _dpi) + S(14), S(46), S(102));
+            if (curX + chipW > maxRight)
+            {
+                int rem = maxRight - curX;
+                if (rem >= S(46))
+                    chipW = rem;
+                else
+                    break;
+            }
+
+            bool isTop = i == 0;
+            string hitId = $"fly_qp_chip_{i}";
+            float hovT = isTop ? 0f : GetHoverT(hitId);
+            uint chipBg = isTop ? Theme.AccentSoft : Theme.BlendRgb(Theme.BgControl, Theme.BgControlHover, hovT);
+            uint chipBorder = isTop ? Theme.Accent : Theme.BlendRgb(Theme.BorderSubtle, Theme.Accent, hovT);
+            _d2d.FillAndStrokeRoundedRect(curX, pillY, chipW, pillH, SF(7),
+                chipBg, 1f, chipBorder, isTop ? 0.5f : (0.9f + 0.1f * hovT), 1f);
+            _d2d.DrawText(chipText, curX + S(5), pillY, curX + chipW - S(5), pillY + pillH, 10,
+                Win32.FW_SEMIBOLD, isTop ? Theme.Accent : Theme.TextPrimary, _dpi, centered: true);
+
+            if (!isTop)
+            {
+                var capturedKey = app.AppKey;
+                _hitRegions.Add(new HitRegion(
+                    new Win32.RECT { Left = curX, Top = pillY, Right = curX + chipW, Bottom = pillY + pillH },
+                    hitId,
+                    () =>
+                    {
+                        if (_stateStore.MovePriorityAppToTop(capturedKey))
+                        {
+                            _priorityApps = _stateStore.GetPriorityAppsSnapshot();
+                            KickAnimations();
+                        }
+                    }));
+            }
+
+            curX += chipW;
+            if (i < maxCount - 1 && curX + sepW + S(46) <= maxRight)
+            {
+                _d2d.DrawText("›", curX, pillY, curX + sepW, pillY + pillH, 11, Win32.FW_NORMAL, Theme.TextMuted, _dpi, centered: true);
+                curX += sepW;
+            }
+        }
+
+        _d2d.PopClip();
     }
 
     private void DrawDrawer(int w, int drawerY, int drawerH, double nowMs)
