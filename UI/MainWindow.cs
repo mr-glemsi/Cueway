@@ -136,6 +136,8 @@ internal sealed unsafe class MainWindow : IDisposable
     private string? _capturingPreview;
     private bool _showWhatsNew;
     private double _whatsNewOpenMs;
+    private WhatsNewRelease? _whatsNewRemoteRelease;
+    private bool _whatsNewFetchInFlight;
 
     private readonly List<HitRegion> _hitRegions = [];
     private readonly List<SliderRegion> _sliderRegions = [];
@@ -187,7 +189,6 @@ internal sealed unsafe class MainWindow : IDisposable
     private readonly Dictionary<string, float> _prioTargetY = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<string> _animKeyScratch = new(32);
     private readonly List<string> _animPruneScratch = new(16);
-    private static readonly uint[] WhatsNewCardAccents = [0x6366F1, 0x22C55E, 0x38BDF8, 0xF59E0B, 0xA855F7, 0xF43F5E];
 
     private Func<nuint, bool>? _timerCallback;
     private Action? _wakeOrUnlockCallback;
@@ -543,9 +544,53 @@ internal sealed unsafe class MainWindow : IDisposable
     private void OpenWhatsNew()
     {
         CloseOpenDropdown();
+        string curVer = !string.IsNullOrEmpty(_updateSnapshot.CurrentVersion)
+            ? _updateSnapshot.CurrentVersion
+            : AppUpdateService.GetCurrentAppVersion();
+        EnsureWhatsNewNotesLoaded(curVer);
         _showWhatsNew = true;
         _whatsNewOpenMs = _settings.ReducedAnimations ? 0 : -1.0;
         KickAnimations();
+    }
+
+    private void EnsureWhatsNewNotesLoaded(string version)
+    {
+        string ver = version.Trim().TrimStart('v', 'V');
+        if (string.IsNullOrEmpty(ver))
+            return;
+
+        if (WhatsNewCatalog.TryGetExactVersion(ver) != null)
+            return;
+
+        if (_whatsNewRemoteRelease != null &&
+            string.Equals(_whatsNewRemoteRelease.Version, ver, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        var cached = _updateService.TryGetCachedReleaseNotes(ver);
+        if (cached != null)
+        {
+            _whatsNewRemoteRelease = cached;
+            return;
+        }
+
+        if (_whatsNewFetchInFlight)
+            return;
+
+        _whatsNewFetchInFlight = true;
+        _updateService.FetchReleaseNotesForVersionAsync(ver).ContinueWith(t =>
+        {
+            var fetched = t.IsCompletedSuccessfully ? t.Result : null;
+            BeginInvoke(() =>
+            {
+                _whatsNewFetchInFlight = false;
+                if (fetched != null)
+                {
+                    _whatsNewRemoteRelease = fetched;
+                    if (_showWhatsNew)
+                        RequestRepaint();
+                }
+            });
+        }, TaskScheduler.Default);
     }
 
     private void SwitchToTab(TabKind nextTab)
@@ -608,6 +653,7 @@ internal sealed unsafe class MainWindow : IDisposable
         {
             CancelHotkeyCapture();
             CloseOpenDropdown();
+            EnsureWhatsNewNotesLoaded(curVer);
             _showWhatsNew = true;
             _whatsNewOpenMs = _settings.ReducedAnimations ? 0 : -1.0;
             _stateStore.UpdateSettings(s => s.LastSeenVersion = curVer);
@@ -5416,7 +5462,7 @@ internal sealed unsafe class MainWindow : IDisposable
             ? EaseOutCubic(_whatsNewOpenMs, nowMs, UI_MODAL_DURATION_MS)
             : 1f;
 
-        _d2d.FillRect(0, 0, w, h, 0x000000, (Theme.IsLight ? 0.42f : 0.64f) * modalEase);
+        _d2d.FillRect(0, 0, w, h, 0x000000, (Theme.IsLight ? 0.36f : 0.56f) * modalEase);
 
         _hitRegions.Add(new HitRegion(
             new Win32.RECT { Left = 0, Top = 0, Right = w, Bottom = h },
@@ -5427,48 +5473,69 @@ internal sealed unsafe class MainWindow : IDisposable
         string curVer = !string.IsNullOrEmpty(_updateSnapshot.CurrentVersion)
             ? _updateSnapshot.CurrentVersion
             : AppUpdateService.GetCurrentAppVersion();
-        var release = WhatsNewCatalog.GetForVersion(curVer);
+        string normVer = curVer.Trim().TrimStart('v', 'V');
+        var release = WhatsNewCatalog.TryGetExactVersion(normVer)
+            ?? ((_whatsNewRemoteRelease != null &&
+                 string.Equals(_whatsNewRemoteRelease.Version, normVer, StringComparison.OrdinalIgnoreCase))
+                ? _whatsNewRemoteRelease
+                : WhatsNewCatalog.GetFallbackForVersion(normVer));
 
-        bool twoCol = release.Items.Length > 4 && w >= S(620);
-        int cols = twoCol ? 2 : 1;
-        int rows = (release.Items.Length + cols - 1) / cols;
-        int cardW = twoCol ? Math.Clamp(w - S(48), S(600), S(768)) : Math.Clamp(w - S(56), S(420), S(560));
-        int itemH = twoCol ? S(112) : S(74);
-        int itemGap = twoCol ? S(11) : S(9);
-        int colGap = S(11);
-        int headerBandH = S(82);
-        int footerBandH = S(62);
+        int cardW = Math.Clamp(w - S(56), S(460), S(560));
         int padX = S(22);
-        int listTopPad = S(14);
-        int listBottomPad = S(12);
-        int listH = rows * itemH + Math.Max(0, rows - 1) * itemGap;
-        int desiredH = headerBandH + listTopPad + listH + listBottomPad + footerBandH;
-        int cardH = Math.Min(desiredH, h - S(28));
+        int innerW = cardW - padX * 2;
+        int bulletTextW = Math.Max(S(160), innerW - S(16));
+        int headerBandH = S(66);
+        int footerBandH = S(56);
+        int listTopPad = S(16);
+        int listBottomPad = S(16);
 
+        int itemCount = release.Items.Length;
+        int[] rowHeights = new int[itemCount];
+        bool[] showDividerAbove = new bool[itemCount];
+        bool[] showGroupHeader = new bool[itemCount];
+
+        int listH = 0;
+        WhatsNewCategory prevCat = WhatsNewCategory.General;
+        for (int i = 0; i < itemCount; i++)
+        {
+            var item = release.Items[i];
+            if (item.Category != WhatsNewCategory.General && (i == 0 || item.Category != prevCat))
+            {
+                showGroupHeader[i] = true;
+                if (i > 0)
+                {
+                    showDividerAbove[i] = true;
+                    listH += S(18);
+                }
+                listH += S(22);
+            }
+            else if (i > 0)
+            {
+                listH += S(8);
+            }
+
+            rowHeights[i] = Math.Max(S(20), _d2d.MeasureWrappedTextHeight(item.Text, bulletTextW, 12, Win32.FW_NORMAL, _dpi) + S(2));
+            listH += rowHeights[i];
+            prevCat = item.Category;
+        }
+
+        int desiredH = headerBandH + listTopPad + listH + listBottomPad + footerBandH;
+        int cardH = Math.Min(desiredH, h - S(36));
         int cardX = (w - cardW) / 2;
         int cardY = (h - cardH) / 2;
 
         bool didModalTransform = modalEase < 0.999f;
         if (didModalTransform)
         {
-            float scale = 0.94f + 0.06f * modalEase;
-            float dy = S(10) * (1f - modalEase);
+            float scale = 0.96f + 0.04f * modalEase;
+            float dy = S(8) * (1f - modalEase);
             _d2d.PushTransform(Direct2D.D2D1_MATRIX_3X2_F.TranslateAndScaleAt(0f, dy, scale, scale, cardX + cardW * 0.5f, cardY + cardH * 0.5f));
         }
 
-        _d2d.FillRoundedRect(cardX - S(6), cardY + S(8), cardW + S(12), cardH + S(12), SF(18), 0x000000, 0.30f * modalEase);
-        _d2d.FillRoundedRect(cardX - S(2), cardY + S(3), cardW + S(4), cardH + S(5), SF(16), 0x000000, 0.16f * modalEase);
-
-        uint shellBg = Theme.BlendRgb(Theme.BgWindow, Theme.BgCardElevated, 0.55f);
-        _d2d.FillAndStrokeRoundedRect(cardX, cardY, cardW, cardH, SF(16),
-            shellBg, 1f, Theme.BorderStrong, 1f, 1.35f);
-
-        // Ambient Aura Deck backdrop glow + top specular gradient rim inside the modal
-        _d2d.PushClip(cardX + 1, cardY + 1, cardW - 2, cardH - 2);
-        _d2d.FillRadialAura(cardX + S(85), cardY + S(36), S(190), S(95), Theme.Accent, Theme.IsLight ? 0.10f : 0.16f);
-        _d2d.FillRadialAura(cardX + cardW - S(110), cardY + S(44), S(160), S(85), Theme.Green, Theme.IsLight ? 0.07f : 0.11f);
-        _d2d.FillSpecularRim(cardX + S(16), cardY, cardW - S(32), MathF.Max(1.5f, SF(2)), Theme.Accent, Theme.Green, 0.72f);
-        _d2d.PopClip();
+        _d2d.FillRoundedRect(cardX - S(4), cardY + S(6), cardW + S(8), cardH + S(8), SF(14), 0x000000, 0.26f * modalEase);
+        _d2d.FillRoundedRect(cardX - S(1), cardY + S(2), cardW + S(2), cardH + S(3), SF(13), 0x000000, 0.12f * modalEase);
+        _d2d.FillAndStrokeRoundedRect(cardX, cardY, cardW, cardH, SF(12),
+            Theme.BgCard, 1f, Theme.BorderStrong, 1f, 1.2f);
 
         _hitRegions.Add(new HitRegion(
             new Win32.RECT { Left = cardX, Top = cardY, Right = cardX + cardW, Bottom = cardY + cardH },
@@ -5476,107 +5543,113 @@ internal sealed unsafe class MainWindow : IDisposable
             () => { },
             IsButton: false));
 
-        int icoBox = S(44);
-        int icoBoxX = cardX + padX;
-        int icoBoxY = cardY + (headerBandH - icoBox) / 2;
-        _d2d.FillAndStrokeRoundedRect(icoBoxX, icoBoxY, icoBox, icoBox, SF(12),
-            Theme.BlendRgb(Theme.BgCard, Theme.Accent, Theme.IsLight ? 0.08f : 0.14f), 1f,
-            Theme.BlendRgb(Theme.BorderStrong, Theme.Accent, 0.45f), 1f, 1.2f);
-
-        int brandSz = S(26);
+        int brandSz = S(24);
+        int brandX = cardX + padX;
+        int brandY = cardY + (headerBandH - brandSz) / 2;
         nint brandIcon = _iconRenderer.GetBrandIcon(brandSz);
         if (brandIcon != 0)
-            _d2d.DrawIcon(brandIcon, icoBoxX + (icoBox - brandSz) * 0.5f, icoBoxY + (icoBox - brandSz) * 0.5f, brandSz);
+            _d2d.DrawIcon(brandIcon, brandX, brandY, brandSz);
 
-        int closeSz = S(30);
+        int closeSz = S(28);
         int closeX = cardX + cardW - padX - closeSz;
         int closeY = cardY + (headerBandH - closeSz) / 2;
         DrawIconButton("whatsnew_close", SmallButtonGlyph.Close, closeX, closeY, closeSz, true, DismissWhatsNew, scrollable: false);
 
-        int titleX = icoBoxX + icoBox + S(14);
+        int titleX = brandX + brandSz + S(12);
         int titleRight = closeX - S(10);
-        int titleW = _d2d.MeasureTextWidth(Strings.WhatsNewTitle, 17, Win32.FW_BOLD, _dpi) + S(6);
+        int titleW = _d2d.MeasureTextWidth(Strings.WhatsNewTitle, 16, Win32.FW_BOLD, _dpi) + S(4);
         int titleEnd = Math.Min(titleRight, titleX + titleW);
-        _d2d.DrawText(Strings.WhatsNewTitle, titleX, cardY + S(17), titleEnd, cardY + S(43), 17, Win32.FW_BOLD, Theme.TextPrimary, _dpi);
+        _d2d.DrawText(Strings.WhatsNewTitle, titleX, cardY + S(13), titleEnd, cardY + S(36), 16, Win32.FW_BOLD, Theme.TextPrimary, _dpi);
 
         string verPill = $"v{release.Version}";
-        int pillW = Math.Max(S(50), _d2d.MeasureTextWidth(verPill, 10, Win32.FW_BOLD, _dpi) + S(18));
+        int pillW = Math.Max(S(46), _d2d.MeasureTextWidth(verPill, 10, Win32.FW_SEMIBOLD, _dpi) + S(16));
         if (titleEnd + S(8) + pillW <= titleRight)
         {
             int pX = titleEnd + S(8);
-            int pY = cardY + S(20);
-            int pH = S(22);
-            _d2d.FillLinearGradientRoundedRect(pX, pY, pillW, pH, pH * 0.5f, Theme.Accent, 1f, Theme.AccentHover, 1f);
-            _d2d.DrawText(verPill, pX, pY, pX + pillW, pY + pH, 10, Win32.FW_BOLD, Theme.OnAccent, _dpi, centered: true);
+            int pY = cardY + S(15);
+            int pH = S(20);
+            _d2d.FillAndStrokeRoundedRect(pX, pY, pillW, pH, SF(6), Theme.BgControl, 1f, Theme.BorderStrong, 1f);
+            _d2d.DrawText(verPill, pX + S(4), pY, pX + pillW - S(4), pY + pH, 10, Win32.FW_SEMIBOLD, Theme.TextSecondary, _dpi, centered: true);
         }
 
-        _d2d.DrawText(Strings.WhatsNewSubtitle(release.Version), titleX, cardY + S(45), titleRight, cardY + S(66),
-            12, Win32.FW_NORMAL, Theme.TextSecondary, _dpi);
+        _d2d.DrawText(Strings.WhatsNewSubtitle(release.Version), titleX, cardY + S(37), titleRight, cardY + S(55),
+            11, Win32.FW_NORMAL, Theme.TextMuted, _dpi);
 
-        _d2d.FillRect(cardX + padX, cardY + headerBandH - 1, cardW - padX * 2, 1, Theme.BorderSubtle);
+        _d2d.FillRect(cardX, cardY + headerBandH - 1, cardW, 1, Theme.BorderSubtle);
 
-        int baseY = cardY + headerBandH + listTopPad;
-        int innerW = cardW - padX * 2;
-        int colW = twoCol ? (innerW - colGap) / 2 : innerW;
+        int bodyTop = cardY + headerBandH;
+        int bodyH = Math.Max(1, cardH - headerBandH - footerBandH);
+        _d2d.PushClip(cardX + 1, bodyTop, cardW - 2, bodyH);
+
+        int curY = bodyTop + listTopPad;
         int listMaxBottom = cardY + cardH - footerBandH - S(6);
 
-        for (int i = 0; i < release.Items.Length; i++)
+        for (int i = 0; i < itemCount; i++)
         {
-            int r = i / cols;
-            int c = i % cols;
-            int ix = cardX + padX + c * (colW + colGap);
-            int iy = baseY + r * (itemH + itemGap);
-            if (iy + itemH > listMaxBottom)
+            var item = release.Items[i];
+            if (showGroupHeader[i])
+            {
+                if (showDividerAbove[i])
+                {
+                    curY += S(9);
+                    _d2d.FillRect(cardX + padX, curY, innerW, 1, Theme.BorderSubtle, 0.55f);
+                    curY += S(9);
+                }
+
+                if (curY + S(22) > listMaxBottom)
+                    break;
+
+                string catLabel = item.Category switch
+                {
+                    WhatsNewCategory.Added => Strings.WhatsNewCatAdded,
+                    WhatsNewCategory.Fixed => Strings.WhatsNewCatFixed,
+                    _ => Strings.WhatsNewCatImproved
+                };
+                _d2d.DrawText(catLabel, cardX + padX, curY, cardX + padX + innerW, curY + S(18),
+                    10, Win32.FW_BOLD, Theme.TextMuted, _dpi);
+                curY += S(22);
+            }
+            else if (i > 0)
+            {
+                curY += S(8);
+            }
+
+            int rowH = rowHeights[i];
+            if (curY + rowH > listMaxBottom)
                 break;
 
-            var item = release.Items[i];
-            uint itemAccent = i == 0 ? Theme.Accent : WhatsNewCardAccents[i % WhatsNewCardAccents.Length];
-            string cardHitId = $"wn_item_{i}";
-            float cardHovT = GetHoverT(cardHitId);
+            int dotSz = S(5);
+            _d2d.FillCircle(cardX + padX + S(2), curY + S(7), dotSz, Theme.Accent, 0.85f);
+            _d2d.DrawWrappedText(item.Text, cardX + padX + S(16), curY, cardX + cardW - padX, curY + rowH + S(2),
+                12, Win32.FW_NORMAL, Theme.TextPrimary, _dpi, ellipsis: false);
 
-            uint itemBg = Theme.BlendRgb(Theme.BgCard, itemAccent, (Theme.IsLight ? 0.03f : 0.05f) + 0.05f * cardHovT);
-            uint itemBorder = Theme.BlendRgb(Theme.BorderSubtle, itemAccent, 0.25f + 0.50f * cardHovT);
-            _d2d.FillAndStrokeRoundedRect(ix, iy, colW, itemH, SF(12), itemBg, 1f, itemBorder, 1f, 1.05f);
-
-            // Left colored indicator bar matching the Aura Deck card language
-            _d2d.FillRoundedRect(ix + S(4), iy + S(12), S(3), itemH - S(24), SF(1.5f), itemAccent, 0.85f);
-
-            int badgeSz = S(28);
-            int badgeX = ix + S(14);
-            int badgeY = iy + S(12);
-            uint badgeBg = Theme.BlendRgb(Theme.BgCardElevated, itemAccent, Theme.IsLight ? 0.16f : 0.24f);
-            _d2d.FillAndStrokeRoundedRect(badgeX, badgeY, badgeSz, badgeSz, SF(8), badgeBg, 1f, itemAccent, 0.35f);
-            _d2d.DrawText($"0{i + 1}", badgeX, badgeY, badgeX + badgeSz, badgeY + badgeSz, 10, Win32.FW_BOLD, itemAccent, _dpi, centered: true);
-
-            int textX = badgeX + badgeSz + S(11);
-            int textRight = ix + colW - S(12);
-            _d2d.DrawText(item.Title, textX, iy + S(10), textRight, iy + S(31), 12, Win32.FW_SEMIBOLD, Theme.TextPrimary, _dpi);
-            _d2d.DrawWrappedText(item.Description, textX, iy + S(31), textRight, iy + itemH - S(7),
-                11, Win32.FW_NORMAL, Theme.TextSecondary, _dpi);
-
-            _hitRegions.Add(new HitRegion(
-                new Win32.RECT { Left = ix, Top = iy, Right = ix + colW, Bottom = iy + itemH },
-                cardHitId,
-                () => { },
-                IsButton: false));
+            curY += rowH;
         }
 
+        _d2d.PopClip();
+
         int footY = cardY + cardH - footerBandH;
-        _d2d.FillRect(cardX + padX, footY, cardW - padX * 2, 1, Theme.BorderSubtle);
+        _d2d.FillRect(cardX, footY, cardW, 1, Theme.BorderSubtle);
 
-        string footMeta = $"Cueway v{release.Version}";
-        _d2d.DrawText(footMeta, cardX + padX, footY, cardX + cardW - padX - S(190), footY + footerBandH,
-            11, Win32.FW_MEDIUM, Theme.TextMuted, _dpi);
-
-        int gotW = Math.Clamp(_d2d.MeasureTextWidth(Strings.WhatsNewBtnGotIt, 12, Win32.FW_SEMIBOLD, _dpi) + S(42), S(120), S(176));
-        int gotH = S(36);
+        int gotW = Math.Clamp(_d2d.MeasureTextWidth(Strings.WhatsNewBtnGotIt, 12, Win32.FW_SEMIBOLD, _dpi) + S(36), S(104), S(160));
+        int gotH = S(34);
         int gotX = cardX + cardW - padX - gotW;
         int gotY = footY + (footerBandH - gotH) / 2;
 
+        int ghW = Math.Clamp(_d2d.MeasureTextWidth(Strings.WhatsNewBtnGitHub, 11, Win32.FW_MEDIUM, _dpi) + S(8), S(88), Math.Max(S(88), gotX - cardX - padX - S(12)));
+        int ghX = cardX + padX;
+        const string ghHitId = "whatsnew_github";
+        float ghHovT = GetHoverT(ghHitId);
+        _d2d.DrawText(Strings.WhatsNewBtnGitHub, ghX, footY, ghX + ghW, footY + footerBandH,
+            11, Win32.FW_MEDIUM, Theme.BlendRgb(Theme.TextSecondary, Theme.TextPrimary, ghHovT), _dpi);
+        _hitRegions.Add(new HitRegion(
+            new Win32.RECT { Left = ghX, Top = gotY, Right = ghX + ghW, Bottom = gotY + gotH },
+            ghHitId,
+            () => AppUpdateService.OpenReleasePage(release.Version)));
+
         float gotHovT = GetHoverT("whatsnew_gotit");
-        _d2d.FillLinearGradientRoundedRect(gotX, gotY, gotW, gotH, SF(9),
-            Theme.BlendRgb(Theme.Accent, Theme.AccentHover, gotHovT), 1f, Theme.AccentHover, 1f);
-        _d2d.DrawText(Strings.WhatsNewBtnGotIt, gotX, gotY, gotX + gotW, gotY + gotH,
+        _d2d.FillRoundedRect(gotX, gotY, gotW, gotH, SF(8), Theme.BlendRgb(Theme.Accent, Theme.AccentHover, gotHovT));
+        _d2d.DrawText(Strings.WhatsNewBtnGotIt, gotX + S(6), gotY, gotX + gotW - S(6), gotY + gotH,
             12, Win32.FW_SEMIBOLD, Theme.OnAccent, _dpi, centered: true);
         _hitRegions.Add(new HitRegion(
             new Win32.RECT { Left = gotX, Top = gotY, Right = gotX + gotW, Bottom = gotY + gotH },

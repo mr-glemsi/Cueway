@@ -107,7 +107,7 @@ internal sealed unsafe class OsdOverlayWindow : IDisposable
             int iconSize = Theme.Scale(32, dpi);
             int iconX = Theme.Scale(16, dpi);
             int iconY = (height - iconSize) / 2;
-            nint hIcon = _iconRenderer.GetIconForApp(msg.AppKey, msg.ExePath);
+            nint hIcon = _iconRenderer.GetIconForAppNonBlocking(msg.AppKey, msg.ExePath);
             bool iconDrawnByGdip = false;
 
             if (GdiPlus.GdipCreateFromHDC(memDc, out nint graphics) == 0 && graphics != 0)

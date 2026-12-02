@@ -680,6 +680,30 @@ internal sealed unsafe class D2DRenderer : IDisposable
         return (int)MathF.Ceiling(text.Length * Theme.ScaleF(ptSize, dpi) * 0.6f);
     }
 
+    public int MeasureWrappedTextHeight(string text, float maxWidth, int ptSize, int weight, uint dpi)
+    {
+        if (string.IsNullOrEmpty(text))
+            return 0;
+
+        nint fmt = GetOrCreateTextFormat(ptSize, weight, dpi, TextAlign.Left, VerticalAlign.Top, wrap: true, ellipsis: false);
+        if (fmt == 0 || _dwFactory == 0)
+            return (int)MathF.Ceiling(Theme.ScaleF(ptSize * 1.7f, dpi));
+
+        if (Direct2D.DWrite_CreateTextLayout(_dwFactory, text, fmt, MathF.Max(16f, maxWidth), 4000f, out nint layout) == 0 && layout != 0)
+        {
+            try
+            {
+                if (Direct2D.TextLayout_GetMetrics(layout, out var m) == 0)
+                    return Math.Max(1, (int)MathF.Ceiling(m.height));
+            }
+            finally
+            {
+                Direct2D.Release(layout);
+            }
+        }
+        return (int)MathF.Ceiling(Theme.ScaleF(ptSize * 1.7f, dpi));
+    }
+
     public void DrawText(
         string text,
         float left,
@@ -726,12 +750,13 @@ internal sealed unsafe class D2DRenderer : IDisposable
         uint rgb,
         uint dpi,
         float alpha = 1f,
-        bool allowColorFont = false)
+        bool allowColorFont = false,
+        bool ellipsis = true)
     {
         if (_renderTarget == 0 || string.IsNullOrEmpty(text) || right <= left || bottom <= top || alpha <= 0f)
             return;
 
-        nint fmt = GetOrCreateTextFormat(ptSize, weight, dpi, TextAlign.Left, VerticalAlign.Top, wrap: true, ellipsis: true);
+        nint fmt = GetOrCreateTextFormat(ptSize, weight, dpi, TextAlign.Left, VerticalAlign.Top, wrap: true, ellipsis: ellipsis);
         if (fmt == 0) return;
 
         var rc = new Direct2D.D2D1_RECT_F { left = left, top = top, right = right, bottom = bottom };

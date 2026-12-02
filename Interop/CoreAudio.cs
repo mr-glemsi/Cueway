@@ -297,10 +297,11 @@ internal static unsafe partial class CoreAudio
             var setDefault = (delegate* unmanaged[Stdcall]<nint, char*, int, int>)vtbl[isVista ? 12 : 13];
             fixed (char* pId = deviceId)
             {
-                int hrConsole = setDefault(policy, pId, eConsole);
+                // Apply eMultimedia first so active media streams switch immediately on the first RPC
                 int hrMultimedia = setDefault(policy, pId, eMultimedia);
+                int hrConsole = setDefault(policy, pId, eConsole);
                 setDefault(policy, pId, eCommunications);
-                return hrConsole == 0 || hrMultimedia == 0;
+                return hrMultimedia == 0 || hrConsole == 0;
             }
         }
         finally
@@ -360,16 +361,26 @@ internal static unsafe partial class CoreAudio
         }
     }
 
-    public static void WarmupPolicyInterfaces(out bool perAppRoutingSupported)
+    public static void WarmupPolicyInterfaces(out bool perAppRoutingSupported, string? probeDeviceId = null)
     {
         perAppRoutingSupported = false;
 
         nint policy = 0;
+        nint mixFmt = 0;
         try
         {
-            if (TryCreatePolicyConfig(out policy, out _))
+            if (TryCreatePolicyConfig(out policy, out _) && policy != 0 && !string.IsNullOrWhiteSpace(probeDeviceId))
             {
-                // Intentionally only CoCreateInstance + Release to load AudioSes/RPC proxy safely
+                nint* vtbl = *(nint**)policy;
+                // IPolicyConfig::GetMixFormat is vtable slot 3 — warms AudioSrv RPC proxy channel
+                fixed (char* pId = probeDeviceId)
+                {
+                    if (((delegate* unmanaged[Stdcall]<nint, char*, nint*, int>)vtbl[3])(policy, pId, &mixFmt) == 0 && mixFmt != 0)
+                    {
+                        Win32.CoTaskMemFree(mixFmt);
+                        mixFmt = 0;
+                    }
+                }
             }
         }
         catch
@@ -377,6 +388,7 @@ internal static unsafe partial class CoreAudio
         }
         finally
         {
+            if (mixFmt != 0) Win32.CoTaskMemFree(mixFmt);
             if (policy != 0) Release(policy);
         }
 

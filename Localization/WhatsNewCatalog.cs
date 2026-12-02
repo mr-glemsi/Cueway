@@ -1,189 +1,248 @@
+using System.Text;
+
 namespace Cueway.Localization;
 
-internal sealed record WhatsNewItem(string Title, string Description);
+internal enum WhatsNewCategory
+{
+    General = 0,
+    Added = 1,
+    Improved = 2,
+    Fixed = 3
+}
 
-internal sealed record WhatsNewRelease(string Version, WhatsNewItem[] Items);
+internal sealed record WhatsNewItem(WhatsNewCategory Category, string Text);
+
+internal sealed record WhatsNewRelease(
+    string Version,
+    WhatsNewItem[] Items,
+    string? ReleaseUrl = null,
+    bool IsFromGitHub = false);
 
 internal static class WhatsNewCatalog
 {
-    public static WhatsNewRelease GetForVersion(string version)
+    public const string CatalogVersion = "1.6.3";
+    private const int MaxDisplayItems = 8;
+
+    public static WhatsNewRelease? ParseFromGitHubMarkdown(string version, string markdownBody, string? htmlUrl = null)
     {
-        return new WhatsNewRelease(version,
-        [
-            new WhatsNewItem(
-                Strings.Tr(
-                    "Özel Temalar Sekmesi ve AMOLED Paketi",
-                    "Dedicated Themes Tab & AMOLED Suite",
-                    "独立主题标签页与 AMOLED 主题套装",
-                    "Pestaña Temas y paquete AMOLED",
-                    "Вкладка «Темы» и набор AMOLED",
-                    "Eigener Tab „Themes“ & AMOLED-Paket",
-                    "Onglet Thèmes et pack AMOLED",
-                    "専用テーマタブ＆AMOLEDセット",
-                    "전용 테마 탭 및 AMOLED 테마 패키지",
-                    "Aba Temas e Pacote AMOLED",
-                    "Scheda Temi e pacchetto AMOLED",
-                    "Zakładka Motywy i pakiet AMOLED",
-                    "Oma Teemat-välilehti ja AMOLED-paketti"),
-                Strings.Tr(
-                    "Temalar ayrı sekmeye taşındı; Kırmızı-Siyah, Siber, Zümrüt AMOLED ve Karbon Stealth hazır temaları eklendi.",
-                    "Moved themes to a dedicated tab and added Crimson, Cyber, Emerald AMOLED, and Carbon Stealth presets.",
-                    "主题已移至独立标签页，新增绯红、赛博、祖母绿 AMOLED 与碳黑幽灵预设。",
-                    "Los temas ahora tienen su propia pestaña e incluyen Crimson, Cyber, Emerald AMOLED y Carbon Stealth.",
-                    "Темы вынесены в отдельную вкладку; добавлены палитры Crimson, Cyber, Emerald AMOLED и Carbon Stealth.",
-                    "Themes haben einen eigenen Tab erhalten – inkl. Crimson, Cyber, Emerald AMOLED und Carbon Stealth.",
-                    "Les thèmes disposent d'un onglet dédié avec les préréglages Crimson, Cyber, Emerald AMOLED et Carbon Stealth.",
-                    "テーマを独立タブへ分離し、Crimson・Cyber・Emerald AMOLED と Carbon Stealth を追加しました。",
-                    "테마를 전용 탭으로 분리하고 크림슨·사이버·에메랄드 AMOLED 및 카본 스텔스 프리셋을 추가했습니다.",
-                    "Os temas ganharam aba própria com novos perfis Crimson, Cyber, Emerald AMOLED e Carbon Stealth.",
-                    "I temi hanno ora una scheda dedicata con i preset Crimson, Cyber, Emerald AMOLED e Carbon Stealth.",
-                    "Motywy zyskały własną kartę i nowe style: Crimson, Cyber, Emerald AMOLED oraz Carbon Stealth.",
-                    "Teemat siirrettiin omaan välilehteen ja mukaan lisättiin Crimson-, Cyber-, Emerald AMOLED- ja Carbon Stealth -teemat.")),
-            new WhatsNewItem(
-                Strings.Tr(
-                    "Dinamik Ses Barı ve Gelişmiş Tema Ayarları",
-                    "Dynamic Volume Bar & Studio Advanced Settings",
-                    "动态音量条与主题工作室高级设置",
-                    "Barra de volumen dinámica y ajustes avanzados",
-                    "Динамическая шкала и расширенные настройки тем",
-                    "Dynamische Lautstärkeleiste & erweiterte Studio-Optionen",
-                    "Barre de volume dynamique et réglages avancés",
-                    "動的音量バー＆テーマ詳細設定",
-                    "동적 볼륨 바 및 테마 고급 설정",
-                    "Barra de Volume Dinâmica e Ajustes Avançados",
-                    "Barra volume dinamica e impostazioni avanzate",
-                    "Dynamiczny pasek głośności i ustawienia zaawansowane",
-                    "Dynaaminen äänenvoimakkuuspalkki ja lisäasetukset"),
-                Strings.Tr(
-                    "Ses barı renkleri her temaya dinamik uyum sağlar; ekstra stiller ve Tema Stüdyosuna Gelişmiş Ayarlar açılır paneli eklendi.",
-                    "Volume bars dynamically adapt to every theme; added style presets, custom overrides, and expandable Theme Studio controls.",
-                    "音量条会随任意主题动态配色，新增样式预设、自定义覆盖和主题工作室高级折叠面板。",
-                    "Las barras siguen dinámicamente cada tema; añade estilos extra y panel desplegable de ajustes avanzados en el Estudio.",
-                    "Шкала громкости динамически подстраивается под тему; добавлены стили и раскрывающийся блок настроек в Студии тем.",
-                    "Lautstärkebalken passen sich dynamisch jedem Theme an – inkl. Stil-Presets und einklappbaren Studio-Details.",
-                    "Les barres suivent dynamiquement chaque thème, avec styles personnalisés et réglages avancés dépliables dans le Studio.",
-                    "音量バーが全テーマに動的連動。スタイル選択やテーマスタジオの詳細設定パネルを追加しました。",
-                    "볼륨 바가 모든 테마에 동적으로 맞춰지며 스타일 프리셋과 테마 스튜디오 고급 설정 패널을 제공합니다.",
-                    "A barra de volume acompanha dinamicamente cada tema, com novos estilos e painel expansível no Estúdio.",
-                    "La barra volume si adatta dinamicamente a ogni tema, con stili extra e pannello avanzato espandibile nello Studio.",
-                    "Pasek głośności dynamicznie dopasowuje się do motywu, a Studio zyskało rozwijane ustawienia zaawansowane.",
-                    "Äänenvoimakkuuspalkki mukautuu dynaamisesti teemaan, ja Teemastudioon lisättiin laajennettavat lisäasetukset.")),
-            new WhatsNewItem(
-                Strings.Tr(
-                    "Global İleri ve Geri Sarma Kısayolları",
-                    "Global Seek Forward & Seek Backward Hotkeys",
-                    "全局快进与快退快捷键",
-                    "Atajos globales de avance y retroceso",
-                    "Глобальные горячие клавиши перемотки",
-                    "Globale Hotkeys für Vor- und Rückspulen",
-                    "Raccourcis globaux d'avance et retour rapide",
-                    "グローバル早送り・巻き戻しホットキー",
-                    "전역 앞으로/뒤로 탐색 단축키",
-                    "Atalhos Globais de Avançar e Retroceder",
-                    "Scorciatoie globali avanti e indietro",
-                    "Globalne skróty przewijania w przód i wstecz",
-                    "Yleiset eteen- ja taaksepäinkelauksen pikanäppäimet"),
-                Strings.Tr(
-                    "Kısayollar sekmesinden video ve müzik için ileri/geri sarma tuşları atanabilir; Windows SMTC ve tarayıcı sekmelerinde çalışır.",
-                    "Assign global seek hotkeys in Shortcuts to scrub videos and music across Windows SMTC apps and browser tabs.",
-                    "可在“快捷键”中绑定快进/快退热键，同时支持 Windows SMTC 应用与浏览器扩展标签页。",
-                    "Asigna teclas globales de salto para vídeos y música en aplicaciones Windows SMTC y pestañas del navegador.",
-                    "Назначайте глобальные клавиши перемотки для видео и музыки в приложениях SMTC и вкладках браузера.",
-                    "Belege globale Hotkeys zum Vor-/Rückspulen in Windows-SMTC-Apps und Browser-Tabs.",
-                    "Assignez des raccourcis globaux pour avancer ou reculer dans les lecteurs SMTC Windows et les onglets navigateur.",
-                    "ショートカットから早送り/巻き戻しキーを設定でき、Windows SMTC アプリとブラウザタブの両方で動作します。",
-                    "단축키 탭에서 앞으로/뒤로 탐색 키를 지정해 Windows SMTC 앱과 브라우저 탭을 모두 제어할 수 있습니다.",
-                    "Configure atalhos globais de avanço e retrocesso para vídeos e músicas no Windows SMTC e nas abas do navegador.",
-                    "Assegna tasti globali per mandare avanti o indietro video e musica su app SMTC di Windows e schede del browser.",
-                    "Przypisz globalne skróty przewijania dla wideo i muzyki w aplikacjach Windows SMTC oraz kartach przeglądarki.",
-                    "Määritä pikanäppäimet videon ja musiikin kelaukseen Windows SMTC -sovelluksissa ja selainvälilehdissä.")),
-            new WhatsNewItem(
-                Strings.Tr(
-                    "Anlık Cihaz Geçişi ve Hızlı Oynat/Duraklat",
-                    "Instant Audio Switch & Rapid Play/Pause",
-                    "毫秒级音频切换与高速连点播放响应",
-                    "Cambio de audio instantáneo y Play/Pause ágil",
-                    "Мгновенное переключение звука и быстрый Play/Pause",
-                    "Sofortiger Audiowechsel & reaktives Play/Pause",
-                    "Bascule audio instantanée et Lecture/Pause réactif",
-                    "即時デバイス切替＆高速再生/一時停止",
-                    "즉각적인 오디오 전환 및 빠른 재생/일시정지",
-                    "Troca de Áudio Instantânea e Play/Pause Ágil",
-                    "Cambio audio istantaneo e Play/Pause reattivo",
-                    "Natychmiastowa zmiana wyjścia i szybkie Play/Pause",
-                    "Välitön äänilaitteen vaihto ja nopea toisto/tauko"),
-                Strings.Tr(
-                    "İlk ses çıkışı geçişindeki gecikme başlangıçta pre-warm ile kaldırıldı; art arda oynat/duraklat tıklamaları anında ve tutarlı işlenir.",
-                    "Pre-warms audio policy interfaces at startup for instant first-click switching and fixes rapid Play/Pause clicks.",
-                    "启动时后台预热音频路由接口，消除首次切换延迟，并修复连续快速点击播放/暂停失效与状态错乱问题。",
-                    "Precalienta las interfaces de audio al iniciar para cambiar salida al instante y corrige clics rápidos en Play/Pause.",
-                    "Предварительный прогрев аудиоинтерфейсов при запуске убрал задержку первого клика и исправил частые нажатия Play/Pause.",
-                    "Wärmt Audio-Schnittstellen beim Start vor und behebt verlorene oder versetzte Klicks bei schnellem Play/Pause.",
-                    "Préchauffe les interfaces audio au démarrage pour un premier changement immédiat et fiabilise les clics rapides Lecture/Pause.",
-                    "起動時の事前ウォームアップで初回出力切替の遅延を解消し、再生/一時停止の連打にも即応します。",
-                    "시작 시 오디오 정책 인터페이스를 미리 예열해 첫 전환 지연을 없애고 빠른 연속 재생/일시정지 클릭을 안정화했습니다.",
-                    "Pré-aquece as interfaces de áudio na inicialização para troca instantânea e corrige cliques rápidos em Play/Pause.",
-                    "Precarica le interfacce audio all'avvio per un cambio uscita immediato e rende reattivi i clic rapidi Play/Pause.",
-                    "Rozgrzewanie interfejsów audio przy starcie eliminuje opóźnienie pierwszej zmiany i poprawia szybkie kliknięcia Play/Pause.",
-                    "Käynnistyksen esilämmitys poistaa ensimmäisen äänenvaihdon viiveen ja tekee nopeasta toisto/tauko-napautuksesta varman.")),
-            new WhatsNewItem(
-                Strings.Tr(
-                    "Firefox Mağaza Kurulumu ve YouTube Önizleme Koruması",
-                    "Firefox Store Install & Companion v1.2.7",
-                    "Firefox 商店一键安装与伴侣扩展 v1.2.7",
-                    "Instalación Firefox Store y Complemento v1.2.7",
-                    "Установка из Firefox Store и расширение v1.2.7",
-                    "Firefox-Store-Installation & Companion v1.2.7",
-                    "Boutique Firefox et Companion v1.2.7",
-                    "Firefox ストア連携＆Companion v1.2.7",
-                    "Firefox 스토어 원클릭 설치 및 확장 v1.2.7",
-                    "Instalação Firefox Store e Companion v1.2.7",
-                    "Store di Firefox e Companion v1.2.7",
-                    "Instalacja z Firefox Store i Companion v1.2.7",
-                    "Firefox-kauppalinkki ja Companion v1.2.7"),
-                Strings.Tr(
-                    "Firefox Add-ons tek tıkla kurulum eklendi; v1.2.7 eklentisi YouTube kapak önizlemelerinde Akıllı Ses Kısma tetiklenmesini engeller.",
-                    "Added one-click Firefox Add-ons install and Companion v1.2.7 filtering YouTube hover previews from Smart Ducking.",
-                    "新增 Firefox 商店一键安装；伴侣扩展 v1.2.7 可过滤 YouTube 缩略图悬停预览，避免误触发智能降音。",
-                    "Añade instalación en un clic desde Firefox Add-ons y Companion v1.2.7 que filtra vistas previas de YouTube.",
-                    "Добавлена установка в один клик из Firefox Add-ons и Companion v1.2.7 с фильтром превью при наведении на YouTube.",
-                    "Direkte Firefox-Add-ons-Installation ergänzt; Companion v1.2.7 verhindert Smart Ducking bei YouTube-Vorschauen.",
-                    "Ajoute l'installation Firefox Add-ons en un clic et Companion v1.2.7 filtrant les aperçus YouTube au survol.",
-                    "Firefox Add-ons へのワンクリック導入に対応し、Companion v1.2.7 で YouTube サムネプレビューの誤反応を防ぎます。",
-                    "Firefox Add-ons 원클릭 설치가 추가되었으며 v1.2.7 확장이 YouTube 썸네일 미리보기의 오작동을 차단합니다.",
-                    "Adiciona instalação direta no Firefox Add-ons e Companion v1.2.7 filtrando prévias de miniatura do YouTube.",
-                    "Aggiunta installazione rapida Firefox Add-ons e Companion v1.2.7 che esclude le anteprime YouTube dallo Smart Ducking.",
-                    "Dodano instalację z Firefox Add-ons oraz Companion v1.2.7 ignorujący podglądy miniatur YouTube przy Smart Ducking.",
-                    "Lisätty Firefox Add-ons -asennuspainike ja Companion v1.2.7, joka estää YouTube-esikatselujen Smart Ducking -laukaisun.")),
-            new WhatsNewItem(
-                Strings.Tr(
-                    "Kısık Uygulama Koruması ve Temaya Uyumlu Çıkış Rengi",
-                    "Muted Apps Stay Visible & Theme-Matched Outputs",
-                    "静音应用常驻保留与主题配色输出标识",
-                    "Apps silenciadas visibles y salidas acordes al tema",
-                    "Сохранение приглушённых приложений и цвета выходов",
-                    "Stummgeschaltete Apps sichtbar & Theme-Ausgabefarben",
-                    "Apps coupées visibles et couleurs de sortie adaptées",
-                    "ミュート済みアプリ保持＆テーマ連動出力色",
-                    "음소거 앱 유지 및 테마 맞춤 출력 색상",
-                    "Apps Silenciados Visíveis e Cores por Tema",
-                    "App silenziate visibili e colori uscita coerenti",
-                    "Wyciszone aplikacje widoczne i kolory dopasowane do motywu",
-                    "Mykistetyt sovellukset näkyvissä ja teeman mukaiset lähdöt"),
-                Strings.Tr(
-                    "Cueway'den susturulan uygulamalar arayüzde kalır; varsayılan ses çıkışı simgesi aktif tema vurgusuyla eşleşir.",
-                    "Apps muted or lowered inside Cueway stay accessible in Live Media Sessions, while output switch indicators match your theme accent.",
-                    "在 Cueway 中手动静音或调低音量的应用会继续保留在实时媒体列表；默认输出切换标识自动匹配主题强调色。",
-                    "Las apps silenciadas en Cueway permanecen en Sesiones en Vivo y el selector de salida adopta el acento del tema.",
-                    "Приглушённые в Cueway приложения не исчезают из списка; индикатор выхода по умолчанию совпадает с акцентом темы.",
-                    "In Cueway stummgeschaltete Apps bleiben sichtbar und die Ausgabeschalter-Farbe orientiert sich am aktiven Theme-Akzent.",
-                    "Les applications coupées dans Cueway restent visibles dans les sessions et l'icône de sortie s'accorde au thème actif.",
-                    "Cueway で消音したアプリは一覧に残り続け、出力切替バッジの色もアクティブテーマのアクセントに連動します。",
-                    "Cueway에서 음소거한 앱이 목록에서 사라지지 않으며 기본 출력 전환 색상이 현재 테마 강조색과 일치합니다.",
-                    "Apps silenciados no Cueway permanecem visíveis nas Sessões ao Vivo e o seletor de saída acompanha o destaque do tema.",
-                    "Le app silenziate in Cueway restano nelle Sessioni live e il selettore di uscita segue il colore del tema.",
-                    "Aplikacje wyciszone w Cueway pozostają widoczne na liście, a przełącznik wyjścia dopasowuje się do akcentu motywu.",
-                    "Cuewayssa mykistetyt sovellukset pysyvät näkyvissä ja oletuslähdön väri noudattaa aktiivisen teeman korostusta."))
-        ]);
+        if (string.IsNullOrWhiteSpace(markdownBody))
+            return null;
+
+        var items = new List<WhatsNewItem>(MaxDisplayItems);
+        WhatsNewCategory currentCategory = WhatsNewCategory.General;
+
+        using var reader = new StringReader(markdownBody);
+        string? rawLine;
+        while ((rawLine = reader.ReadLine()) != null)
+        {
+            string line = rawLine.Trim();
+            if (line.Length == 0)
+                continue;
+
+            if (line.StartsWith('#'))
+            {
+                string heading = line.TrimStart('#', ' ', '\t').ToLowerInvariant();
+                currentCategory = ClassifyHeading(heading);
+                continue;
+            }
+
+            if (line.StartsWith("- ", StringComparison.Ordinal) ||
+                line.StartsWith("* ", StringComparison.Ordinal) ||
+                line.StartsWith("• ", StringComparison.Ordinal))
+            {
+                string cleaned = CleanInlineMarkdown(line[2..]);
+                if (cleaned.Length == 0)
+                    continue;
+
+                items.Add(new WhatsNewItem(currentCategory, cleaned));
+                if (items.Count >= MaxDisplayItems)
+                    break;
+            }
+        }
+
+        if (items.Count == 0)
+            return null;
+
+        return new WhatsNewRelease(version, [.. items], htmlUrl, IsFromGitHub: true);
+    }
+
+    public static WhatsNewRelease? TryGetExactVersion(string version)
+    {
+        string ver = version.Trim().TrimStart('v', 'V');
+        if (!string.Equals(ver, CatalogVersion, StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        return new WhatsNewRelease(
+            ver,
+            [
+                new WhatsNewItem(
+                    WhatsNewCategory.Improved,
+                    Strings.Tr(
+                        "Yenilikler penceresi daha sade ve okunaklı bir tasarımla yenilendi; uzun satırlar kesilmeden tam gösteriliyor.",
+                        "Redesigned the What's New window with a cleaner, simpler layout and full multi-line text support.",
+                        "重新设计了更新说明窗口，采用更简洁清晰的布局，并完整支持多行文本显示。",
+                        "Se rediseñó la ventana de Novedades con un diseño más limpio y soporte completo para varias líneas.",
+                        "Окно «Что нового» получило более лаконичный дизайн и полную поддержку многострочного текста без обрезания.",
+                        "Das Fenster „Was ist neu“ wurde schlichter gestaltet und unterstützt jetzt vollständigen mehrzeiligen Text.",
+                        "La fenêtre Nouveautés adopte une mise en page plus sobre avec un affichage complet sur plusieurs lignes.",
+                        "新機能ウィンドウをよりシンプルで見やすいレイアウトに刷新し、複数行テキストが途切れず表示されるようになりました。",
+                        "새로운 기능 창을 더 깔끔하고 단순한 레이아웃으로 개편하고 여러 줄 텍스트를 잘림 없이 표시합니다.",
+                        "A janela Novidades foi redesenhada com um visual mais limpo e suporte completo a várias linhas.",
+                        "La finestra Novità è stata ridisegnata con un layout più pulito e supporto completo al testo su più righe.",
+                        "Okno Co nowego zyskało prostszy, czytelniejszy układ i pełną obsługę tekstu wielowierszowego.",
+                        "Uutta-ikkuna uudistettiin selkeämmäksi ja pidemmät rivit näkyvät nyt kokonaan ilman katkeamista.")),
+                new WhatsNewItem(
+                    WhatsNewCategory.Improved,
+                    Strings.Tr(
+                        "Yenilikler içeriği 13 dilde aktif sürümle birebir eşleşecek şekilde güncellendi; yeni sürümlerde GitHub desteği eklendi.",
+                        "Updated What's New notes to match the current version in all 13 languages, with automatic GitHub fallback.",
+                        "更新说明现已在全部 13 种语言中与当前版本精准对应，并支持自动从 GitHub 获取最新说明。",
+                        "Las notas de Novedades ahora coinciden con la versión actual en los 13 idiomas, con respaldo automático de GitHub.",
+                        "Список изменений теперь точно соответствует текущей версии на всех 13 языках с автоматической загрузкой с GitHub.",
+                        "Die Hinweise entsprechen jetzt in allen 13 Sprachen genau der aktuellen Version, mit automatischem GitHub-Fallback.",
+                        "Les notes correspondent désormais exactement à la version actuelle dans les 13 langues, avec repli automatique sur GitHub.",
+                        "変更内容が全13言語で現在のバージョンに正確に一致するようになり、未登録バージョンではGitHubから自動取得します。",
+                        "새로운 기능 안내가 13개 언어 모두에서 현재 버전과 정확히 일치하며 자동 GitHub 백업을 지원합니다.",
+                        "As notas de Novidades agora correspondem à versão atual em todos os 13 idiomas, com suporte automático do GitHub.",
+                        "Le note di Novità ora corrispondono esattamente alla versione corrente in tutte le 13 lingue, con recupero automatico da GitHub.",
+                        "Opisy zmian odpowiadają teraz dokładnie bieżącej wersji we wszystkich 13 językach z automatycznym pobieraniem z GitHuba.",
+                        "Julkaisutiedot vastaavat nyt tarkasti nykyistä versiota kaikilla 13 kielellä automaattisella GitHub-tuella.")),
+                new WhatsNewItem(
+                    WhatsNewCategory.Improved,
+                    Strings.Tr(
+                        "Çoklu süreçli uygulamalarda ses çıkışı geçiş hızı ve tepki süresi iyileştirildi.",
+                        "Improved audio output switching speed and responsiveness across multi-process apps.",
+                        "提升了多进程应用的音频输出切换速度与响应表现。",
+                        "Se mejoró la velocidad y respuesta al cambiar de salida de audio en aplicaciones multiproceso.",
+                        "Ускорен отклик и переключение устройства вывода звука для многопроцессных приложений.",
+                        "Die Geschwindigkeit und Reaktionsfähigkeit beim Wechsel der Audioausgabe für Mehrprozess-Apps wurde verbessert.",
+                        "Amélioration de la vitesse et de la réactivité du changement de sortie audio pour les applications multiprocessus.",
+                        "マルチプロセスアプリでの音声出力切り替え速度と応答性を改善しました。",
+                        "다중 프로세스 앱에서 오디오 출력 전환 속도와 반응성을 개선했습니다.",
+                        "Melhorada a velocidade e a resposta ao alternar a saída de áudio em aplicativos multiprocesso.",
+                        "Migliorata la velocità e la reattività del cambio di uscita audio nelle app multiprocesso.",
+                        "Poprawiono szybkość i responsywność przełączania wyjścia audio w aplikacjach wieloprocesowych.",
+                        "Parannettiin äänilähdön vaihdon nopeutta ja vasteaikaa moniprosessisovelluksissa.")),
+                new WhatsNewItem(
+                    WhatsNewCategory.Fixed,
+                    Strings.Tr(
+                        "Sistem tepsisindeki genel ses cihazı geçişinin daha önce başka cihaza atanmış uygulamaları taşımaması sorunu giderildi.",
+                        "Fixed tray global audio device switching not moving apps that were previously assigned to another device.",
+                        "修复了从托盘切换全局音频设备时，之前单独指定过设备的应用程序不会跟随切换的问题。",
+                        "Se corrigió el fallo por el que el cambio global de audio en la bandeja no movía apps asignadas antes a otro dispositivo.",
+                        "Исправлена ошибка, из-за которой глобальное переключение звука из трея не переносило ранее закреплённые приложения.",
+                        "Behoben: Der globale Audiowechsel im Tray verschob zuvor einzeln zugewiesene Apps nicht auf das neue Gerät.",
+                        "Correction du changement global de périphérique audio dans la barre des tâches qui ne déplaçait pas les apps déjà assignées.",
+                        "トレイから全体の音声出力を切り替えた際、以前に別デバイスへ割り当てたアプリが移動しない不具合を修正しました。",
+                        "트레이에서 전역 오디오 장치를 전환할 때 이전에 다른 장치에 지정된 앱이 이동하지 않던 문제를 수정했습니다.",
+                        "Corrigido o problema em que a troca global de áudio na bandeja não movia aplicativos atribuídos antes a outro dispositivo.",
+                        "Risolto il problema per cui il cambio audio globale dalla barra di sistema non spostava le app assegnate in precedenza.",
+                        "Naprawiono błąd, przez który globalna zmiana urządzenia audio w zasobniku nie przenosiła wcześniej przypisanych aplikacji.",
+                        "Korjattiin ongelma, jossa ilmaisinalueen yleinen äänilaitteen vaihto ei siirtänyt aiemmin toiselle laitteelle kiinnitettyjä sovelluksia.")),
+                new WhatsNewItem(
+                    WhatsNewCategory.Fixed,
+                    Strings.Tr(
+                        "Uygulama bazlı ses menüsünde aktif varsayılan cihaz seçildiğinde eski sabitlemenin temizlenmemesi düzeltildi.",
+                        "Fixed app-level audio routing so selecting the active default device clears any stale override cleanly.",
+                        "修复了在应用级音频菜单中选择当前默认设备时未清除旧固定设置的问题。",
+                        "Se corrigió el enrutamiento por aplicación para que elegir el dispositivo predeterminado limpie cualquier anulación previa.",
+                        "Исправлена маршрутизация приложений: выбор текущего устройства по умолчанию теперь корректно снимает старую привязку.",
+                        "App-spezifisches Audio-Routing korrigiert: Die Wahl des aktiven Standardgeräts entfernt alte Zuweisungen sauber.",
+                        "Correction du routage audio par application : sélectionner le périphérique par défaut actif efface proprement l'ancienne règle.",
+                        "アプリ別の音声出力で現在の既定デバイスを選んだ際、古い固定割り当てがきれいに解除されるよう修正しました。",
+                        "앱별 오디오 라우팅에서 현재 기본 장치를 선택할 때 이전 고정 설정이 깔끔하게 해제되도록 수정했습니다.",
+                        "Corrigido o roteamento de áudio por aplicativo para limpar substituições antigas ao escolher o dispositivo padrão ativo.",
+                        "Corretto il routing audio per singola app in modo che la scelta del dispositivo predefinito pulisca le vecchie assegnazioni.",
+                        "Poprawiono kierowanie dźwięku dla aplikacji, aby wybór aktywnego urządzenia domyślnego czyścił stare przypisanie.",
+                        "Korjattiin sovelluskohtainen äänireititys niin, että nykyisen oletuslaitteen valinta tyhjentää vanhan kiinnityksen."))
+            ],
+            $"https://github.com/mr-glemsi/Cueway/releases/tag/v{ver}",
+            IsFromGitHub: false);
+    }
+
+    public static WhatsNewRelease GetFallbackForVersion(string version)
+    {
+        var exact = TryGetExactVersion(version);
+        if (exact != null)
+            return exact;
+
+        string ver = version.Trim().TrimStart('v', 'V');
+        return new WhatsNewRelease(
+            ver,
+            [
+                new WhatsNewItem(
+                    WhatsNewCategory.General,
+                    Strings.Tr(
+                        "Bu sürümün detayları için aşağıdaki bağlantıdan GitHub sürüm notlarını inceleyebilirsiniz.",
+                        "Open the GitHub release page below to view the full notes for this version.",
+                        "请点击下方链接前往 GitHub 发布页查看此版本的完整更新说明。",
+                        "Abre la página de lanzamiento de GitHub abajo para ver las notas completas de esta versión.",
+                        "Откройте страницу релиза на GitHub ниже, чтобы посмотреть полный список изменений этой версии.",
+                        "Öffnen Sie unten die GitHub-Release-Seite, um die vollständigen Hinweise zu dieser Version anzuzeigen.",
+                        "Ouvrez la page de publication GitHub ci-dessous pour consulter les notes complètes de cette version.",
+                        "このバージョンの詳細な変更内容は下の GitHub リリースページでご確認ください。",
+                        "이 버전의 자세한 변경 사항은 아래 GitHub 릴리스 페이지에서 확인하세요.",
+                        "Abra a página de lançamento no GitHub abaixo para ver as notas completas desta versão.",
+                        "Apri la pagina della release su GitHub qui sotto per leggere le note complete di questa versione.",
+                        "Otwórz stronę wydania w serwisie GitHub poniżej, aby zobaczyć pełne informacje o tej wersji.",
+                        "Avaa alla oleva GitHub-julkaisusivu nähdäksesi tämän version tarkat julkaisutiedot."))
+            ],
+            $"https://github.com/mr-glemsi/Cueway/releases/tag/v{ver}",
+            IsFromGitHub: false);
+    }
+
+    private static WhatsNewCategory ClassifyHeading(string headingLower)
+    {
+        if (headingLower.Contains("add", StringComparison.Ordinal) ||
+            headingLower.Contains("new", StringComparison.Ordinal) ||
+            headingLower.Contains("feature", StringComparison.Ordinal) ||
+            headingLower.Contains("yeni", StringComparison.Ordinal))
+            return WhatsNewCategory.Added;
+
+        if (headingLower.Contains("fix", StringComparison.Ordinal) ||
+            headingLower.Contains("bug", StringComparison.Ordinal) ||
+            headingLower.Contains("düzelt", StringComparison.Ordinal))
+            return WhatsNewCategory.Fixed;
+
+        if (headingLower.Contains("improv", StringComparison.Ordinal) ||
+            headingLower.Contains("chang", StringComparison.Ordinal) ||
+            headingLower.Contains("updat", StringComparison.Ordinal) ||
+            headingLower.Contains("iyile", StringComparison.Ordinal))
+            return WhatsNewCategory.Improved;
+
+        return WhatsNewCategory.General;
+    }
+
+    private static string CleanInlineMarkdown(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return string.Empty;
+
+        var sb = new StringBuilder(text.Length);
+        bool prevSpace = false;
+        for (int i = 0; i < text.Length; i++)
+        {
+            char c = text[i];
+            if (c == '`' || c == '*')
+                continue;
+            if (c == '_' && i + 1 < text.Length && text[i + 1] == '_')
+            {
+                i++;
+                continue;
+            }
+            if (char.IsWhiteSpace(c))
+            {
+                if (!prevSpace && sb.Length > 0)
+                {
+                    sb.Append(' ');
+                    prevSpace = true;
+                }
+                continue;
+            }
+            prevSpace = false;
+            sb.Append(c);
+        }
+
+        return sb.ToString().Trim();
     }
 }
