@@ -17,6 +17,9 @@ internal sealed class GitHubReleaseDto
     [JsonPropertyName("html_url")]
     public string HtmlUrl { get; set; } = string.Empty;
 
+    [JsonPropertyName("body")]
+    public string Body { get; set; } = string.Empty;
+
     [JsonPropertyName("draft")]
     public bool Draft { get; set; }
 
@@ -89,6 +92,7 @@ internal sealed class AppUpdateService : IDisposable
     private readonly int _minDownloadBytes;
     private readonly string _updatesDir;
     private readonly object _syncLock = new();
+    private readonly Dictionary<string, WhatsNewRelease> _releaseNotesCache = new(StringComparer.OrdinalIgnoreCase);
     private HttpClient? _http;
 
     private UpdateSnapshot _snapshot;
@@ -913,6 +917,79 @@ internal sealed class AppUpdateService : IDisposable
     private static void TryDeleteFile(string path)
     {
         try { if (File.Exists(path)) File.Delete(path); } catch { }
+    }
+
+    public WhatsNewRelease? TryGetCachedReleaseNotes(string version)
+    {
+        string ver = version.Trim().TrimStart('v', 'V');
+        if (string.IsNullOrEmpty(ver))
+            return null;
+
+        lock (_syncLock)
+        {
+            return _releaseNotesCache.TryGetValue(ver, out var cached) ? cached : null;
+        }
+    }
+
+    public async Task<WhatsNewRelease?> FetchReleaseNotesForVersionAsync(string version)
+    {
+        string ver = version.Trim().TrimStart('v', 'V');
+        if (string.IsNullOrEmpty(ver) || _disposed)
+            return null;
+
+        lock (_syncLock)
+        {
+            if (_releaseNotesCache.TryGetValue(ver, out var cached))
+                return cached;
+        }
+
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            using var req = new HttpRequestMessage(
+                HttpMethod.Get,
+                $"https://api.github.com/repos/mr-glemsi/Cueway/releases/tags/v{Uri.EscapeDataString(ver)}");
+            using var resp = await GetOrCreateHttpClient()
+                .SendAsync(req, HttpCompletionOption.ResponseContentRead, cts.Token)
+                .ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode)
+                return null;
+
+            string json = await resp.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
+            var dto = JsonSerializer.Deserialize(json, AppJsonContext.Default.GitHubReleaseDto);
+            if (dto == null || string.IsNullOrWhiteSpace(dto.Body))
+                return null;
+
+            var parsed = WhatsNewCatalog.ParseFromGitHubMarkdown(ver, dto.Body, dto.HtmlUrl);
+            if (parsed == null)
+                return null;
+
+            lock (_syncLock)
+                _releaseNotesCache[ver] = parsed;
+            return parsed;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public static void OpenReleasePage(string version)
+    {
+        string ver = version.Trim().TrimStart('v', 'V');
+        string url = string.IsNullOrEmpty(ver)
+            ? "https://github.com/mr-glemsi/Cueway/releases"
+            : $"https://github.com/mr-glemsi/Cueway/releases/tag/v{Uri.EscapeDataString(ver)}";
+        try
+        {
+            using var _ = Process.Start(new ProcessStartInfo(url)
+            {
+                UseShellExecute = true
+            });
+        }
+        catch
+        {
+        }
     }
 
     private void NotifyStateChanged()

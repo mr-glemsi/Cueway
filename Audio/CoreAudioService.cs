@@ -84,7 +84,13 @@ internal sealed class CoreAudioService : IDisposable
         try
         {
             RefreshOutputDevicesCache(notifyIfChanged: true);
-            CoreAudio.WarmupPolicyInterfaces(out bool perAppSupported);
+            string? probeDeviceId = null;
+            lock (_devicesCacheLock)
+            {
+                if (_cachedOutputDevices != null && _cachedOutputDevices.Count > 0)
+                    probeDeviceId = _cachedOutputDevices[0].Id;
+            }
+            CoreAudio.WarmupPolicyInterfaces(out bool perAppSupported, probeDeviceId);
             Interlocked.CompareExchange(ref _perAppRoutingSupported, perAppSupported ? 1 : 0, -1);
         }
         catch
@@ -378,7 +384,7 @@ internal sealed class CoreAudioService : IDisposable
             return false;
 
         long seq = Interlocked.Increment(ref _defaultSwitchSeq);
-        Interlocked.Exchange(ref _suppressDeviceGuardUntilTick, Environment.TickCount64 + 2000);
+        Interlocked.Exchange(ref _suppressDeviceGuardUntilTick, Environment.TickCount64 + 4000);
 
         List<AudioOutputDevice>? previousSnapshot;
         bool optimisticApplied = false;
@@ -400,13 +406,15 @@ internal sealed class CoreAudioService : IDisposable
 
         _ = Task.Run(() =>
         {
+            bool shouldSync;
             lock (_policySwitchLock)
             {
                 if (_disposed || Volatile.Read(ref _defaultSwitchSeq) != seq)
                     return;
 
                 bool ok = ExecuteSetDefaultOutputDevice(deviceId);
-                if (Volatile.Read(ref _defaultSwitchSeq) != seq)
+                shouldSync = Volatile.Read(ref _defaultSwitchSeq) == seq;
+                if (!shouldSync)
                     return;
 
                 lock (_devicesCacheLock)
@@ -421,7 +429,10 @@ internal sealed class CoreAudioService : IDisposable
 
                 if (!ok)
                     Interlocked.Exchange(ref _suppressDeviceGuardUntilTick, 0);
+            }
 
+            if (shouldSync && !_disposed && Volatile.Read(ref _defaultSwitchSeq) == seq)
+            {
                 RefreshOutputDevicesCache();
                 if (!_disposed)
                     OutputDevicesChanged?.Invoke();
@@ -512,7 +523,7 @@ internal sealed class CoreAudioService : IDisposable
         if (pids.Count == 0 || !IsPerAppAudioRoutingSupported())
             return false;
 
-        Interlocked.Exchange(ref _suppressDeviceGuardUntilTick, Environment.TickCount64 + 2500);
+        Interlocked.Exchange(ref _suppressDeviceGuardUntilTick, Environment.TickCount64 + 4000);
 
         var uniquePids = new List<int>(pids.Count);
         var seenAll = new HashSet<int>();
@@ -532,7 +543,8 @@ internal sealed class CoreAudioService : IDisposable
         else
         {
             long ageMs = Environment.TickCount64 - Interlocked.Read(ref _lastAudioStatesTick);
-            if (ageMs < 5000)
+            List<int>? passiveMatched = null;
+            if (ageMs < 30_000)
             {
                 var activeSet = _lastKnownActiveAudioPids;
                 var knownSet = _lastKnownAudioPids;
@@ -540,11 +552,17 @@ internal sealed class CoreAudioService : IDisposable
                 {
                     uint up = (uint)p;
                     if (activeSet.Contains(up))
-                        targetPids.Insert(0, p);
-                    else if (knownSet.Contains(up))
                         targetPids.Add(p);
+                    else if (knownSet.Contains(up))
+                    {
+                        passiveMatched ??= [];
+                        passiveMatched.Add(p);
+                    }
                 }
             }
+
+            if (targetPids.Count == 0 && passiveMatched != null)
+                targetPids.AddRange(passiveMatched);
 
             if (targetPids.Count == 0)
             {
@@ -554,11 +572,16 @@ internal sealed class CoreAudioService : IDisposable
                     if (audioByPid.TryGetValue((uint)p, out var state))
                     {
                         if (state.HasActiveSession)
-                            targetPids.Insert(0, p);
-                        else
                             targetPids.Add(p);
+                        else
+                        {
+                            passiveMatched ??= [];
+                            passiveMatched.Add(p);
+                        }
                     }
                 }
+                if (targetPids.Count == 0 && passiveMatched != null)
+                    targetPids.AddRange(passiveMatched);
             }
 
             if (targetPids.Count == 0)
@@ -593,6 +616,52 @@ internal sealed class CoreAudioService : IDisposable
             {
                 Interlocked.Exchange(ref _suppressDeviceGuardUntilTick, 0);
                 return false;
+            }
+            finally
+            {
+                if (factory != 0) CoreAudio.Release(factory);
+                if (mustUninit) Win32.CoUninitialize();
+            }
+        }
+    }
+
+    public void ClearAppOutputDevicesBatch(IReadOnlyCollection<int> pids)
+    {
+        if (_disposed || pids.Count == 0 || !IsPerAppAudioRoutingSupported())
+            return;
+
+        var uniquePids = new List<int>(Math.Min(pids.Count, 12));
+        var seen = new HashSet<int>();
+        foreach (int p in pids)
+        {
+            if (p > 0 && seen.Add(p))
+            {
+                uniquePids.Add(p);
+                if (uniquePids.Count >= 12)
+                    break;
+            }
+        }
+        if (uniquePids.Count == 0)
+            return;
+
+        lock (_policySwitchLock)
+        {
+            int coHr = Win32.CoInitializeEx(0, Win32.COINIT_MULTITHREADED);
+            bool mustUninit = coHr == 0 || coHr == 1;
+            nint factory = 0;
+            try
+            {
+                if (!CoreAudio.TryCreateAudioPolicyConfigFactory(out factory) || factory == 0)
+                    return;
+
+                for (int i = 0; i < uniquePids.Count; i++)
+                {
+                    CoreAudio.AudioPolicyConfig_SetPersistedDefaultAudioEndpoint(factory, (uint)uniquePids[i], null);
+                }
+            }
+            catch
+            {
+                // Ignore transient policy errors during batch override clear
             }
             finally
             {

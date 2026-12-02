@@ -1825,6 +1825,10 @@ internal static class Strings
     };
     public static string WhatsNewBtnGotIt => T("Anladım", "Got it", "知道了", "Entendido", "Понятно", "Verstanden", "Compris", "OK", "확인", "Entendi", "Ho capito", "Rozumiem", "Selvä");
     public static string BtnWhatsNew => T("Yenilikler", "What's New", "更新内容", "Novedades", "Что нового", "Neuerungen", "Nouveautés", "新機能", "새 기능", "Novidades", "Novità", "Co nowego", "Uutta");
+    public static string WhatsNewCatAdded => T("YENİ", "ADDED", "新增", "NUEVO", "НОВОЕ", "NEU", "NOUVEAU", "新機能", "추가됨", "NOVO", "NOVITÀ", "NOWOŚCI", "UUTTA");
+    public static string WhatsNewCatImproved => T("İYİLEŞTİRME", "IMPROVED", "改进", "MEJORAS", "УЛУЧШЕНИЯ", "VERBESSERT", "AMÉLIORATIONS", "改善", "개선", "MELHORIAS", "MIGLIORAMENTI", "ULEPSZENIA", "PARANNUKSET");
+    public static string WhatsNewCatFixed => T("DÜZELTME", "FIXED", "修复", "CORRECCIONES", "ИСПРАВЛЕНИЯ", "BEHOBEN", "CORRECTIONS", "修正", "수정", "CORREÇÕES", "CORREZIONI", "POPRAWKI", "KORJAUKSET");
+    public static string WhatsNewBtnGitHub => T("GitHub'da Gör", "View on GitHub", "在 GitHub 查看", "Ver en GitHub", "Открыть на GitHub", "Auf GitHub ansehen", "Voir sur GitHub", "GitHubで見る", "GitHub에서 보기", "Ver no GitHub", "Vedi su GitHub", "Zobacz na GitHubie", "Näytä GitHubissa");
 
     // Per-Site Volume Memory, Voice Call Mic Ducking, Audio Device Switcher & Sleep Timer
     public static string SetSiteVolMemTitle => T(

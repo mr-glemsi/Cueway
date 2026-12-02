@@ -1653,12 +1653,52 @@ internal sealed class MediaRouterEngine : IDisposable
 
     public List<AudioOutputDevice> GetOutputDevicesCached() => _audioService.GetOutputDevicesCached();
 
+    private void ClearPinnedSessionsOnGlobalSwitch()
+    {
+        var pinnedPids = new List<int>(8);
+        RouterStateSnapshot? updatedSnap = null;
+        long optUntil = Environment.TickCount64 + 2500;
+
+        lock (_lock)
+        {
+            bool changed = false;
+            foreach (var s in _snapshot.Sessions)
+            {
+                if (_sessionOutputDeviceIds.TryGetValue(s.SessionId, out string? assigned) &&
+                    !string.IsNullOrEmpty(assigned))
+                {
+                    _sessionOutputDeviceIds[s.SessionId] = null;
+                    _optimisticOutputDevices[s.SessionId] = (null, optUntil);
+                    changed = true;
+                    foreach (int p in s.ProcessIds)
+                    {
+                        if (p > 0)
+                            pinnedPids.Add(p);
+                    }
+                }
+            }
+
+            if (changed)
+                updatedSnap = _snapshot;
+        }
+
+        if (updatedSnap != null)
+            StateChanged?.Invoke(updatedSnap);
+
+        if (pinnedPids.Count > 0)
+        {
+            _ = Task.Run(() => _audioService.ClearAppOutputDevicesBatch(pinnedPids));
+        }
+    }
+
     public bool SelectOutputDevice(string deviceId, string? displayName = null)
     {
         bool ok = _audioService.SelectDefaultOutputDeviceOptimistic(deviceId);
-        if (ok && !string.IsNullOrWhiteSpace(displayName))
+        if (ok)
         {
-            NotifyOsd(Strings.OsdAudioDeviceTitle, displayName, null);
+            ClearPinnedSessionsOnGlobalSwitch();
+            if (!string.IsNullOrWhiteSpace(displayName))
+                NotifyOsd(Strings.OsdAudioDeviceTitle, displayName, null);
         }
         return ok;
     }
@@ -1668,6 +1708,7 @@ internal sealed class MediaRouterEngine : IDisposable
         var next = _audioService.CycleDefaultOutputDevice();
         if (next.HasValue)
         {
+            ClearPinnedSessionsOnGlobalSwitch();
             NotifyOsd(Strings.OsdAudioDeviceTitle, next.Value.Name, null);
         }
     }
@@ -1690,6 +1731,15 @@ internal sealed class MediaRouterEngine : IDisposable
             return false;
 
         string? normalizedId = string.IsNullOrWhiteSpace(deviceId) ? null : deviceId.Trim();
+        if (normalizedId != null)
+        {
+            var defDev = _audioService.GetOutputDevicesCached().Find(d => d.IsDefault);
+            if (defDev.Id != null && string.Equals(normalizedId, defDev.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                // Selecting the active system default device un-pins the app so future global switches still follow
+                normalizedId = null;
+            }
+        }
         if (string.Equals(GetSessionOutputDeviceId(sessionId), normalizedId, StringComparison.OrdinalIgnoreCase))
             return true;
 
