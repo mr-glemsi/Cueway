@@ -10,6 +10,9 @@ Lightweight native media & audio controller for Windows — priority media key r
   <a href="https://github.com/mr-glemsi/Cueway/releases/latest">
     <img src="https://img.shields.io/github/v/release/mr-glemsi/Cueway?style=flat-square&label=Download&color=2563EB" alt="Latest Release" />
   </a>
+  <a href="https://apps.microsoft.com/detail/9P6C20S6SF2Z">
+    <img src="https://img.shields.io/badge/Microsoft%20Store-Available-0067B8?style=flat-square" alt="Microsoft Store" />
+  </a>
   <a href="https://microsoftedge.microsoft.com/addons/detail/cueway-companion/cebckhofejojabmcfeinkdclglibafmk">
     <img src="https://img.shields.io/badge/Edge%20Add--ons-Available-0078D7?style=flat-square" alt="Edge Add-ons" />
   </a>
@@ -30,9 +33,19 @@ Lightweight native media & audio controller for Windows — priority media key r
 
 Cueway routes hardware media keys to the highest-priority active player on your system. It works with desktop applications (including players without native Windows media session support) and individual browser tabs through a local companion extension.
 
-## Download
+## Install
 
-Download the latest Windows installer (`Cueway-Setup-x64.exe`) from the [Releases](https://github.com/mr-glemsi/Cueway/releases/latest) page.
+Download from [Releases](https://github.com/mr-glemsi/Cueway/releases/latest).
+
+<a href="https://apps.microsoft.com/detail/9P6C20S6SF2Z">
+  <img src="https://get.microsoft.com/images/en-us%20dark.svg" alt="Download from the Microsoft Store" width="200" />
+</a>
+
+Or with WinGet:
+
+```powershell
+winget install 9P6C20S6SF2Z
+```
 
 ## Features
 
