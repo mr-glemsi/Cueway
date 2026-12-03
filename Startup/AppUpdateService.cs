@@ -6,6 +6,9 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Cueway.Config;
 using Cueway.Localization;
+using Windows.Foundation;
+using Windows.Services.Store;
+using WinRT.Interop;
 
 namespace Cueway.Startup;
 
@@ -69,21 +72,26 @@ internal sealed record UpdateSnapshot(
     string? DownloadedFilePath,
     string? ErrorMessage,
     bool Dismissed,
-    UpdateErrorKind ErrorKind = UpdateErrorKind.None)
+    UpdateErrorKind ErrorKind = UpdateErrorKind.None,
+    bool IsStoreUpdate = false,
+    double ProgressRatio = -1.0)
 {
     public string? ResolveErrorMessage() => ErrorKind switch
     {
-        UpdateErrorKind.CheckFailed => Strings.SetUpdateSubFailed,
+        UpdateErrorKind.CheckFailed => IsStoreUpdate ? Strings.SetUpdateSubFailedStore : Strings.SetUpdateSubFailed,
         UpdateErrorKind.DownloadOrInstallFailed => Strings.UpdateFailedBanner,
         _ => ErrorMessage
     };
 }
+
+internal readonly record struct StoreInstallResult(bool Succeeded, bool Cancelled, string? ErrorMessage);
 
 internal sealed class AppUpdateService : IDisposable
 {
     private const string DefaultApiUrl = "https://api.github.com/repos/mr-glemsi/Cueway/releases/latest";
     private const string DefaultAllowedDownloadPrefix = "https://github.com/mr-glemsi/Cueway/releases/download/";
     private const int DefaultMinDownloadBytes = 100 * 1024;
+    private const string StoreUpdateNotifyKey = "__store_update__";
     private static readonly TimeSpan StaleCheckInterval = TimeSpan.FromHours(6);
 
     private readonly string _currentVersion;
@@ -103,12 +111,26 @@ internal sealed class AppUpdateService : IDisposable
     private CancellationTokenSource? _downloadCts;
     private bool _checkInFlight;
     private bool _disposed;
+    private nint _ownerHwnd;
+    private Action<Action>? _uiInvoke;
+    private StoreContext? _storeContext;
+    private nint _storeContextInitializedHwnd;
+    private IReadOnlyList<StorePackageUpdate>? _pendingStoreUpdates;
 
     public event Action<UpdateSnapshot>? StateChanged;
     public event Action<string>? UpdateAvailableNotified;
 
     public string CurrentVersion => _currentVersion;
     public bool IsStoreManaged { get; } = Interop.Win32.IsRunningAsMsixPackage();
+
+    public void SetOwnerWindow(nint hwnd, Action<Action>? uiInvoke = null)
+    {
+        lock (_syncLock)
+        {
+            _ownerHwnd = hwnd;
+            _uiInvoke = uiInvoke;
+        }
+    }
 
     public AppUpdateService()
         : this(
@@ -142,7 +164,9 @@ internal sealed class AppUpdateService : IDisposable
             0,
             null,
             null,
-            false);
+            false,
+            UpdateErrorKind.None,
+            IsStoreUpdate: IsStoreManaged);
     }
 
     private HttpClient GetOrCreateHttpClient()
@@ -177,9 +201,6 @@ internal sealed class AppUpdateService : IDisposable
 
     public Task CheckIfStaleAsync()
     {
-        if (IsStoreManaged)
-            return Task.CompletedTask;
-
         lock (_syncLock)
         {
             if (_disposed || _checkInFlight)
@@ -197,8 +218,6 @@ internal sealed class AppUpdateService : IDisposable
 
     public async Task CheckForUpdatesAsync(bool silent = false, int initialDelayMs = 0)
     {
-        if (IsStoreManaged)
-            return;
         if (initialDelayMs > 0)
         {
             try
@@ -257,6 +276,9 @@ internal sealed class AppUpdateService : IDisposable
 
         try
         {
+            if (IsStoreManaged)
+                return await RunStoreCheckCoreAsync().ConfigureAwait(false);
+
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(12));
             using var req = new HttpRequestMessage(HttpMethod.Get, _apiUrl);
             using var resp = await GetOrCreateHttpClient().SendAsync(req, HttpCompletionOption.ResponseContentRead, cts.Token).ConfigureAwait(false);
@@ -346,9 +368,10 @@ internal sealed class AppUpdateService : IDisposable
                     _snapshot = _snapshot with
                     {
                         Phase = UpdatePhase.Failed,
-                        ErrorMessage = Strings.SetUpdateSubFailed,
+                        ErrorMessage = IsStoreManaged ? Strings.SetUpdateSubFailedStore : Strings.SetUpdateSubFailed,
                         Dismissed = false,
-                        ErrorKind = UpdateErrorKind.CheckFailed
+                        ErrorKind = UpdateErrorKind.CheckFailed,
+                        IsStoreUpdate = IsStoreManaged
                     };
                 }
             }
@@ -377,12 +400,14 @@ internal sealed class AppUpdateService : IDisposable
             _snapshot = new UpdateSnapshot(
                 UpdatePhase.UpToDate,
                 _currentVersion,
-                _currentVersion,
+                IsStoreManaged ? string.Empty : _currentVersion,
                 0,
                 0,
                 null,
                 null,
-                false);
+                false,
+                UpdateErrorKind.None,
+                IsStoreUpdate: IsStoreManaged);
         }
 
         if (changed)
@@ -400,10 +425,151 @@ internal sealed class AppUpdateService : IDisposable
         NotifyStateChanged();
     }
 
+    private StoreContext GetOrCreateStoreContext(bool requireWindowInit)
+    {
+        lock (_syncLock)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            _storeContext ??= StoreContext.GetDefault();
+            if (requireWindowInit && _ownerHwnd != 0 && _storeContextInitializedHwnd != _ownerHwnd)
+            {
+                InitializeWithWindow.Initialize(_storeContext, _ownerHwnd);
+                _storeContextInitializedHwnd = _ownerHwnd;
+            }
+            return _storeContext;
+        }
+    }
+
+    private async Task<bool> RunStoreCheckCoreAsync()
+    {
+        var context = GetOrCreateStoreContext(requireWindowInit: false);
+        IReadOnlyList<StorePackageUpdate> updates = await context.GetAppAndOptionalStorePackageUpdatesAsync();
+        if (updates == null || updates.Count == 0)
+        {
+            lock (_syncLock)
+                _pendingStoreUpdates = null;
+            MarkUpToDate();
+            return true;
+        }
+
+        bool shouldNotifyOsd = false;
+        lock (_syncLock)
+        {
+            if (_disposed || _snapshot.Phase == UpdatePhase.Downloading)
+                return true;
+
+            _lastSuccessfulCheckUtc = DateTimeOffset.UtcNow;
+            _pendingStoreUpdates = updates;
+
+            if (_snapshot.Phase != UpdatePhase.ReadyToInstall)
+            {
+                _snapshot = new UpdateSnapshot(
+                    UpdatePhase.Available,
+                    _currentVersion,
+                    string.Empty,
+                    0,
+                    0,
+                    null,
+                    null,
+                    false,
+                    UpdateErrorKind.None,
+                    IsStoreUpdate: true,
+                    ProgressRatio: -1.0);
+            }
+
+            if (!string.Equals(_notifiedVersion, StoreUpdateNotifyKey, StringComparison.Ordinal))
+            {
+                _notifiedVersion = StoreUpdateNotifyKey;
+                shouldNotifyOsd = true;
+            }
+        }
+
+        NotifyStateChanged();
+        if (shouldNotifyOsd)
+            UpdateAvailableNotified?.Invoke(string.Empty);
+        return true;
+    }
+
+    private Task<StorePackageUpdateResult> RunStoreProgressOpAsync(
+        Func<StoreContext, IAsyncOperationWithProgress<StorePackageUpdateResult, StorePackageUpdateStatus>> starter,
+        Action<StorePackageUpdateStatus>? onProgress,
+        CancellationToken ct)
+    {
+        var tcs = new TaskCompletionSource<StorePackageUpdateResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        void StartOnSta()
+        {
+            try
+            {
+                if (ct.IsCancellationRequested)
+                {
+                    tcs.TrySetCanceled(ct);
+                    return;
+                }
+
+                var ctx = GetOrCreateStoreContext(requireWindowInit: true);
+                var op = starter(ctx);
+                if (onProgress != null)
+                {
+                    op.Progress = (_, status) =>
+                    {
+                        try { onProgress(status); } catch { }
+                    };
+                }
+
+                CancellationTokenRegistration reg = ct.Register(() =>
+                {
+                    try { op.Cancel(); } catch { }
+                });
+
+                op.Completed = (info, status) =>
+                {
+                    try { reg.Dispose(); } catch { }
+                    if (status == AsyncStatus.Canceled)
+                    {
+                        tcs.TrySetCanceled();
+                        return;
+                    }
+                    if (status == AsyncStatus.Error)
+                    {
+                        tcs.TrySetException(info.ErrorCode ?? new InvalidOperationException("Store update operation failed."));
+                        return;
+                    }
+                    try
+                    {
+                        tcs.TrySetResult(info.GetResults());
+                    }
+                    catch (Exception ex)
+                    {
+                        tcs.TrySetException(ex);
+                    }
+                };
+            }
+            catch (Exception ex)
+            {
+                tcs.TrySetException(ex);
+            }
+        }
+
+        Action<Action>? uiInvoke;
+        lock (_syncLock)
+            uiInvoke = _uiInvoke;
+
+        if (uiInvoke != null)
+            uiInvoke(StartOnSta);
+        else
+            StartOnSta();
+
+        return tcs.Task;
+    }
+
     public void StartDownload()
     {
         if (IsStoreManaged)
+        {
+            StartStoreDownload();
             return;
+        }
 
         string url;
         string targetVer;
@@ -480,6 +646,8 @@ internal sealed class AppUpdateService : IDisposable
                 {
                     Phase = UpdatePhase.Available,
                     BytesDownloaded = 0,
+                    TotalBytes = _snapshot.IsStoreUpdate ? 0 : _snapshot.TotalBytes,
+                    ProgressRatio = -1.0,
                     ErrorMessage = null,
                     ErrorKind = UpdateErrorKind.None
                 };
@@ -758,6 +926,283 @@ internal sealed class AppUpdateService : IDisposable
         }
     }
 
+    private void StartStoreDownload()
+    {
+        IReadOnlyList<StorePackageUpdate>? updates;
+        CancellationTokenSource cts;
+        lock (_syncLock)
+        {
+            if (_disposed || _snapshot.Phase == UpdatePhase.Downloading)
+                return;
+
+            updates = _pendingStoreUpdates;
+            if (updates == null || updates.Count == 0)
+            {
+                _ = CheckForUpdatesAsync(silent: false);
+                return;
+            }
+
+            _downloadCts?.Cancel();
+            _downloadCts?.Dispose();
+            cts = new CancellationTokenSource();
+            _downloadCts = cts;
+
+            _snapshot = new UpdateSnapshot(
+                UpdatePhase.Downloading,
+                _currentVersion,
+                string.Empty,
+                0,
+                0,
+                null,
+                null,
+                false,
+                UpdateErrorKind.None,
+                IsStoreUpdate: true,
+                ProgressRatio: 0.0);
+        }
+
+        NotifyStateChanged();
+        _ = Task.Run(() => StoreDownloadWorkerAsync(updates, cts));
+    }
+
+    private async Task StoreDownloadWorkerAsync(IReadOnlyList<StorePackageUpdate> updates, CancellationTokenSource cts)
+    {
+        long lastNotifyTick = Environment.TickCount64;
+
+        void OnProgress(StorePackageUpdateStatus status)
+        {
+            long now = Environment.TickCount64;
+            if (now - lastNotifyTick < 65 && status.TotalDownloadProgress < 1.0 && status.PackageDownloadProgress < 1.0)
+                return;
+            lastNotifyTick = now;
+
+            long dlBytes = status.PackageBytesDownloaded <= long.MaxValue ? (long)status.PackageBytesDownloaded : 0;
+            long totBytes = status.PackageDownloadSizeInBytes <= long.MaxValue ? (long)status.PackageDownloadSizeInBytes : 0;
+            double ratio = status.TotalDownloadProgress > 0 ? status.TotalDownloadProgress : status.PackageDownloadProgress;
+            if (totBytes > 0 && ratio <= 0)
+                ratio = (double)dlBytes / totBytes;
+            ratio = Math.Clamp(ratio, 0.0, 1.0);
+
+            lock (_syncLock)
+            {
+                if (!ReferenceEquals(_downloadCts, cts))
+                    return;
+                _snapshot = _snapshot with
+                {
+                    Phase = UpdatePhase.Downloading,
+                    BytesDownloaded = dlBytes,
+                    TotalBytes = totBytes,
+                    ProgressRatio = ratio,
+                    IsStoreUpdate = true
+                };
+            }
+            NotifyStateChanged();
+        }
+
+        try
+        {
+            bool canSilent = false;
+            try
+            {
+                canSilent = GetOrCreateStoreContext(requireWindowInit: false).CanSilentlyDownloadStorePackageUpdates;
+            }
+            catch
+            {
+            }
+
+            StorePackageUpdateResult? result = null;
+            if (canSilent)
+            {
+                result = await RunStoreProgressOpAsync(
+                    ctx => ctx.TrySilentDownloadStorePackageUpdatesAsync(updates),
+                    OnProgress,
+                    cts.Token).ConfigureAwait(false);
+            }
+
+            if (result == null ||
+                (result.OverallState != StorePackageUpdateState.Completed &&
+                 result.OverallState != StorePackageUpdateState.Canceled &&
+                 !cts.IsCancellationRequested))
+            {
+                result = await RunStoreProgressOpAsync(
+                    ctx => ctx.RequestDownloadStorePackageUpdatesAsync(updates),
+                    OnProgress,
+                    cts.Token).ConfigureAwait(false);
+            }
+
+            if (result.OverallState == StorePackageUpdateState.Completed)
+            {
+                lock (_syncLock)
+                {
+                    if (!ReferenceEquals(_downloadCts, cts))
+                        return;
+                    _downloadCts = null;
+                    _snapshot = new UpdateSnapshot(
+                        UpdatePhase.ReadyToInstall,
+                        _currentVersion,
+                        string.Empty,
+                        _snapshot.TotalBytes,
+                        _snapshot.TotalBytes,
+                        null,
+                        null,
+                        false,
+                        UpdateErrorKind.None,
+                        IsStoreUpdate: true,
+                        ProgressRatio: 1.0);
+                }
+                NotifyStateChanged();
+            }
+            else if (result.OverallState == StorePackageUpdateState.Canceled || cts.IsCancellationRequested)
+            {
+                lock (_syncLock)
+                {
+                    if (!ReferenceEquals(_downloadCts, cts))
+                        return;
+                    _downloadCts = null;
+                    _snapshot = _snapshot with
+                    {
+                        Phase = UpdatePhase.Available,
+                        BytesDownloaded = 0,
+                        TotalBytes = 0,
+                        ProgressRatio = -1.0,
+                        ErrorMessage = null,
+                        ErrorKind = UpdateErrorKind.None,
+                        IsStoreUpdate = true
+                    };
+                }
+                NotifyStateChanged();
+            }
+            else
+            {
+                lock (_syncLock)
+                {
+                    if (!ReferenceEquals(_downloadCts, cts))
+                        return;
+                    _downloadCts = null;
+                    _snapshot = _snapshot with
+                    {
+                        Phase = UpdatePhase.Failed,
+                        BytesDownloaded = 0,
+                        ProgressRatio = -1.0,
+                        ErrorMessage = Strings.UpdateFailedBanner,
+                        Dismissed = false,
+                        ErrorKind = UpdateErrorKind.DownloadOrInstallFailed,
+                        IsStoreUpdate = true
+                    };
+                }
+                NotifyStateChanged();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            lock (_syncLock)
+            {
+                if (ReferenceEquals(_downloadCts, cts))
+                {
+                    _downloadCts = null;
+                    _snapshot = _snapshot with
+                    {
+                        Phase = UpdatePhase.Available,
+                        BytesDownloaded = 0,
+                        TotalBytes = 0,
+                        ProgressRatio = -1.0,
+                        ErrorMessage = null,
+                        ErrorKind = UpdateErrorKind.None,
+                        IsStoreUpdate = true
+                    };
+                }
+            }
+            NotifyStateChanged();
+        }
+        catch
+        {
+            bool notifyFail = false;
+            lock (_syncLock)
+            {
+                if (ReferenceEquals(_downloadCts, cts))
+                {
+                    _downloadCts = null;
+                    _snapshot = _snapshot with
+                    {
+                        Phase = UpdatePhase.Failed,
+                        BytesDownloaded = 0,
+                        ProgressRatio = -1.0,
+                        ErrorMessage = Strings.UpdateFailedBanner,
+                        Dismissed = false,
+                        ErrorKind = UpdateErrorKind.DownloadOrInstallFailed,
+                        IsStoreUpdate = true
+                    };
+                    notifyFail = true;
+                }
+            }
+            if (notifyFail)
+                NotifyStateChanged();
+        }
+        finally
+        {
+            try { cts.Dispose(); } catch { }
+        }
+    }
+
+    public async Task<StoreInstallResult> InstallStoreUpdateAsync()
+    {
+        if (!IsStoreManaged)
+            return new StoreInstallResult(false, false, Strings.UpdateFailedBanner);
+
+        IReadOnlyList<StorePackageUpdate>? updates;
+        lock (_syncLock)
+        {
+            if (_disposed || _snapshot.Phase != UpdatePhase.ReadyToInstall || _pendingStoreUpdates == null || _pendingStoreUpdates.Count == 0)
+                return new StoreInstallResult(false, false, Strings.UpdateFailedBanner);
+            updates = _pendingStoreUpdates;
+        }
+
+        try
+        {
+            bool canSilent = false;
+            try
+            {
+                canSilent = GetOrCreateStoreContext(requireWindowInit: false).CanSilentlyDownloadStorePackageUpdates;
+            }
+            catch
+            {
+            }
+
+            StorePackageUpdateResult? result = null;
+            if (canSilent)
+            {
+                result = await RunStoreProgressOpAsync(
+                    ctx => ctx.TrySilentDownloadAndInstallStorePackageUpdatesAsync(updates),
+                    null,
+                    CancellationToken.None).ConfigureAwait(false);
+            }
+
+            if (result == null ||
+                (result.OverallState != StorePackageUpdateState.Completed &&
+                 result.OverallState != StorePackageUpdateState.Canceled))
+            {
+                result = await RunStoreProgressOpAsync(
+                    ctx => ctx.RequestDownloadAndInstallStorePackageUpdatesAsync(updates),
+                    null,
+                    CancellationToken.None).ConfigureAwait(false);
+            }
+
+            if (result.OverallState == StorePackageUpdateState.Completed)
+                return new StoreInstallResult(true, false, null);
+            if (result.OverallState == StorePackageUpdateState.Canceled)
+                return new StoreInstallResult(false, true, Strings.MsgUpdateLaunchCancelled);
+            return new StoreInstallResult(false, false, Strings.UpdateFailedBanner);
+        }
+        catch (OperationCanceledException)
+        {
+            return new StoreInstallResult(false, true, Strings.MsgUpdateLaunchCancelled);
+        }
+        catch
+        {
+            return new StoreInstallResult(false, false, Strings.UpdateFailedBanner);
+        }
+    }
+
 #if DEBUG
     public void ApplyDebugPreview(string mode)
     {
@@ -769,6 +1214,10 @@ internal sealed class AppUpdateService : IDisposable
                 "downloading" => new UpdateSnapshot(UpdatePhase.Downloading, _currentVersion, "1.0.5", 2_665_479, 4_299_161, null, null, false),
                 "ready" => new UpdateSnapshot(UpdatePhase.ReadyToInstall, _currentVersion, "1.0.5", 4_299_161, 4_299_161, null, null, false),
                 "failed" => new UpdateSnapshot(UpdatePhase.Failed, _currentVersion, "1.0.5", 0, 4_299_161, null, Strings.UpdateFailedBanner, false),
+                "store-available" => new UpdateSnapshot(UpdatePhase.Available, _currentVersion, string.Empty, 0, 0, null, null, false, UpdateErrorKind.None, IsStoreUpdate: true),
+                "store-downloading" => new UpdateSnapshot(UpdatePhase.Downloading, _currentVersion, string.Empty, 0, 0, null, null, false, UpdateErrorKind.None, IsStoreUpdate: true, ProgressRatio: 0.62),
+                "store-ready" => new UpdateSnapshot(UpdatePhase.ReadyToInstall, _currentVersion, string.Empty, 0, 0, null, null, false, UpdateErrorKind.None, IsStoreUpdate: true, ProgressRatio: 1.0),
+                "store-failed" => new UpdateSnapshot(UpdatePhase.Failed, _currentVersion, string.Empty, 0, 0, null, Strings.UpdateFailedBanner, false, UpdateErrorKind.DownloadOrInstallFailed, IsStoreUpdate: true),
                 _ => _snapshot
             };
         }

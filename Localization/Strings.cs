@@ -1615,72 +1615,162 @@ internal static class Strings
 
     // Auto-Updater & In-App Release Banner
     public static string UpdateBadgeNew => T("YENİ", "NEW", "新版", "NUEVO", "НОВОЕ", "NEU", "NOUVEAU", "新着", "새 버전", "NOVO", "NUOVO", "NOWOŚĆ", "UUSI");
-    public static string UpdateAvailableBanner(string ver) => Current switch
+    public static string UpdateAvailableBanner(string ver)
     {
-        AppLanguage.En => $"Cueway v{ver} is available — click to download",
-        AppLanguage.Zh => $"Cueway v{ver} 新版本可用 — 点击立即下载",
-        AppLanguage.Es => $"Cueway v{ver} disponible — haz clic para descargar",
-        AppLanguage.Ru => $"Доступна версия Cueway v{ver} — нажмите для загрузки",
-        AppLanguage.De => $"Cueway v{ver} verfügbar — zum Herunterladen klicken",
-        AppLanguage.Fr => $"Cueway v{ver} disponible — cliquez pour télécharger",
-        AppLanguage.Ja => $"Cueway v{ver} が利用可能です — クリックしてダウンロード",
-        AppLanguage.Ko => $"Cueway v{ver} 업데이트 있음 — 클릭하여 다운로드",
-        AppLanguage.Pt => $"Cueway v{ver} disponível — clique para baixar",
-        AppLanguage.It => $"Cueway v{ver} disponibile — clicca per scaricare",
-        AppLanguage.Pl => $"Dostępny Cueway v{ver} — kliknij, aby pobrać",
-        AppLanguage.Fi => $"Cueway v{ver} saatavilla — lataa napsauttamalla",
-        _ => $"Cueway v{ver} güncellemesi hazır — indirmek için tıklayın"
-    };
+        if (string.IsNullOrWhiteSpace(ver))
+        {
+            return Current switch
+            {
+                AppLanguage.En => "New update is available — click to download",
+                AppLanguage.Zh => "发现新更新 — 点击立即下载",
+                AppLanguage.Es => "Nueva actualización disponible — haz clic para descargar",
+                AppLanguage.Ru => "Доступно новое обновление — нажмите для загрузки",
+                AppLanguage.De => "Neues Update verfügbar — zum Herunterladen klicken",
+                AppLanguage.Fr => "Nouvelle mise à jour disponible — cliquez pour télécharger",
+                AppLanguage.Ja => "新しいアップデートが利用可能です — クリックしてダウンロード",
+                AppLanguage.Ko => "새 업데이트 있음 — 클릭하여 다운로드",
+                AppLanguage.Pt => "Nova atualização disponível — clique para baixar",
+                AppLanguage.It => "Nuovo aggiornamento disponibile — clicca per scaricare",
+                AppLanguage.Pl => "Dostępna nowa aktualizacja — kliknij, aby pobrać",
+                AppLanguage.Fi => "Uusi päivitys saatavilla — lataa napsauttamalla",
+                _ => "Yeni güncelleme hazır — indirmek için tıklayın"
+            };
+        }
+        return Current switch
+        {
+            AppLanguage.En => $"Cueway v{ver} is available — click to download",
+            AppLanguage.Zh => $"Cueway v{ver} 新版本可用 — 点击立即下载",
+            AppLanguage.Es => $"Cueway v{ver} disponible — haz clic para descargar",
+            AppLanguage.Ru => $"Доступна версия Cueway v{ver} — нажмите для загрузки",
+            AppLanguage.De => $"Cueway v{ver} verfügbar — zum Herunterladen klicken",
+            AppLanguage.Fr => $"Cueway v{ver} disponible — cliquez pour télécharger",
+            AppLanguage.Ja => $"Cueway v{ver} が利用可能です — クリックしてダウンロード",
+            AppLanguage.Ko => $"Cueway v{ver} 업데이트 있음 — 클릭하여 다운로드",
+            AppLanguage.Pt => $"Cueway v{ver} disponível — clique para baixar",
+            AppLanguage.It => $"Cueway v{ver} disponibile — clicca per scaricare",
+            AppLanguage.Pl => $"Dostępny Cueway v{ver} — kliknij, aby pobrać",
+            AppLanguage.Fi => $"Cueway v{ver} saatavilla — lataa napsauttamalla",
+            _ => $"Cueway v{ver} güncellemesi hazır — indirmek için tıklayın"
+        };
+    }
     public static string UpdateBtnDownload => T("İndir", "Download", "下载", "Descargar", "Скачать", "Laden", "Télécharger", "ダウンロード", "다운로드", "Baixar", "Scarica", "Pobierz", "Lataa");
-    public static string UpdateDownloadingText(string ver, int pct, string progressMb) => Current switch
+    public static string UpdateDownloadingText(string ver, int pct, string progressMb)
     {
-        AppLanguage.En => $"Downloading v{ver}... {pct}% ({progressMb})",
-        AppLanguage.Zh => $"正在下载 v{ver}... {pct}% ({progressMb})",
-        AppLanguage.Es => $"Descargando v{ver}... {pct}% ({progressMb})",
-        AppLanguage.Ru => $"Загрузка v{ver}... {pct}% ({progressMb})",
-        AppLanguage.De => $"Lade v{ver}... {pct}% ({progressMb})",
-        AppLanguage.Fr => $"Téléchargement v{ver}... {pct}% ({progressMb})",
-        AppLanguage.Ja => $"v{ver} をダウンロード中... {pct}% ({progressMb})",
-        AppLanguage.Ko => $"v{ver} 다운로드 중... {pct}% ({progressMb})",
-        AppLanguage.Pt => $"Baixando v{ver}... {pct}% ({progressMb})",
-        AppLanguage.It => $"Download v{ver}... {pct}% ({progressMb})",
-        AppLanguage.Pl => $"Pobieranie v{ver}... {pct}% ({progressMb})",
-        AppLanguage.Fi => $"Ladataan v{ver}... {pct}% ({progressMb})",
-        _ => $"v{ver} indiriliyor... %{pct} ({progressMb})"
-    };
-    public static string UpdateDownloadingIndetText(string ver, string doneMb) => Current switch
+        if (string.IsNullOrWhiteSpace(ver))
+        {
+            string suffix = string.IsNullOrWhiteSpace(progressMb) ? string.Empty : $" ({progressMb})";
+            return Current switch
+            {
+                AppLanguage.En => $"Downloading new update... {pct}%{suffix}",
+                AppLanguage.Zh => $"正在下载新更新... {pct}%{suffix}",
+                AppLanguage.Es => $"Descargando nueva actualización... {pct}%{suffix}",
+                AppLanguage.Ru => $"Загрузка нового обновления... {pct}%{suffix}",
+                AppLanguage.De => $"Lade neues Update... {pct}%{suffix}",
+                AppLanguage.Fr => $"Téléchargement de la mise à jour... {pct}%{suffix}",
+                AppLanguage.Ja => $"新しいアップデートをダウンロード中... {pct}%{suffix}",
+                AppLanguage.Ko => $"새 업데이트 다운로드 중... {pct}%{suffix}",
+                AppLanguage.Pt => $"Baixando nova atualização... {pct}%{suffix}",
+                AppLanguage.It => $"Download nuovo aggiornamento... {pct}%{suffix}",
+                AppLanguage.Pl => $"Pobieranie nowej aktualizacji... {pct}%{suffix}",
+                AppLanguage.Fi => $"Ladataan uutta päivitystä... {pct}%{suffix}",
+                _ => $"Yeni güncelleme indiriliyor... %{pct}{suffix}"
+            };
+        }
+        return Current switch
+        {
+            AppLanguage.En => $"Downloading v{ver}... {pct}% ({progressMb})",
+            AppLanguage.Zh => $"正在下载 v{ver}... {pct}% ({progressMb})",
+            AppLanguage.Es => $"Descargando v{ver}... {pct}% ({progressMb})",
+            AppLanguage.Ru => $"Загрузка v{ver}... {pct}% ({progressMb})",
+            AppLanguage.De => $"Lade v{ver}... {pct}% ({progressMb})",
+            AppLanguage.Fr => $"Téléchargement v{ver}... {pct}% ({progressMb})",
+            AppLanguage.Ja => $"v{ver} をダウンロード中... {pct}% ({progressMb})",
+            AppLanguage.Ko => $"v{ver} 다운로드 중... {pct}% ({progressMb})",
+            AppLanguage.Pt => $"Baixando v{ver}... {pct}% ({progressMb})",
+            AppLanguage.It => $"Download v{ver}... {pct}% ({progressMb})",
+            AppLanguage.Pl => $"Pobieranie v{ver}... {pct}% ({progressMb})",
+            AppLanguage.Fi => $"Ladataan v{ver}... {pct}% ({progressMb})",
+            _ => $"v{ver} indiriliyor... %{pct} ({progressMb})"
+        };
+    }
+    public static string UpdateDownloadingIndetText(string ver, string doneMb)
     {
-        AppLanguage.En => $"Downloading v{ver}... ({doneMb})",
-        AppLanguage.Zh => $"正在下载 v{ver}... ({doneMb})",
-        AppLanguage.Es => $"Descargando v{ver}... ({doneMb})",
-        AppLanguage.Ru => $"Загрузка v{ver}... ({doneMb})",
-        AppLanguage.De => $"Lade v{ver}... ({doneMb})",
-        AppLanguage.Fr => $"Téléchargement v{ver}... ({doneMb})",
-        AppLanguage.Ja => $"v{ver} をダウンロード中... ({doneMb})",
-        AppLanguage.Ko => $"v{ver} 다운로드 중... ({doneMb})",
-        AppLanguage.Pt => $"Baixando v{ver}... ({doneMb})",
-        AppLanguage.It => $"Download v{ver}... ({doneMb})",
-        AppLanguage.Pl => $"Pobieranie v{ver}... ({doneMb})",
-        AppLanguage.Fi => $"Ladataan v{ver}... ({doneMb})",
-        _ => $"v{ver} indiriliyor... ({doneMb})"
-    };
+        if (string.IsNullOrWhiteSpace(ver))
+        {
+            string suffix = string.IsNullOrWhiteSpace(doneMb) ? string.Empty : $" ({doneMb})";
+            return Current switch
+            {
+                AppLanguage.En => $"Downloading new update...{suffix}",
+                AppLanguage.Zh => $"正在下载新更新...{suffix}",
+                AppLanguage.Es => $"Descargando nueva actualización...{suffix}",
+                AppLanguage.Ru => $"Загрузка нового обновления...{suffix}",
+                AppLanguage.De => $"Lade neues Update...{suffix}",
+                AppLanguage.Fr => $"Téléchargement de la mise à jour...{suffix}",
+                AppLanguage.Ja => $"新しいアップデートをダウンロード中...{suffix}",
+                AppLanguage.Ko => $"새 업데이트 다운로드 중...{suffix}",
+                AppLanguage.Pt => $"Baixando nova atualização...{suffix}",
+                AppLanguage.It => $"Download nuovo aggiornamento...{suffix}",
+                AppLanguage.Pl => $"Pobieranie nowej aktualizacji...{suffix}",
+                AppLanguage.Fi => $"Ladataan uutta päivitystä...{suffix}",
+                _ => $"Yeni güncelleme indiriliyor...{suffix}"
+            };
+        }
+        return Current switch
+        {
+            AppLanguage.En => $"Downloading v{ver}... ({doneMb})",
+            AppLanguage.Zh => $"正在下载 v{ver}... ({doneMb})",
+            AppLanguage.Es => $"Descargando v{ver}... ({doneMb})",
+            AppLanguage.Ru => $"Загрузка v{ver}... ({doneMb})",
+            AppLanguage.De => $"Lade v{ver}... ({doneMb})",
+            AppLanguage.Fr => $"Téléchargement v{ver}... ({doneMb})",
+            AppLanguage.Ja => $"v{ver} をダウンロード中... ({doneMb})",
+            AppLanguage.Ko => $"v{ver} 다운로드 중... ({doneMb})",
+            AppLanguage.Pt => $"Baixando v{ver}... ({doneMb})",
+            AppLanguage.It => $"Download v{ver}... ({doneMb})",
+            AppLanguage.Pl => $"Pobieranie v{ver}... ({doneMb})",
+            AppLanguage.Fi => $"Ladataan v{ver}... ({doneMb})",
+            _ => $"v{ver} indiriliyor... ({doneMb})"
+        };
+    }
     public static string UpdateBtnCancel => T("İptal", "Cancel", "取消", "Cancelar", "Отмена", "Abbrechen", "Annuler", "キャンセル", "취소", "Cancelar", "Annulla", "Anuluj", "Peruuta");
-    public static string UpdateReadyBanner(string ver) => Current switch
+    public static string UpdateReadyBanner(string ver)
     {
-        AppLanguage.En => $"Cueway v{ver} downloaded — ready to install",
-        AppLanguage.Zh => $"Cueway v{ver} 下载完成 — 可以安装",
-        AppLanguage.Es => $"Cueway v{ver} descargada — lista para instalar",
-        AppLanguage.Ru => $"Версия Cueway v{ver} загружена — готова к установке",
-        AppLanguage.De => $"Cueway v{ver} geladen — bereit zur Installation",
-        AppLanguage.Fr => $"Cueway v{ver} téléchargée — prête à installer",
-        AppLanguage.Ja => $"Cueway v{ver} の準備ができました",
-        AppLanguage.Ko => $"Cueway v{ver} 다운로드 완료 — 설치 준비됨",
-        AppLanguage.Pt => $"Cueway v{ver} baixado — pronto para instalar",
-        AppLanguage.It => $"Cueway v{ver} scaricato — pronto per l'installazione",
-        AppLanguage.Pl => $"Pobrano Cueway v{ver} — gotowy do instalacji",
-        AppLanguage.Fi => $"Cueway v{ver} ladattu — valmis asennettavaksi",
-        _ => $"Cueway v{ver} indirildi — kuruluma hazır"
-    };
+        if (string.IsNullOrWhiteSpace(ver))
+        {
+            return Current switch
+            {
+                AppLanguage.En => "New update downloaded — ready to install",
+                AppLanguage.Zh => "新更新下载完成 — 可以安装",
+                AppLanguage.Es => "Nueva actualización descargada — lista para instalar",
+                AppLanguage.Ru => "Новое обновление загружено — готово к установке",
+                AppLanguage.De => "Neues Update geladen — bereit zur Installation",
+                AppLanguage.Fr => "Nouvelle mise à jour téléchargée — prête à installer",
+                AppLanguage.Ja => "新しいアップデートの準備ができました",
+                AppLanguage.Ko => "새 업데이트 다운로드 완료 — 설치 준비됨",
+                AppLanguage.Pt => "Nova atualização baixada — pronta para instalar",
+                AppLanguage.It => "Nuovo aggiornamento scaricato — pronto per l'installazione",
+                AppLanguage.Pl => "Pobrano nową aktualizację — gotowa do instalacji",
+                AppLanguage.Fi => "Uusi päivitys ladattu — valmis asennettavaksi",
+                _ => "Yeni güncelleme indirildi — kuruluma hazır"
+            };
+        }
+        return Current switch
+        {
+            AppLanguage.En => $"Cueway v{ver} downloaded — ready to install",
+            AppLanguage.Zh => $"Cueway v{ver} 下载完成 — 可以安装",
+            AppLanguage.Es => $"Cueway v{ver} descargada — lista para instalar",
+            AppLanguage.Ru => $"Версия Cueway v{ver} загружена — готова к установке",
+            AppLanguage.De => $"Cueway v{ver} geladen — bereit zur Installation",
+            AppLanguage.Fr => $"Cueway v{ver} téléchargée — prête à installer",
+            AppLanguage.Ja => $"Cueway v{ver} の準備ができました",
+            AppLanguage.Ko => $"Cueway v{ver} 다운로드 완료 — 설치 준비됨",
+            AppLanguage.Pt => $"Cueway v{ver} baixado — pronto para instalar",
+            AppLanguage.It => $"Cueway v{ver} scaricato — pronto per l'installazione",
+            AppLanguage.Pl => $"Pobrano Cueway v{ver} — gotowy do instalacji",
+            AppLanguage.Fi => $"Cueway v{ver} ladattu — valmis asennettavaksi",
+            _ => $"Cueway v{ver} indirildi — kuruluma hazır"
+        };
+    }
     public static string UpdateBtnInstall => T("Kur ve Yeniden Başlat", "Install & Restart", "安装并重启", "Instalar y reiniciar", "Установить и перезапустить", "Installieren & Neu starten", "Installer et redémarrer", "インストールして再起動", "설치 및 다시 시작", "Instalar e Reiniciar", "Installa e riavvia", "Zainstaluj i uruchom ponownie", "Asenna ja käynnistä uudelleen");
     public static string UpdateFailedBanner => T("Güncelleme indirilemedi", "Update download failed", "更新下载失败", "Error al descargar la actualización", "Не удалось загрузить обновление", "Update-Download fehlgeschlagen", "Échec du téléchargement", "更新のダウンロードに失敗", "업데이트 다운로드 실패", "Falha ao baixar atualização", "Download aggiornamento non riuscito", "Nie udało się pobrać aktualizacji", "Päivityksen lataus epäonnistui");
     public static string UpdateBtnRetry => T("Tekrar Dene", "Retry", "重试", "Reintentar", "Повторить", "Erneut", "Réessayer", "再試行", "다시 시도", "Tentar Novamente", "Riprova", "Ponów", "Yritä uudelleen");
@@ -1700,6 +1790,20 @@ internal static class Strings
         "Controlla in background nuove versioni su GitHub all'avvio",
         "Sprawdzaj po cichu nowe wersje na GitHub podczas uruchamiania",
         "Tarkista uudet julkaisut GitHubista automaattisesti käynnistyksen yhteydessä");
+    public static string SetAutoUpdateSubStore => T(
+        "Başlangıçta Microsoft Store üzerinden yeni Cueway güncellemesi olup olmadığını sessizce kontrol et",
+        "Check Microsoft Store silently at startup for new Cueway updates",
+        "启动时自动检查 Microsoft Store 是否有新更新",
+        "Comprueba en segundo plano si hay una nueva actualización en Microsoft Store",
+        "Проверять новые обновления Cueway в Microsoft Store при запуске",
+        "Beim Start automatisch im Microsoft Store nach neuen Updates suchen",
+        "Vérifier automatiquement les mises à jour sur Microsoft Store au démarrage",
+        "起動時に Microsoft Store の新しい更新を自動確認します",
+        "시작 시 Microsoft Store에서 새 업데이트를 자동으로 확인합니다",
+        "Verificar silenciosamente na Microsoft Store se há novas atualizações ao iniciar",
+        "Controlla in background nuovi aggiornamenti su Microsoft Store all'avvio",
+        "Sprawdzaj po cichu aktualizacje w Microsoft Store podczas uruchamiania",
+        "Tarkista uudet päivitykset Microsoft Storesta automaattisesti käynnistyksen yhteydessä");
     public static string SetUpdateCheckTitle => T("Uygulama Güncellemeleri", "Application Updates", "应用更新", "Actualizaciones de la app", "Обновления приложения", "Anwendungs-Updates", "Mises à jour", "アプリの更新", "앱 업데이트", "Atualizações do App", "Aggiornamenti app", "Aktualizacje aplikacji", "Sovelluksen päivitykset");
     public static string SetUpdateSubCurrent(string cur) => Current switch
     {
@@ -1735,6 +1839,7 @@ internal static class Strings
     };
     public static string BtnOpenStore => "Microsoft Store";
     public static string SetUpdateSubChecking => T("GitHub üzerinden yeni sürüm kontrol ediliyor...", "Checking GitHub for updates...", "正在检查更新...", "Comprobando actualizaciones en GitHub...", "Проверка обновлений на GitHub...", "Suche nach Updates auf GitHub...", "Recherche de mises à jour sur GitHub...", "GitHub で更新を確認中...", "GitHub에서 업데이트 확인 중...", "Verificando atualizações no GitHub...", "Ricerca aggiornamenti su GitHub...", "Sprawdzanie aktualizacji na GitHub...", "Tarkistetaan päivityksiä GitHubista...");
+    public static string SetUpdateSubCheckingStore => T("Microsoft Store üzerinden yeni güncelleme kontrol ediliyor...", "Checking Microsoft Store for updates...", "正在检查 Microsoft Store 更新...", "Comprobando actualizaciones en Microsoft Store...", "Проверка обновлений в Microsoft Store...", "Suche nach Updates im Microsoft Store...", "Recherche de mises à jour sur Microsoft Store...", "Microsoft Store で更新を確認中...", "Microsoft Store에서 업데이트 확인 중...", "Verificando atualizações na Microsoft Store...", "Ricerca aggiornamenti su Microsoft Store...", "Sprawdzanie aktualizacji w Microsoft Store...", "Tarkistetaan päivityksiä Microsoft Storesta...");
     public static string SetUpdateSubUpToDate(string cur) => Current switch
     {
         AppLanguage.En => $"You're up to date (v{cur})",
@@ -1751,58 +1856,125 @@ internal static class Strings
         AppLanguage.Fi => $"Käytössä on uusin versio (v{cur})",
         _ => $"Güncel sürüm kullanıyorsunuz (v{cur})"
     };
-    public static string SetUpdateSubAvailable(string latest) => Current switch
+    public static string SetUpdateSubAvailable(string latest)
     {
-        AppLanguage.En => $"New release found: v{latest}",
-        AppLanguage.Zh => $"发现新版本：v{latest}",
-        AppLanguage.Es => $"Nueva versión encontrada: v{latest}",
-        AppLanguage.Ru => $"Найдена новая версия: v{latest}",
-        AppLanguage.De => $"Neue Version gefunden: v{latest}",
-        AppLanguage.Fr => $"Nouvelle version disponible : v{latest}",
-        AppLanguage.Ja => $"新しいバージョンが見つかりました: v{latest}",
-        AppLanguage.Ko => $"새 버전 발견: v{latest}",
-        AppLanguage.Pt => $"Nova versão encontrada: v{latest}",
-        AppLanguage.It => $"Nuova versione trovata: v{latest}",
-        AppLanguage.Pl => $"Znaleziono nową wersję: v{latest}",
-        AppLanguage.Fi => $"Uusi julkaisu löytyi: v{latest}",
-        _ => $"Yeni sürüm bulundu: v{latest}"
-    };
+        if (string.IsNullOrWhiteSpace(latest))
+        {
+            return Current switch
+            {
+                AppLanguage.En => "New update available",
+                AppLanguage.Zh => "发现新更新",
+                AppLanguage.Es => "Nueva actualización disponible",
+                AppLanguage.Ru => "Найдено новое обновление",
+                AppLanguage.De => "Neues Update gefunden",
+                AppLanguage.Fr => "Nouvelle mise à jour disponible",
+                AppLanguage.Ja => "新しいアップデートが見つかりました",
+                AppLanguage.Ko => "새 업데이트 발견",
+                AppLanguage.Pt => "Nova atualização encontrada",
+                AppLanguage.It => "Nuovo aggiornamento disponibile",
+                AppLanguage.Pl => "Znaleziono nową aktualizację",
+                AppLanguage.Fi => "Uusi päivitys löytyi",
+                _ => "Yeni güncelleme bulundu"
+            };
+        }
+        return Current switch
+        {
+            AppLanguage.En => $"New release found: v{latest}",
+            AppLanguage.Zh => $"发现新版本：v{latest}",
+            AppLanguage.Es => $"Nueva versión encontrada: v{latest}",
+            AppLanguage.Ru => $"Найдена новая версия: v{latest}",
+            AppLanguage.De => $"Neue Version gefunden: v{latest}",
+            AppLanguage.Fr => $"Nouvelle version disponible : v{latest}",
+            AppLanguage.Ja => $"新しいバージョンが見つかりました: v{latest}",
+            AppLanguage.Ko => $"새 버전 발견: v{latest}",
+            AppLanguage.Pt => $"Nova versão encontrada: v{latest}",
+            AppLanguage.It => $"Nuova versione trovata: v{latest}",
+            AppLanguage.Pl => $"Znaleziono nową wersję: v{latest}",
+            AppLanguage.Fi => $"Uusi julkaisu löytyi: v{latest}",
+            _ => $"Yeni sürüm bulundu: v{latest}"
+        };
+    }
     public static string SetUpdateSubFailed => T("GitHub sürüm sunucusuna ulaşılamadı", "Could not reach GitHub Releases", "无法连接到 GitHub 更新服务器", "No se pudo conectar con GitHub", "Не удалось связаться с GitHub", "GitHub konnte nicht erreicht werden", "Impossible de joindre GitHub", "GitHub に接続できませんでした", "GitHub 서버에 연결할 수 없습니다", "Não foi possível conectar ao GitHub", "Impossibile contattare GitHub", "Nie udało się połączyć z GitHub", "Yhteyttä GitHubiin ei saatu");
+    public static string SetUpdateSubFailedStore => T("Microsoft Store güncelleme servisine ulaşılamadı", "Could not reach Microsoft Store", "无法连接到 Microsoft Store 更新服务", "No se pudo conectar con Microsoft Store", "Не удалось связаться с Microsoft Store", "Microsoft Store konnte nicht erreicht werden", "Impossible de joindre Microsoft Store", "Microsoft Store に接続できませんでした", "Microsoft Store에 연결할 수 없습니다", "Não foi possível conectar à Microsoft Store", "Impossibile contattare Microsoft Store", "Nie udało się połączyć z Microsoft Store", "Yhteyttä Microsoft Storeen ei saatu");
     public static string BtnCheckUpdates => T("Kontrol Et", "Check Now", "检查更新", "Buscar ahora", "Проверить", "Jetzt prüfen", "Vérifier", "今すぐ確認", "지금 확인", "Verificar", "Controlla", "Sprawdź", "Tarkista");
     public static string BtnCheckingUpdates => T("Kontrol...", "Checking...", "检查中...", "Buscando...", "Проверка...", "Prüfe...", "Recherche...", "確認中...", "확인 중...", "Verificando...", "Verifica...", "Sprawdzam...", "Tarkistaa...");
-    public static string TrayMenuUpdateAvailable(string ver) => Current switch
+    public static string TrayMenuUpdateAvailable(string ver)
     {
-        AppLanguage.En => $"Update Available (v{ver})",
-        AppLanguage.Zh => $"发现新版本 (v{ver})",
-        AppLanguage.Es => $"Actualización disponible (v{ver})",
-        AppLanguage.Ru => $"Доступно обновление (v{ver})",
-        AppLanguage.De => $"Update verfügbar (v{ver})",
-        AppLanguage.Fr => $"Mise à jour disponible (v{ver})",
-        AppLanguage.Ja => $"更新が利用可能 (v{ver})",
-        AppLanguage.Ko => $"업데이트 사용 가능 (v{ver})",
-        AppLanguage.Pt => $"Atualização disponível (v{ver})",
-        AppLanguage.It => $"Aggiornamento disponibile (v{ver})",
-        AppLanguage.Pl => $"Dostępna aktualizacja (v{ver})",
-        AppLanguage.Fi => $"Päivitys saatavilla (v{ver})",
-        _ => $"Güncelleme Mevcut (v{ver})"
-    };
+        if (string.IsNullOrWhiteSpace(ver))
+        {
+            return Current switch
+            {
+                AppLanguage.En => "New Update Available",
+                AppLanguage.Zh => "发现新更新",
+                AppLanguage.Es => "Nueva actualización disponible",
+                AppLanguage.Ru => "Доступно обновление",
+                AppLanguage.De => "Neues Update verfügbar",
+                AppLanguage.Fr => "Nouvelle mise à jour disponible",
+                AppLanguage.Ja => "新しいアップデートあり",
+                AppLanguage.Ko => "새 업데이트 사용 가능",
+                AppLanguage.Pt => "Nova atualização disponível",
+                AppLanguage.It => "Nuovo aggiornamento disponibile",
+                AppLanguage.Pl => "Dostępna nowa aktualizacja",
+                AppLanguage.Fi => "Uusi päivitys saatavilla",
+                _ => "Yeni Güncelleme Mevcut"
+            };
+        }
+        return Current switch
+        {
+            AppLanguage.En => $"Update Available (v{ver})",
+            AppLanguage.Zh => $"发现新版本 (v{ver})",
+            AppLanguage.Es => $"Actualización disponible (v{ver})",
+            AppLanguage.Ru => $"Доступно обновление (v{ver})",
+            AppLanguage.De => $"Update verfügbar (v{ver})",
+            AppLanguage.Fr => $"Mise à jour disponible (v{ver})",
+            AppLanguage.Ja => $"更新が利用可能 (v{ver})",
+            AppLanguage.Ko => $"업데이트 사용 가능 (v{ver})",
+            AppLanguage.Pt => $"Atualização disponível (v{ver})",
+            AppLanguage.It => $"Aggiornamento disponibile (v{ver})",
+            AppLanguage.Pl => $"Dostępna aktualizacja (v{ver})",
+            AppLanguage.Fi => $"Päivitys saatavilla (v{ver})",
+            _ => $"Güncelleme Mevcut (v{ver})"
+        };
+    }
     public static string OsdUpdateTitle => T("Cueway Güncellemesi", "Cueway Update", "Cueway 更新", "Actualización de Cueway", "Обновление Cueway", "Cueway-Update", "Mise à jour Cueway", "Cueway アップデート", "Cueway 업데이트", "Atualização do Cueway", "Aggiornamento Cueway", "Aktualizacja Cueway", "Cueway-päivitys");
-    public static string OsdUpdateBody(string ver) => Current switch
+    public static string OsdUpdateBody(string ver)
     {
-        AppLanguage.En => $"v{ver} available — open Cueway to download",
-        AppLanguage.Zh => $"v{ver} 已发布 — 打开 Cueway 即可下载",
-        AppLanguage.Es => $"v{ver} disponible — abre Cueway para descargar",
-        AppLanguage.Ru => $"Доступна версия v{ver} — откройте Cueway",
-        AppLanguage.De => $"v{ver} verfügbar — Cueway öffnen",
-        AppLanguage.Fr => $"v{ver} disponible — ouvrez Cueway",
-        AppLanguage.Ja => $"v{ver} が公開中 — Cueway でダウンロード",
-        AppLanguage.Ko => $"v{ver} 출시됨 — Cueway에서 다운로드",
-        AppLanguage.Pt => $"v{ver} disponível — abra o Cueway para baixar",
-        AppLanguage.It => $"v{ver} disponibile — apri Cueway per scaricare",
-        AppLanguage.Pl => $"Dostępna v{ver} — otwórz Cueway, aby pobrać",
-        AppLanguage.Fi => $"v{ver} saatavilla — avaa Cueway ladataksesi",
-        _ => $"v{ver} hazır — indirmek için Cueway'i açın"
-    };
+        if (string.IsNullOrWhiteSpace(ver))
+        {
+            return Current switch
+            {
+                AppLanguage.En => "New update available — open Cueway to download",
+                AppLanguage.Zh => "发现新更新 — 打开 Cueway 即可下载",
+                AppLanguage.Es => "Nueva actualización disponible — abre Cueway para descargar",
+                AppLanguage.Ru => "Доступно обновление — откройте Cueway",
+                AppLanguage.De => "Neues Update verfügbar — Cueway öffnen",
+                AppLanguage.Fr => "Nouvelle mise à jour disponible — ouvrez Cueway",
+                AppLanguage.Ja => "新しいアップデートあり — Cueway でダウンロード",
+                AppLanguage.Ko => "새 업데이트 있음 — Cueway에서 다운로드",
+                AppLanguage.Pt => "Nova atualização disponível — abra o Cueway para baixar",
+                AppLanguage.It => "Nuovo aggiornamento disponibile — apri Cueway per scaricare",
+                AppLanguage.Pl => "Dostępna nowa aktualizacja — otwórz Cueway, aby pobrać",
+                AppLanguage.Fi => "Uusi päivitys saatavilla — avaa Cueway ladataksesi",
+                _ => "Yeni güncelleme hazır — indirmek için Cueway'i açın"
+            };
+        }
+        return Current switch
+        {
+            AppLanguage.En => $"v{ver} available — open Cueway to download",
+            AppLanguage.Zh => $"v{ver} 已发布 — 打开 Cueway 即可下载",
+            AppLanguage.Es => $"v{ver} disponible — abre Cueway para descargar",
+            AppLanguage.Ru => $"Доступна версия v{ver} — откройте Cueway",
+            AppLanguage.De => $"v{ver} verfügbar — Cueway öffnen",
+            AppLanguage.Fr => $"v{ver} disponible — ouvrez Cueway",
+            AppLanguage.Ja => $"v{ver} が公開中 — Cueway でダウンロード",
+            AppLanguage.Ko => $"v{ver} 출시됨 — Cueway에서 다운로드",
+            AppLanguage.Pt => $"v{ver} disponível — abra o Cueway para baixar",
+            AppLanguage.It => $"v{ver} disponibile — apri Cueway per scaricare",
+            AppLanguage.Pl => $"Dostępna v{ver} — otwórz Cueway, aby pobrać",
+            AppLanguage.Fi => $"v{ver} saatavilla — avaa Cueway ladataksesi",
+            _ => $"v{ver} hazır — indirmek için Cueway'i açın"
+        };
+    }
     public static string MsgUpdateLaunchCancelled => T("Güncelleme kurulumu iptal edildi.", "Update installation cancelled.", "已取消更新安装。", "Instalación de actualización cancelada.", "Установка обновления отменена.", "Update-Installation abgebrochen.", "Installation annulée.", "アップデートのインストールをキャンセルしました。", "업데이트 설치가 취소되었습니다.", "Instalação da atualização cancelada.", "Installazione aggiornamento annullata.", "Anulowano instalację aktualizacji.", "Päivityksen asennus peruutettiin.");
 
     // What's New Modal

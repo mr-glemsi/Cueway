@@ -2174,6 +2174,8 @@ internal sealed unsafe class MainWindow : IDisposable
         int btnH = S(28);
         int btnY = y + (barH - btnH) / 2;
 
+        string displayVer = snap.IsStoreUpdate ? string.Empty : snap.LatestVersion;
+
         if (snap.Phase == UpdatePhase.Available)
         {
             _hitRegions.Add(new HitRegion(
@@ -2192,7 +2194,7 @@ internal sealed unsafe class MainWindow : IDisposable
             _d2d.FillRoundedRect(padX, badgeY, badgeW, badgeH, badgeH * 0.5f, Theme.Accent);
             _d2d.DrawText(Strings.UpdateBadgeNew, padX, badgeY, padX + badgeW, badgeY + badgeH, 10, Win32.FW_BOLD, Theme.OnAccent, _dpi, centered: true);
 
-            string msg = Strings.UpdateAvailableBanner(snap.LatestVersion);
+            string msg = Strings.UpdateAvailableBanner(displayVer);
             _d2d.DrawText(msg, padX + badgeW + S(10), y, dlX - S(12), y + barH, 12, Win32.FW_SEMIBOLD, Theme.TextPrimary, _dpi);
 
             float dlHovT = GetHoverT("upd_btn_dl");
@@ -2216,19 +2218,7 @@ internal sealed unsafe class MainWindow : IDisposable
             int progX = cancelX - S(14) - progW;
             int progY = y + (barH - progH) / 2;
 
-            string text;
-            float ratio = 0f;
-            if (snap.TotalBytes > 0)
-            {
-                int pct = (int)Math.Clamp(snap.BytesDownloaded * 100L / snap.TotalBytes, 0L, 100L);
-                ratio = Math.Clamp((float)snap.BytesDownloaded / snap.TotalBytes, 0f, 1f);
-                string progressMb = $"{AppUpdateService.FormatMegabytes(snap.BytesDownloaded)} / {AppUpdateService.FormatMegabytes(snap.TotalBytes)} MB";
-                text = Strings.UpdateDownloadingText(snap.LatestVersion, pct, progressMb);
-            }
-            else
-            {
-                text = Strings.UpdateDownloadingIndetText(snap.LatestVersion, $"{AppUpdateService.FormatMegabytes(snap.BytesDownloaded)} MB");
-            }
+            string text = FormatDownloadingText(snap, out float ratio);
 
             _d2d.DrawText(text, padX, y, progX - S(14), y + barH, 12, Win32.FW_SEMIBOLD, Theme.TextPrimary, _dpi);
             _d2d.FillRoundedRect(progX, progY, progW, progH, progH * 0.5f, Theme.BgControl);
@@ -2258,7 +2248,7 @@ internal sealed unsafe class MainWindow : IDisposable
 
             int dotSz = S(8);
             _d2d.FillCircle(padX, y + (barH - dotSz) * 0.5f, dotSz, Theme.Green);
-            _d2d.DrawText(Strings.UpdateReadyBanner(snap.LatestVersion), padX + dotSz + S(10), y, instX - S(12), y + barH,
+            _d2d.DrawText(Strings.UpdateReadyBanner(displayVer), padX + dotSz + S(10), y, instX - S(12), y + barH,
                 12, Win32.FW_SEMIBOLD, Theme.TextPrimary, _dpi);
 
             float instHovT = GetHoverT("upd_btn_install");
@@ -2285,13 +2275,46 @@ internal sealed unsafe class MainWindow : IDisposable
             _d2d.DrawText(snap.ResolveErrorMessage() ?? Strings.UpdateFailedBanner, padX + dotSz + S(10), y, retryX - S(12), y + barH,
                 12, Win32.FW_SEMIBOLD, Theme.TextPrimary, _dpi);
 
+            Action retryAction = snap.ErrorKind == UpdateErrorKind.CheckFailed
+                ? () => _ = _updateService.CheckForUpdatesAsync(silent: false)
+                : () => _updateService.StartDownload();
+
             DrawActionButton("upd_btn_retry", Strings.UpdateBtnRetry, retryX, btnY, retryW, btnH,
                 Theme.BgCard, Theme.BgControlHover, Theme.Red, Theme.Red,
-                () => _updateService.StartDownload(), scrollable: false);
+                retryAction, scrollable: false);
 
             DrawIconButton("upd_btn_dismiss", SmallButtonGlyph.Close, disX, y + (barH - disSz) / 2, disSz, true,
                 () => _updateService.DismissBanner(), scrollable: false);
         }
+    }
+
+    private static string FormatDownloadingText(UpdateSnapshot snap, out float ratio)
+    {
+        string displayVer = snap.IsStoreUpdate ? string.Empty : snap.LatestVersion;
+        if (snap.TotalBytes > 0)
+        {
+            double frac = snap.ProgressRatio >= 0.0
+                ? snap.ProgressRatio
+                : (double)snap.BytesDownloaded / snap.TotalBytes;
+            ratio = Math.Clamp((float)frac, 0f, 1f);
+            int pct = (int)Math.Clamp(Math.Round(ratio * 100f), 0, 100);
+            string progressMb = $"{AppUpdateService.FormatMegabytes(snap.BytesDownloaded)} / {AppUpdateService.FormatMegabytes(snap.TotalBytes)} MB";
+            return Strings.UpdateDownloadingText(displayVer, pct, progressMb);
+        }
+        if (snap.ProgressRatio >= 0.0)
+        {
+            ratio = Math.Clamp((float)snap.ProgressRatio, 0f, 1f);
+            int pct = (int)Math.Clamp(Math.Round(ratio * 100f), 0, 100);
+            string doneMb = snap.BytesDownloaded > 0
+                ? $"{AppUpdateService.FormatMegabytes(snap.BytesDownloaded)} MB"
+                : string.Empty;
+            return Strings.UpdateDownloadingText(displayVer, pct, doneMb);
+        }
+        ratio = 0f;
+        string indetMb = snap.BytesDownloaded > 0
+            ? $"{AppUpdateService.FormatMegabytes(snap.BytesDownloaded)} MB"
+            : string.Empty;
+        return Strings.UpdateDownloadingIndetText(displayVer, indetMb);
     }
 
     private void LaunchDownloadedUpdate()
@@ -2299,6 +2322,31 @@ internal sealed unsafe class MainWindow : IDisposable
         if (_launchingUpdate)
             return;
         _launchingUpdate = true;
+
+        if (_updateService.IsStoreManaged)
+        {
+            _updateService.InstallStoreUpdateAsync().ContinueWith(t => BeginInvoke(() =>
+            {
+                _launchingUpdate = false;
+                if (_disposed)
+                    return;
+                if (t.IsCompletedSuccessfully && t.Result.Succeeded)
+                {
+                    ExitRequested?.Invoke();
+                }
+                else
+                {
+                    string err = t.IsCompletedSuccessfully && !string.IsNullOrEmpty(t.Result.ErrorMessage)
+                        ? t.Result.ErrorMessage
+                        : Strings.UpdateFailedBanner;
+                    _scrollTargetY = 0;
+                    _scrollY = 0;
+                    _scrollYFloat = 0f;
+                    ShowStatusBanner(err, isError: true);
+                }
+            }), TaskScheduler.Default);
+            return;
+        }
 
         _ = Task.Run(() =>
         {
@@ -3936,14 +3984,12 @@ internal sealed unsafe class MainWindow : IDisposable
             () => _stateStore.UpdateSettings(s => s.AlwaysOnTop = !s.AlwaysOnTop));
         y += S(8);
 
-        if (!_updateService.IsStoreManaged)
-        {
-            y = DrawToggleSettingRow(x, y, w, headerH, "set_auto_update",
-                Strings.SetAutoUpdateTitle, Strings.SetAutoUpdateSub,
-                _settings.AutoCheckUpdates,
-                () => _stateStore.UpdateSettings(s => s.AutoCheckUpdates = !s.AutoCheckUpdates));
-            y += S(8);
-        }
+        y = DrawToggleSettingRow(x, y, w, headerH, "set_auto_update",
+            Strings.SetAutoUpdateTitle,
+            _updateService.IsStoreManaged ? Strings.SetAutoUpdateSubStore : Strings.SetAutoUpdateSub,
+            _settings.AutoCheckUpdates,
+            () => _stateStore.UpdateSettings(s => s.AutoCheckUpdates = !s.AutoCheckUpdates));
+        y += S(8);
 
         y = DrawUpdateCheckRow(x, y, w, headerH);
 
@@ -4331,64 +4377,52 @@ internal sealed unsafe class MainWindow : IDisposable
         uint btnBorder;
         Action onBtnClick;
 
-        if (_updateService.IsStoreManaged)
+        switch (snap.Phase)
         {
-            btnLabel = Strings.BtnOpenStore;
-            btnBg = Theme.BgControl;
-            btnBgHover = Theme.BgControlHover;
-            btnFg = Theme.TextPrimary;
-            btnBorder = Theme.BorderStrong;
-            onBtnClick = AppUpdateService.OpenMicrosoftStoreUpdates;
-        }
-        else
-        {
-            switch (snap.Phase)
-            {
-                case UpdatePhase.Checking:
-                    btnLabel = Strings.BtnCheckingUpdates;
-                    btnBg = Theme.BgControl;
-                    btnBgHover = Theme.BgControl;
-                    btnFg = Theme.TextSecondary;
-                    btnBorder = Theme.BorderSubtle;
-                    onBtnClick = () => { };
-                    break;
+            case UpdatePhase.Checking:
+                btnLabel = Strings.BtnCheckingUpdates;
+                btnBg = Theme.BgControl;
+                btnBgHover = Theme.BgControl;
+                btnFg = Theme.TextSecondary;
+                btnBorder = Theme.BorderSubtle;
+                onBtnClick = () => { };
+                break;
 
-                case UpdatePhase.Available:
-                    btnLabel = Strings.UpdateBtnDownload;
-                    btnBg = Theme.AccentSoft;
-                    btnBgHover = Theme.Accent;
-                    btnFg = string.Equals(_hoverId, "set_upd_action", StringComparison.Ordinal) ? Theme.OnAccent : Theme.TextPrimary;
-                    btnBorder = Theme.Accent;
-                    onBtnClick = () => _updateService.StartDownload();
-                    break;
+            case UpdatePhase.Available:
+                btnLabel = Strings.UpdateBtnDownload;
+                btnBg = Theme.AccentSoft;
+                btnBgHover = Theme.Accent;
+                btnFg = string.Equals(_hoverId, "set_upd_action", StringComparison.Ordinal) ? Theme.OnAccent : Theme.TextPrimary;
+                btnBorder = Theme.Accent;
+                onBtnClick = () => _updateService.StartDownload();
+                break;
 
-                case UpdatePhase.Downloading:
-                    btnLabel = Strings.UpdateBtnCancel;
-                    btnBg = Theme.BgControl;
-                    btnBgHover = Theme.BgControlHover;
-                    btnFg = Theme.TextPrimary;
-                    btnBorder = Theme.BorderStrong;
-                    onBtnClick = () => _updateService.CancelDownload();
-                    break;
+            case UpdatePhase.Downloading:
+                btnLabel = Strings.UpdateBtnCancel;
+                btnBg = Theme.BgControl;
+                btnBgHover = Theme.BgControlHover;
+                btnFg = Theme.TextPrimary;
+                btnBorder = Theme.BorderStrong;
+                onBtnClick = () => _updateService.CancelDownload();
+                break;
 
-                case UpdatePhase.ReadyToInstall:
-                    btnLabel = Strings.UpdateBtnInstall;
-                    btnBg = Theme.GreenSoft;
-                    btnBgHover = Theme.Green;
-                    btnFg = string.Equals(_hoverId, "set_upd_action", StringComparison.Ordinal) ? Theme.OnAccent : Theme.Green;
-                    btnBorder = Theme.Green;
-                    onBtnClick = LaunchDownloadedUpdate;
-                    break;
+            case UpdatePhase.ReadyToInstall:
+                btnLabel = Strings.UpdateBtnInstall;
+                btnBg = Theme.GreenSoft;
+                btnBgHover = Theme.Green;
+                btnFg = string.Equals(_hoverId, "set_upd_action", StringComparison.Ordinal) ? Theme.OnAccent : Theme.Green;
+                btnBorder = Theme.Green;
+                onBtnClick = LaunchDownloadedUpdate;
+                break;
 
-                default:
-                    btnLabel = Strings.BtnCheckUpdates;
-                    btnBg = Theme.BgControl;
-                    btnBgHover = Theme.BgControlHover;
-                    btnFg = Theme.TextPrimary;
-                    btnBorder = Theme.BorderStrong;
-                    onBtnClick = () => _ = _updateService.CheckForUpdatesAsync(silent: false);
-                    break;
-            }
+            default:
+                btnLabel = Strings.BtnCheckUpdates;
+                btnBg = Theme.BgControl;
+                btnBgHover = Theme.BgControlHover;
+                btnFg = Theme.TextPrimary;
+                btnBorder = Theme.BorderStrong;
+                onBtnClick = () => _ = _updateService.CheckForUpdatesAsync(silent: false);
+                break;
         }
 
         int btnH = S(32);
@@ -4410,26 +4444,18 @@ internal sealed unsafe class MainWindow : IDisposable
         if (bx + verPillW <= rightLimit)
             DrawPillBadge(bx, y + S(10), verBadge, Theme.Accent, Theme.AccentSoft);
 
-        string subtitle = _updateService.IsStoreManaged
-            ? Strings.SetUpdateSubStoreManaged(snap.CurrentVersion)
-            : snap.Phase switch
+        string displayVer = snap.IsStoreUpdate ? string.Empty : snap.LatestVersion;
+        string subtitle = snap.Phase switch
         {
-            UpdatePhase.Checking => Strings.SetUpdateSubChecking,
+            UpdatePhase.Checking => _updateService.IsStoreManaged ? Strings.SetUpdateSubCheckingStore : Strings.SetUpdateSubChecking,
             UpdatePhase.UpToDate => Strings.SetUpdateSubUpToDate(snap.CurrentVersion),
-            UpdatePhase.Available => Strings.SetUpdateSubAvailable(snap.LatestVersion),
-            UpdatePhase.Downloading => snap.TotalBytes > 0
-                ? Strings.UpdateDownloadingText(
-                    snap.LatestVersion,
-                    (int)Math.Clamp(snap.BytesDownloaded * 100L / snap.TotalBytes, 0L, 100L),
-                    $"{AppUpdateService.FormatMegabytes(snap.BytesDownloaded)} / {AppUpdateService.FormatMegabytes(snap.TotalBytes)} MB")
-                : Strings.UpdateDownloadingIndetText(snap.LatestVersion, $"{AppUpdateService.FormatMegabytes(snap.BytesDownloaded)} MB"),
-            UpdatePhase.ReadyToInstall => Strings.UpdateReadyBanner(snap.LatestVersion),
-            UpdatePhase.Failed => snap.ResolveErrorMessage() ?? Strings.SetUpdateSubFailed,
-            _ => Strings.SetUpdateSubCurrent(snap.CurrentVersion)
+            UpdatePhase.Available => Strings.SetUpdateSubAvailable(displayVer),
+            UpdatePhase.Downloading => FormatDownloadingText(snap, out _),
+            UpdatePhase.ReadyToInstall => Strings.UpdateReadyBanner(displayVer),
+            UpdatePhase.Failed => snap.ResolveErrorMessage() ?? (_updateService.IsStoreManaged ? Strings.SetUpdateSubFailedStore : Strings.SetUpdateSubFailed),
+            _ => _updateService.IsStoreManaged ? Strings.SetUpdateSubStoreManaged(snap.CurrentVersion) : Strings.SetUpdateSubCurrent(snap.CurrentVersion)
         };
-        uint subFg = _updateService.IsStoreManaged
-            ? Theme.TextSecondary
-            : snap.Phase switch
+        uint subFg = snap.Phase switch
         {
             UpdatePhase.Available => Theme.Accent,
             UpdatePhase.ReadyToInstall or UpdatePhase.UpToDate => Theme.Green,

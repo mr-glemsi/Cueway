@@ -238,9 +238,10 @@ internal sealed unsafe class TrayController : IDisposable
             var settings = _stateStore.GetSettingsSnapshot();
             var updateSnap = _updateService.GetSnapshot();
             if (updateSnap.Phase is UpdatePhase.Available or UpdatePhase.ReadyToInstall &&
-                !string.IsNullOrEmpty(updateSnap.LatestVersion))
+                (updateSnap.IsStoreUpdate || !string.IsNullOrEmpty(updateSnap.LatestVersion)))
             {
-                Win32.AppendMenuW(hMenu, Win32.MF_STRING, MENU_UPDATE, Strings.TrayMenuUpdateAvailable(updateSnap.LatestVersion));
+                string updateVer = updateSnap.IsStoreUpdate ? string.Empty : updateSnap.LatestVersion;
+                Win32.AppendMenuW(hMenu, Win32.MF_STRING, MENU_UPDATE, Strings.TrayMenuUpdateAvailable(updateVer));
                 Win32.AppendMenuW(hMenu, Win32.MF_SEPARATOR, 0, null);
             }
 
