@@ -65,6 +65,7 @@ internal static unsafe class Program
             using var iconRenderer = new DynamicIconRenderer();
 
             using var mainWindow = new MainWindow(stateStore, sessionManager, engine, iconRenderer, startupService, bridgeServer, updateService);
+            updateService.SetOwnerWindow(mainWindow.Handle, mainWindow.BeginInvoke);
             using var tray = new TrayController(mainWindow.Handle, iconRenderer, stateStore, updateService, () => engine.GetSleepTimerRemaining());
             using var flyout = new TrayFlyoutWindow(stateStore, engine, iconRenderer, () => tray.TryGetIconRect());
             using var osd = new OsdOverlayWindow(iconRenderer);
