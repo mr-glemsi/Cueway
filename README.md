@@ -68,12 +68,6 @@ winget install 9P6C20S6SF2Z
   <img src="Assets/preview-themes.png" alt="Cueway Color Themes" width="820" />
 </div>
 
-### System & Extension Settings
-
-<div align="center">
-  <img src="Assets/preview-settings.png" alt="Cueway System Settings" width="820" />
-</div>
-
 ## Browser Extensions
 
 The companion extensions talk to the desktop app over a local loopback WebSocket (`127.0.0.1:47621`) and make no external network requests. You can install them in one click from your browser's official store (or directly from Cueway Settings):
