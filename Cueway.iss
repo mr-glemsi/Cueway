@@ -2,7 +2,7 @@
 
 #define MyAppName "Cueway"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.6.4"
+  #define MyAppVersion "1.6.5"
 #endif
 #define MyAppPublisher "Cueway"
 #define MyAppExeName "Cueway.exe"
@@ -70,9 +70,6 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 Source: "{#PublishDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "Register-TaskScheduler.ps1"; DestDir: "{app}"; Flags: ignoreversion
-Source: "BrowserExtension\Chromium\*"; DestDir: "{app}\BrowserExtension\Chromium"; Flags: ignoreversion
-Source: "BrowserExtension\Firefox\*"; DestDir: "{app}\BrowserExtension\Firefox"; Flags: ignoreversion
-Source: "BrowserExtension\KURULUM.txt"; DestDir: "{app}\BrowserExtension"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

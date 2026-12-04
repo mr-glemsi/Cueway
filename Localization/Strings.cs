@@ -1199,9 +1199,36 @@ internal static class Strings
     };
     public static string BadgeBridgeDisconnected => T("Bağlı Değil", "Not Connected", "未连接", "Desconectado", "Не подключено", "Nicht verbunden", "Non connecté", "未接続", "연결 안 됨", "Desconectado", "Non connesso", "Niepołączono", "Ei yhteyttä");
     public static string BtnInstallEdge => T("Edge (Mağaza)", "Edge Add-ons", "Edge 商店", "Edge Add-ons", "Edge Add-ons", "Edge Add-ons", "Edge Add-ons", "Edge アドオン", "Edge 추가 기능", "Edge Add-ons", "Edge Add-ons", "Dodatki Edge", "Edge-lisäosat");
-    public static string BtnInstallChromium => T("Chrome Kur", "Install Chrome", "安装 Chrome", "Instalar Chrome", "Уст. Chrome", "Chrome", "Installer Chrome", "Chrome 導入", "Chrome 설치", "Instalar Chrome", "Installa Chrome", "Zainstaluj Chrome", "Asenna Chrome");
+    public static string BtnInstallChromium => T("Chrome (Mağaza)", "Chrome Web Store", "Chrome 商店", "Chrome Web Store", "Chrome Web Store", "Chrome Web Store", "Chrome Web Store", "Chrome ウェブストア", "Chrome 웹 스토어", "Chrome Web Store", "Chrome Web Store", "Chrome Web Store", "Chrome Web Store");
     public static string BtnInstallFirefox => T("Firefox (Mağaza)", "Firefox Add-ons", "Firefox 商店", "Firefox Add-ons", "Firefox Add-ons", "Firefox Add-ons", "Firefox Add-ons", "Firefox アドオン", "Firefox 부가 기능", "Firefox Add-ons", "Firefox Add-ons", "Dodatki Firefox", "Firefox-lisäosat");
-    public static string BtnOpenExtFolder => T("Klasörü Aç", "Open Folder", "打开目录", "Abrir carpeta", "Папка", "Ordner öffnen", "Ouvrir dossier", "フォルダを開く", "폴더 열기", "Abrir Pasta", "Apri cartella", "Otwórz folder", "Avaa kansio");
+    public static string MsgBridgeChromeStoreOpened => T(
+        "Chrome Web Store sayfası açıldı — \"Chrome'a Ekle\" butonuna tıklayıp eklentiyi kurun.",
+        "Chrome Web Store page opened — click \"Add to Chrome\" to install the extension.",
+        "已打开 Chrome 应用商店页面 — 点击“添加至 Chrome”即可安装扩展。",
+        "Se abrió Chrome Web Store — haz clic en \"Añadir a Chrome\" para instalar.",
+        "Открыта страница Chrome Web Store — нажмите «Установить» для установки.",
+        "Chrome Web Store geöffnet — klicken Sie auf „Hinzufügen“ zum Installieren.",
+        "Page Chrome Web Store ouverte — cliquez sur « Ajouter à Chrome » pour installer.",
+        "Chrome ウェブストアを開きました —「Chrome に追加」をクリックしてインストールしてください。",
+        "Chrome 웹 스토어 페이지가 열렸습니다 — 'Chrome에 추가'를 클릭해 설치하세요.",
+        "Página da Chrome Web Store aberta — clique em \"Usar no Chrome\" para instalar.",
+        "Pagina del Chrome Web Store aperta — fai clic su \"Aggiungi\" per installare.",
+        "Otwarto stronę Chrome Web Store — kliknij „Dodaj do Chrome”, aby zainstalować.",
+        "Chrome Web Store -sivu avattu — napsauta \"Lisää Chromeen\" asentaaksesi laajennuksen.");
+    public static string MsgBridgeChromeStoreFailed => T(
+        "Chrome Web Store sayfası açılamadı.",
+        "Failed to open the Chrome Web Store page.",
+        "无法打开 Chrome 应用商店页面。",
+        "No se pudo abrir la página de Chrome Web Store.",
+        "Не удалось открыть страницу Chrome Web Store.",
+        "Chrome Web Store-Seite konnte nicht geöffnet werden.",
+        "Impossible d'ouvrir la page Chrome Web Store.",
+        "Chrome ウェブストアページを開けませんでした。",
+        "Chrome 웹 스토어 페이지를 열지 못했습니다.",
+        "Não foi possível abrir a página da Chrome Web Store.",
+        "Impossibile aprire la pagina del Chrome Web Store.",
+        "Nie udało się otworzyć strony Chrome Web Store.",
+        "Chrome Web Store -sivun avaaminen epäonnistui.");
     public static string MsgBridgeEdgeStoreOpened => T(
         "Microsoft Edge Add-ons sayfası açıldı — \"Al\" butonuna tıklayıp eklentiyi kurun.",
         "Microsoft Edge Add-ons page opened — click \"Get\" to install the extension.",
@@ -1258,295 +1285,6 @@ internal static class Strings
         "Impossibile aprire la pagina di Firefox Add-ons.",
         "Nie udało się otworzyć strony dodatków Firefox.",
         "Firefox-lisäosasivun avaaminen epäonnistui.");
-    public static string MsgBridgeChromiumOpened(string browserName) => Current switch
-    {
-        AppLanguage.En => $"Extension path copied to clipboard & {browserName} opened: enable Developer mode → Load unpacked → Ctrl+V.",
-        AppLanguage.Zh => $"扩展路径已复制到剪贴板并已打开 {browserName}：开启开发者模式 → 加载已解压的扩展 → Ctrl+V。",
-        AppLanguage.Es => $"Ruta copiada al portapapeles y {browserName} abierto: activa Modo desarrollador → Cargar descomprimida → Ctrl+V.",
-        AppLanguage.Ru => $"Путь скопирован и открыт {browserName}: включите режим разработчика → Загрузить распакованное → Ctrl+V.",
-        AppLanguage.De => $"Pfad kopiert & {browserName} geöffnet: Entwicklermodus an → Entpackte laden → Strg+V.",
-        AppLanguage.Fr => $"Chemin copié et {browserName} ouvert : Mode développeur → Charger l'extension non empaquetée → Ctrl+V.",
-        AppLanguage.Ja => $"パスをコピーして {browserName} を開きました：デベロッパーモード → パッケージ化されていない拡張機能を読み込む → Ctrl+V。",
-        AppLanguage.Ko => $"경로가 복사되었고 {browserName}이(가) 열렸습니다: 개발자 모드 켜기 → 압축해제된 확장 프로그램 로드 → Ctrl+V.",
-        AppLanguage.Pt => $"Caminho copiado e {browserName} aberto: ative Modo do desenvolvedor → Carregar sem compactação → Ctrl+V.",
-        AppLanguage.It => $"Percorso copiato e {browserName} aperto: attiva Modalità sviluppatore → Carica estensione non pacchettizzata → Ctrl+V.",
-        AppLanguage.Pl => $"Skopiowano ścieżkę i otwarto {browserName}: włącz Tryb dewelopera → Załaduj rozpakowane → Ctrl+V.",
-        AppLanguage.Fi => $"Polku kopioitu ja {browserName} avattu: ota kehittäjätila käyttöön → Lataa pakkaamaton → Ctrl+V.",
-        _ => $"Eklenti yolu panoya kopyalandı & {browserName} açıldı: Geliştirici modunu açın → Paketlenmemiş yükle → Ctrl+V."
-    };
-    public static string MsgBridgeFirefoxOpened => T(
-        "manifest.json yolu kopyalandı: Geçici Eklenti Yükle → açılan pencerede Ctrl+V yapın.",
-        "manifest.json path copied: click Load Temporary Add-on → press Ctrl+V in the file dialog.",
-        "manifest.json 路径已复制：点击“临时载入附加组件” → 在弹窗中按 Ctrl+V 选择即可。",
-        "Ruta de manifest.json copiada: Cargar complemento temporal → pega Ctrl+V en el diálogo.",
-        "Путь к manifest.json скопирован: Загрузить временное дополнение → Ctrl+V в окне выбора.",
-        "manifest.json-Pfad kopiert: Temporäres Add-on laden → Strg+V im Dateidialog.",
-        "Chemin manifest.json copié : Charger un module temporaire → Ctrl+V dans la boîte de dialogue.",
-        "manifest.json パスをコピーしました：「一時的なアドオンを読み込む」→ Ctrl+V で貼り付けてください。",
-        "manifest.json 경로가 복사되었습니다: 임시 부가 기능 로드 → 파일 창에서 Ctrl+V를 누르세요.",
-        "Caminho do manifest.json copiado: Carregar extensão temporária → pressione Ctrl+V na janela.",
-        "Percorso di manifest.json copiato: Carica componente aggiuntivo temporaneo → incolla con Ctrl+V.",
-        "Skopiowano ścieżkę manifest.json: Wczytaj tymczasowy dodatek → wklej Ctrl+V w oknie pliku.",
-        "manifest.json-polku kopioitu: Lataa väliaikainen lisäosa → liitä Ctrl+V tiedostoikkunaan.");
-    public static string MsgBridgeFolderMissing => T(
-        "BrowserExtension klasörü uygulama dizininde bulunamadı.",
-        "BrowserExtension folder not found in the application directory.",
-        "在程序目录中未找到 BrowserExtension 文件夹。",
-        "No se encontró la carpeta BrowserExtension en el directorio de la aplicación.",
-        "Папка BrowserExtension не найдена в каталоге приложения.",
-        "Der Ordner BrowserExtension wurde im Programmverzeichnis nicht gefunden.",
-        "Le dossier BrowserExtension est introuvable dans le répertoire de l'application.",
-        "アプリケーションフォルダ内に BrowserExtension が見つかりませんでした。",
-        "애플리케이션 폴더에서 BrowserExtension 폴더를 찾을 수 없습니다.",
-        "A pasta BrowserExtension não foi encontrada no diretório do aplicativo.",
-        "Cartella BrowserExtension non trovata nella directory dell'app.",
-        "Nie znaleziono folderu BrowserExtension w katalogu aplikacji.",
-        "BrowserExtension-kansiota ei löytynyt sovelluksen hakemistosta.");
-
-    // Animated Extension Tutorial Dialog
-    public static string GuideTitleChromium => T(
-        "Chrome / Chromium Eklenti Kurulum Rehberi",
-        "Chrome / Chromium Extension Setup Guide",
-        "Chrome / Chromium 扩展安装指南",
-        "Guía de extensión para Chrome / Chromium",
-        "Установка расширения для Chrome / Chromium",
-        "Chrome / Chromium-Erweiterung einrichten",
-        "Guide d'installation Chrome / Chromium",
-        "Chrome / Chromium 拡張機能セットアップガイド",
-        "Chrome / Chromium 확장 프로그램 설치 가이드",
-        "Guia de Instalação — Chrome / Chromium",
-        "Guida estensione Chrome / Chromium",
-        "Przewodnik instalacji — Chrome / Chromium",
-        "Laajennuksen asennusopas — Chrome / Chromium");
-    public static string GuideTitleFirefox => T(
-        "Firefox Eklenti Kurulum Rehberi",
-        "Firefox Extension Setup Guide",
-        "Firefox 扩展安装指南",
-        "Guía de extensión para Firefox",
-        "Установка расширения для Firefox",
-        "Firefox-Erweiterung einrichten",
-        "Guide d'installation Firefox",
-        "Firefox 拡張機能セットアップガイド",
-        "Firefox 확장 프로그램 설치 가이드",
-        "Guia de Instalação — Firefox",
-        "Guida estensione Firefox",
-        "Przewodnik instalacji — Firefox",
-        "Laajennuksen asennusopas — Firefox");
-    public static string GuideBadgeChromium => T("Video Rehber • Chromium", "Video Guide • Chromium", "视频指南 • Chromium", "Guía visual • Chromium", "Видеогид • Chromium", "Video-Anleitung • Chromium", "Guide animé • Chromium", "動画ガイド • Chromium", "영상 가이드 • Chromium", "Guia Visual • Chromium", "Guida visiva • Chromium", "Przewodnik • Chromium", "Video-opas • Chromium");
-    public static string GuideBadgeFirefox => T("Video Rehber • Firefox", "Video Guide • Firefox", "视频指南 • Firefox", "Guía visual • Firefox", "Видеогид • Firefox", "Video-Anleitung • Firefox", "Guide animé • Firefox", "動画ガイド • Firefox", "영상 가이드 • Firefox", "Guia Visual • Firefox", "Guida visiva • Firefox", "Przewodnik • Firefox", "Video-opas • Firefox");
-    public static string GuideConnectedNow => T(
-        "Harika! Eklenti bağlandı — pencereyi kapatabilirsiniz",
-        "Connected! Extension is live — you can close this guide",
-        "已连接！扩展已就绪，现在可以关闭此窗口",
-        "¡Conectado! La extensión ya funciona — puedes cerrar esta guía",
-        "Подключено! Расширение активно — окно можно закрыть",
-        "Verbunden! Erweiterung aktiv — Fenster kann geschlossen werden",
-        "Connecté ! L'extension est active — vous pouvez fermer ce guide",
-        "接続完了！拡張機能が稼働中です — このガイドを閉じられます",
-        "연결 완료! 확장 프로그램이 작동 중입니다 — 이 창을 닫으셔도 됩니다",
-        "Conectado! A extensão está ativa — você já pode fechar este guia",
-        "Connesso! L'estensione è attiva — puoi chiudere questa guida",
-        "Połączono! Rozszerzenie działa — możesz zamknąć ten przewodnik",
-        "Yhdistetty! Laajennus on aktiivinen — voit sulkea tämän oppaan");
-
-    public static string GuideStepChromium1 => T(
-        "1. Sağ üstten \"Geliştirici modu\" (Developer mode) anahtarını açın",
-        "1. Enable \"Developer mode\" in the top-right / sidebar of Extensions",
-        "1. 打开扩展管理页面右上角或侧边栏的“开发人员模式”开关",
-        "1. Activa \"Modo de desarrollador\" en la página de extensiones",
-        "1. Включите «Режим разработчика» на странице расширений",
-        "1. Schalten Sie den \"Entwicklermodus\" auf der Erweiterungsseite ein",
-        "1. Activez le « Mode développeur » sur la page des extensions",
-        "1. 拡張機能ページ右上またはサイドバーの「デベロッパーモード」をオンにします",
-        "1. 확장 프로그램 페이지 우측 상단/사이드바의 \"개발자 모드\"를 켭니다",
-        "1. Ative o \"Modo do desenvolvedor\" no canto superior direito ou barra lateral",
-        "1. Attiva \"Modalità sviluppatore\" nella pagina delle estensioni",
-        "1. Włącz \"Tryb dewelopera\" na stronie rozszerzeń",
-        "1. Ota \"Kehittäjätila\" käyttöön Laajennukset-sivulla");
-    public static string GuideStepChromium2 => T(
-        "2. \"Paketlenmemiş öğe yükle\" (Load unpacked) butonuna tıklayın",
-        "2. Click \"Load unpacked\" to open the folder picker",
-        "2. 点击“加载已解压的扩展程序”按钮打开文件夹选择窗",
-        "2. Pulsa \"Cargar descomprimida\" para abrir el selector de carpetas",
-        "2. Нажмите «Загрузить распакованное расширение»",
-        "2. Klicken Sie auf \"Entpackte Erweiterung laden\"",
-        "2. Cliquez sur « Charger l'extension non empaquetée »",
-        "2.「パッケージ化されていない拡張機能を読み込む」をクリックしてフォルダ選択を開きます",
-        "2. \"압축해제된 확장 프로그램을 로드합니다\" 버튼을 클릭합니다",
-        "2. Clique em \"Carregar sem compactação\" para abrir o seletor de pastas",
-        "2. Fai clic su \"Carica estensione non pacchettizzata\"",
-        "2. Kliknij \"Załaduj rozpakowane\", aby otworzyć wybór folderu",
-        "2. Napsauta \"Lataa pakkaamaton\" avataksesi kansionvalitsimen");
-    public static string GuideStepChromium3 => T(
-        "3. Açılan pencerede Ctrl+V yapıştırın ve \"Klasör Seç\" deyin",
-        "3. Press Ctrl+V to paste the path and click \"Select Folder\"",
-        "3. 在弹窗中按 Ctrl+V 粘贴路径，然后点击“选择文件夹”完成",
-        "3. Pega la ruta con Ctrl+V y pulsa \"Seleccionar carpeta\"",
-        "3. Вставьте путь через Ctrl+V и нажмите «Выбор папки»",
-        "3. Pfad mit Strg+V einfügen und \"Ordner auswählen\" klicken",
-        "3. Collez le chemin avec Ctrl+V et cliquez sur « Sélectionner un dossier »",
-        "3. 開いたダイアログで Ctrl+V で貼り付け、「フォルダーの選択」をクリックします",
-        "3. 열린 창에서 Ctrl+V로 경로를 붙여넣고 \"폴더 선택\"을 클릭합니다",
-        "3. Cole o caminho com Ctrl+V e clique em \"Selecionar pasta\"",
-        "3. Incolla il percorso con Ctrl+V e fai clic su \"Seleziona cartella\"",
-        "3. Wklej ścieżkę (Ctrl+V) i kliknij \"Wybierz folder\"",
-        "3. Liitä polku (Ctrl+V) ja napsauta \"Valitse kansio\"");
-
-    public static string GuideStepFirefox1 => T(
-        "1. about:debugging sayfasında \"Geçici Eklenti Yükle...\"ye tıklayın",
-        "1. Click \"Load Temporary Add-on...\" on about:debugging",
-        "1. 在 about:debugging 页面点击“临时载入附加组件...”",
-        "1. En about:debugging pulsa \"Cargar complemento temporal...\"",
-        "1. На about:debugging нажмите «Загрузить временное дополнение...»",
-        "1. Klicken Sie auf about:debugging auf \"Temporäres Add-on laden...\"",
-        "1. Sur about:debugging, cliquez sur « Charger un module temporaire... »",
-        "1. about:debugging ページで「一時的なアドオンを読み込む...」をクリックします",
-        "1. about:debugging 페이지에서 \"임시 부가 기능 로드...\"를 클릭합니다",
-        "1. Em about:debugging clique em \"Carregar extensão temporária...\"",
-        "1. Su about:debugging fai clic su \"Carica componente aggiuntivo temporaneo...\"",
-        "1. Na stronie about:debugging kliknij \"Wczytaj tymczasowy dodatek...\"",
-        "1. Napsauta about:debugging-sivulla \"Lataa väliaikainen lisäosa...\"");
-    public static string GuideStepFirefox2 => T(
-        "2. Açılan dosya penceresinde Ctrl+V (manifest.json) yapıp \"Aç\" deyin",
-        "2. Press Ctrl+V (manifest.json) in the file picker and click \"Open\"",
-        "2. 在文件对话框中按 Ctrl+V 粘贴 manifest.json 路径并点击“打开”",
-        "2. Pega con Ctrl+V (manifest.json) y pulsa \"Abrir\"",
-        "2. Вставьте путь к manifest.json (Ctrl+V) и нажмите «Открыть»",
-        "2. Pfad per Strg+V (manifest.json) einfügen und \"Öffnen\" klicken",
-        "2. Collez le chemin (manifest.json) avec Ctrl+V et cliquez sur « Ouvrir »",
-        "2. ファイル選択で Ctrl+V (manifest.json) を貼り付けて「開く」をクリックします",
-        "2. 파일 선택 창에서 Ctrl+V(manifest.json)를 붙여넣고 \"열기\"를 클릭합니다",
-        "2. Cole o caminho (manifest.json) com Ctrl+V e clique em \"Abrir\"",
-        "2. Incolla il percorso (manifest.json) con Ctrl+V e fai clic su \"Apri\"",
-        "2. Wklej ścieżkę (manifest.json) przez Ctrl+V i kliknij \"Otwórz\"",
-        "2. Liitä polku (manifest.json) Ctrl+V:llä ja napsauta \"Avaa\"");
-    public static string GuideStepFirefox3 => T(
-        "3. Eklenti \"Çalışıyor\" görünür ve köprü otomatik Bağlı olur!",
-        "3. Extension shows \"Running\" and Cueway connects instantly!",
-        "3. 扩展显示“正在运行”后，Cueway 会立即自动连接！",
-        "3. La extensión mostrará \"Ejecutándose\" y se conectará al instante",
-        "3. Расширение перейдёт в «Выполняется» и сразу подключится!",
-        "3. Status springt auf \"Aktiv\" und Cueway verbindet sich sofort!",
-        "3. L'extension passe en « En cours » et Cueway se connecte !",
-        "3. 拡張が「実行中」になると Cueway が自動で接続します！",
-        "3. 확장이 \"실행 중\"으로 표시되면 Cueway가 자동으로 연결됩니다!",
-        "3. A extensão exibirá \"Em execução\" e o Cueway se conectará na hora!",
-        "3. L'estensione risulterà attiva e Cueway si connetterà subito!",
-        "3. Dodatek pojawi się jako działający i Cueway połączy się automatycznie!",
-        "3. Laajennus käynnistyy ja Cueway muodostaa yhteyden heti!");
-
-    public static string GuideAnimDevMode => T("Geliştirici modu", "Developer mode", "开发人员模式", "Modo desarrollador", "Режим разработчика", "Entwicklermodus", "Mode développeur", "デベロッパーモード", "개발자 모드", "Modo desenvolvedor", "Modalità sviluppatore", "Tryb dewelopera", "Kehittäjätila");
-    public static string GuideAnimLoadUnpacked => T("Paketlenmemiş yükle", "Load unpacked", "加载已解压的", "Cargar descomprimida", "Загрузить распаков.", "Entpackte laden", "Charger non empaquetée", "パッケージ化されていない拡張機能を読み込む", "압축해제된 확장 로드", "Carregar sem comp.", "Carica non pacchett.", "Załaduj rozpakowane", "Lataa pakkaamaton");
-    public static string GuideAnimSelectFolder => T("Klasör Seç", "Select Folder", "选择文件夹", "Seleccionar", "Выбрать папку", "Auswählen", "Sélectionner", "フォルダー選択", "폴더 선택", "Selecionar", "Seleziona", "Wybierz folder", "Valitse kansio");
-    public static string GuideAnimLoadTemp => T("Geçici Eklenti Yükle...", "Load Temporary Add-on...", "临时载入附加组件...", "Cargar complemento...", "Загрузить временное...", "Temporäres Add-on...", "Charger module temp...", "一時的なアドオンを読み込む...", "임시 부가 기능 로드...", "Carregar temporário...", "Carica temporaneo...", "Wczytaj tymczasowy...", "Lataa väliaikainen...");
-    public static string GuideAnimOpenBtn => T("Aç", "Open", "打开", "Abrir", "Открыть", "Öffnen", "Ouvrir", "開く", "열기", "Abrir", "Apri", "Otwórz", "Avaa");
-    public static string GuideAnimPasteHint => T("Ctrl+V ile yol yapıştırıldı", "Path pasted with Ctrl+V", "已按 Ctrl+V 粘贴路径", "Ruta pegada con Ctrl+V", "Путь вставлен (Ctrl+V)", "Pfad mit Strg+V eingefügt", "Chemin collé (Ctrl+V)", "Ctrl+V でパスを貼り付けました", "Ctrl+V로 경로가 붙여넣어졌습니다", "Caminho colado com Ctrl+V", "Percorso incollato (Ctrl+V)", "Wklejono ścieżkę (Ctrl+V)", "Polku liitetty (Ctrl+V)");
-    public static string GuideAnimShortcutKey => T("Ctrl + V", "Ctrl + V", "Ctrl + V", "Ctrl + V", "Ctrl + V", "Strg + V", "Ctrl + V", "Ctrl + V", "Ctrl + V", "Ctrl + V", "Ctrl + V", "Ctrl + V", "Ctrl + V");
-    public static string GuideAnimConnectedLive => T("● Bağlı (Canlı)", "● Connected (Live)", "● 已连接（实时）", "● Conectado (En vivo)", "● Подключено (Live)", "● Verbunden (Aktiv)", "● Connecté (Direct)", "● 接続済み (Live)", "● 연결됨 (실시간)", "● Conectado (Ao vivo)", "● Connesso (Attivo)", "● Połączono (Na żywo)", "● Yhdistetty (Suora)");
-    public static string GuideAnimActiveVer => T("● Etkin 1.2.7", "● Active 1.2.7", "● 已启用 1.2.7", "● Activa 1.2.7", "● Активно 1.2.7", "● Aktiv 1.2.7", "● Active 1.2.7", "● 有効 1.2.7", "● 활성 1.2.7", "● Ativa 1.2.7", "● Attiva 1.2.7", "● Aktywna 1.2.7", "● Aktiivinen 1.2.7");
-    public static string GuideAnimRunningConnected => T("● Çalışıyor • Bağlı", "● Running • Connected", "● 运行中 • 已连接", "● En ejecución • Conectado", "● Работает • Подкл.", "● Aktiv • Verbunden", "● Actif • Connecté", "● 実行中 • 接続済", "● 실행 중 • 연결됨", "● Ativo • Conectado", "● Attivo • Connesso", "● Działa • Połączono", "● Käynnissä • Yhdistetty");
-    public static string GuideAnimRunning => T("● Çalışıyor", "● Running", "● 运行中", "● En ejecución", "● Выполняется", "● Läuft", "● En cours", "● 実行中", "● 실행 중", "● Em execução", "● In esecuzione", "● Działa", "● Käynnissä");
-    public static string GuideAnimFileNamePrompt => T("Dosya adı:", "File name:", "文件名:", "Nombre:", "Имя файла:", "Dateiname:", "Nom du fichier :", "ファイル名:", "파일 이름:", "Nome:", "Nome file:", "Nazwa pliku:", "Tiedostonimi:");
-    public static string GuideAnimDialogFolderTitle => T("Klasör Seçin", "Select Folder Dialog", "选择扩展文件夹", "Seleccionar carpeta", "Выбор папки", "Ordner wählen", "Choisir un dossier", "フォルダーの選択", "폴더 선택", "Selecionar Pasta", "Seleziona cartella", "Wybierz folder", "Valitse kansio");
-    public static string GuideAnimDialogFileTitle => T("Eklenti Dosyası Seçin", "Select Add-on File", "选择扩展文件", "Seleccionar archivo", "Выбор файла", "Datei wählen", "Choisir le fichier", "アドオンファイルを選択", "부가 기능 파일 선택", "Selecionar Arquivo", "Seleziona file", "Wybierz plik", "Valitse lisäosa");
-    public static string GuideLangTag => T("TR", "EN", "中文", "ES", "RU", "DE", "FR", "JA", "KO", "PT", "IT", "PL", "FI");
-
-    public static string GuideAnimCaptionChromium(int scene) => scene switch
-    {
-        0 => T(
-            "Sağ üstten Geliştirici modu anahtarını açın",
-            "Toggle Developer mode on in the Extensions page",
-            "在扩展页面右上角开启“开发人员模式”开关",
-            "Activa el Modo de desarrollador en Extensiones",
-            "Включите Режим разработчика на странице расширений",
-            "Entwicklermodus oben rechts einschalten",
-            "Activez le Mode développeur en haut à droite",
-            "拡張機能ページでデベロッパーモードをオンにします",
-            "확장 프로그램 페이지에서 개발자 모드를 켭니다",
-            "Ative o Modo do desenvolvedor na página de Extensões",
-            "Attiva la Modalità sviluppatore nella pagina Estensioni",
-            "Włącz Tryb dewelopera na stronie Rozszerzenia",
-            "Ota Kehittäjätila käyttöön Laajennukset-sivulla"),
-        1 => T(
-            "Paketlenmemiş yükle butonuna tıklayıp seçiciyi açın",
-            "Click Load unpacked to open the folder picker",
-            "点击“加载已解压的扩展”打开文件夹选择窗",
-            "Pulsa Cargar descomprimida para abrir el selector",
-            "Нажмите «Загрузить распакованное»",
-            "Auf Entpackte Erweiterung laden klicken",
-            "Cliquez sur Charger non empaquetée",
-            "「パッケージ化されていない拡張機能を読み込む」をクリック",
-            "압축해제된 확장 프로그램 로드를 클릭합니다",
-            "Clique em Carregar sem compactação para escolher a pasta",
-            "Fai clic su Carica non pacchettizzata",
-            "Kliknij Załaduj rozpakowane, aby wybrać folder",
-            "Napsauta Lataa pakkaamaton avataksesi valitsimen"),
-        _ => T(
-            "Ctrl+V ile yolu yapıştırıp Klasör Seç'e basın — Bağlandı!",
-            "Paste the path (Ctrl+V) and press Select Folder — Connected!",
-            "按 Ctrl+V 粘贴路径并确认选择文件夹 — 连接成功！",
-            "Pega la ruta (Ctrl+V) y confirma — ¡Conectado!",
-            "Вставьте путь (Ctrl+V) и подтвердите — Подключено!",
-            "Pfad einfügen (Strg+V) und bestätigen — Verbunden!",
-            "Collez le chemin (Ctrl+V) et validez — Connecté !",
-            "Ctrl+V で貼り付けてフォルダー選択 — 接続完了！",
-            "Ctrl+V로 경로를 붙여넣고 폴더 선택 클릭 — 연결 완료!",
-            "Cole o caminho (Ctrl+V) e clique em Selecionar — Conectado!",
-            "Incolla il percorso (Ctrl+V) e conferma — Connesso!",
-            "Wklej ścieżkę (Ctrl+V) i zatwierdź — Połączono!",
-            "Liitä polku (Ctrl+V) ja valitse kansio — Yhdistetty!")
-    };
-
-    public static string GuideAnimCaptionFirefox(int scene) => scene switch
-    {
-        0 => T(
-            "Geçici Eklenti Yükle... butonuna tıklayın",
-            "Click Load Temporary Add-on... on about:debugging",
-            "在 about:debugging 页面点击“临时载入附加组件...”",
-            "Pulsa Cargar complemento temporal... en about:debugging",
-            "Нажмите «Загрузить временное дополнение...»",
-            "Klicken Sie auf Temporäres Add-on laden...",
-            "Cliquez sur Charger un module temporaire...",
-            "about:debugging で一時的なアドオンを読み込むをクリック",
-            "about:debugging에서 임시 부가 기능 로드를 클릭합니다",
-            "Clique em Carregar extensão temporária...",
-            "Fai clic su Carica componente temporaneo...",
-            "Kliknij Wczytaj tymczasowy dodatek...",
-            "Napsauta Lataa väliaikainen lisäosa..."),
-        1 => T(
-            "Ctrl+V (manifest.json) yapıştırıp Aç'a tıklayın",
-            "Paste manifest.json path (Ctrl+V) and click Open",
-            "按 Ctrl+V 粘贴 manifest.json 路径并点击“打开”",
-            "Pega la ruta manifest.json (Ctrl+V) y pulsa Abrir",
-            "Вставьте путь manifest.json (Ctrl+V) и нажмите Открыть",
-            "Pfad manifest.json einfügen (Strg+V) und Öffnen klicken",
-            "Collez manifest.json (Ctrl+V) puis cliquez sur Ouvrir",
-            "manifest.json パスを Ctrl+V で貼り付け「開く」をクリック",
-            "manifest.json 경로(Ctrl+V)를 붙여넣고 열기를 클릭합니다",
-            "Cole o caminho manifest.json (Ctrl+V) e clique em Abrir",
-            "Incolla manifest.json (Ctrl+V) e fai clic su Apri",
-            "Wklej manifest.json (Ctrl+V) i kliknij Otwórz",
-            "Liitä manifest.json (Ctrl+V) ja napsauta Avaa"),
-        _ => T(
-            "Eklenti Çalışıyor olarak başlar ve köprü hemen bağlanır!",
-            "Extension starts Running and bridges live tabs automatically!",
-            "扩展开始运行后，Cueway 自动连上全部标签页！",
-            "¡La extensión arranca y conecta todas las pestañas!",
-            "Расширение запущено — мост сразу подключается!",
-            "Add-on läuft und verbindet alle Tabs automatisch!",
-            "L'extension est lancée et connecte vos onglets !",
-            "アドオンが実行中になり、全タブが自動接続されます！",
-            "확장 프로그램이 실행 중이 되면 모든 탭이 자동 연결됩니다!",
-            "A extensão inicia e conecta todas as suas abas na hora!",
-            "L'estensione si avvia e collega le tue schede!",
-            "Dodatek uruchamia się i automatycznie łączy karty!",
-            "Laajennus käynnistyy ja yhdistää välilehdet heti!")
-    };
-
-    public static string GuideBtnOpenAndCopy => T("Sayfayı Aç ve Yolu Kopyala", "Open Page & Copy Path", "打开页面并复制路径", "Abrir y copiar ruta", "Открыть и скопировать", "Seite öffnen & kopieren", "Ouvrir & copier chemin", "ページを開いてコピー", "페이지 열기 및 복사", "Abrir e Copiar", "Apri e copia", "Otwórz i kopiuj", "Avaa ja kopioi");
-    public static string GuideBtnCopyPath => T("Yolu Kopyala", "Copy Path", "复制路径", "Copiar ruta", "Копировать путь", "Pfad kopieren", "Copier chemin", "パスをコピー", "경로 복사", "Copiar Caminho", "Copia percorso", "Kopiuj ścieżkę", "Kopioi polku");
-    public static string GuideBtnClose => T("Kapat", "Close", "关闭", "Cerrar", "Закрыть", "Schließen", "Fermer", "閉じる", "닫기", "Fechar", "Chiudi", "Zamknij", "Sulje");
-    public static string MsgPathCopied => T("Kurulum yolu panoya kopyalandı (Ctrl+V ile yapıştırabilirsiniz).", "Path copied to clipboard (press Ctrl+V to paste).", "路径已复制到剪贴板（可直接按 Ctrl+V 粘贴）。", "Ruta copiada al portapapeles (Ctrl+V).", "Путь скопирован в буфер (Ctrl+V).", "Pfad in die Zwischenablage kopiert (Strg+V).", "Chemin copié (Ctrl+V pour coller).", "パスをクリップボードにコピーしました (Ctrl+V で貼り付け)。", "설치 경로가 클립보드에 복사되었습니다 (Ctrl+V로 붙여넣기).", "Caminho copiado para a área de transferência (Ctrl+V).", "Percorso copiato negli appunti (Ctrl+V).", "Ścieżka skopiowana do schowka (Ctrl+V).", "Polku kopioitu leikepöydälle (liitä Ctrl+V:llä).");
 
     // Engine & OSD Messages
     public static string OsdHeadphoneTitle => T("Kulaklık Koruması", "Headphone Guard", "耳机断开保护", "Protección de auriculares", "Защита наушников", "Kopfhörer-Schutz", "Protection casque", "ヘッドホン保護", "헤드폰 보호", "Proteção de Fone", "Protezione cuffie", "Ochrona słuchawek", "Kuulokesuoja");

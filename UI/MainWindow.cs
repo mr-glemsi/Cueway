@@ -69,7 +69,6 @@ internal sealed unsafe class MainWindow : IDisposable
     private readonly BrowserBridgeServer _bridgeServer;
     private readonly AppUpdateService _updateService;
     private readonly D2DRenderer _d2d = new();
-    private ExtensionGuideWindow? _guideWindow;
     private ThemeEditorWindow? _themeEditorWindow;
 
     private readonly object _dispatchLock = new();
@@ -712,7 +711,6 @@ internal sealed unsafe class MainWindow : IDisposable
         _prioTargetY.Clear();
         CloseOpenDropdown();
         _themeEditorWindow?.CloseAndRevert();
-        _guideWindow?.HideDialog();
         _hoverId = null;
         _pressedHitId = null;
         _hoverIsHand = false;
@@ -1132,7 +1130,6 @@ internal sealed unsafe class MainWindow : IDisposable
                     _iconRenderer.InvalidateThemeDependentIcons();
                     _d2d.ClearIconCache();
                     _iconRenderer.FlushRetiredIcons();
-                    _guideWindow?.RefreshLocalizationAndTheme();
                     _themeEditorWindow?.RefreshLocalizationAndTheme();
                 }
             }
@@ -1140,7 +1137,6 @@ internal sealed unsafe class MainWindow : IDisposable
             {
                 _d2d.ClearTextFormatCache();
                 Win32.SetWindowTextW(_hwnd, Strings.WindowTitle);
-                _guideWindow?.RefreshLocalizationAndTheme();
                 _themeEditorWindow?.RefreshLocalizationAndTheme();
                 _engine.Reevaluate();
             }
@@ -4534,7 +4530,6 @@ internal sealed unsafe class MainWindow : IDisposable
         if (_disposed || _hwnd == 0)
             return;
         ApplyDwmTheme();
-        _guideWindow?.RefreshLocalizationAndTheme();
         RequestRepaint();
     }
 
@@ -5019,11 +5014,8 @@ internal sealed unsafe class MainWindow : IDisposable
         int gap = S(8);
         int btnY = y + S(60);
         int btnH = S(32);
-        int folderW = S(104);
-        int remW = w - pad * 2 - folderW - gap * 3;
-        int mainBtnW = Math.Max(S(110), remW / 3);
-        int folderX = x + pad + (mainBtnW + gap) * 3;
-        int actualFolderW = Math.Max(folderW, (x + w - pad) - folderX);
+        int mainBtnW = (w - pad * 2 - gap * 2) / 3;
+        int lastBtnW = (x + w - pad) - (x + pad + (mainBtnW + gap) * 2);
 
         if (y + rowH > headerH)
         {
@@ -5051,7 +5043,15 @@ internal sealed unsafe class MainWindow : IDisposable
                     onClick);
             }
 
-            DrawBridgeBrowserButton("btn_ext_edge", Strings.BtnInstallEdge, x + pad, mainBtnW,
+            DrawBridgeBrowserButton("btn_ext_chromium", Strings.BtnInstallChromium, x + pad, mainBtnW,
+                chromiumConnected,
+                () =>
+                {
+                    var (ok, msg) = ExtensionSetupService.LaunchChromeStoreInstall();
+                    ShowStatusBanner(msg, isError: !ok);
+                });
+
+            DrawBridgeBrowserButton("btn_ext_edge", Strings.BtnInstallEdge, x + pad + mainBtnW + gap, mainBtnW,
                 edgeConnected,
                 () =>
                 {
@@ -5059,29 +5059,12 @@ internal sealed unsafe class MainWindow : IDisposable
                     ShowStatusBanner(msg, isError: !ok);
                 });
 
-            DrawBridgeBrowserButton("btn_ext_chromium", Strings.BtnInstallChromium, x + pad + mainBtnW + gap, mainBtnW,
-                chromiumConnected,
-                () =>
-                {
-                    _guideWindow ??= new ExtensionGuideWindow(_hwnd, _bridgeServer);
-                    _guideWindow.ShowFor(ExtensionGuideMode.Chromium);
-                });
-
-            DrawBridgeBrowserButton("btn_ext_firefox", Strings.BtnInstallFirefox, x + pad + (mainBtnW + gap) * 2, mainBtnW,
+            DrawBridgeBrowserButton("btn_ext_firefox", Strings.BtnInstallFirefox, x + pad + (mainBtnW + gap) * 2, lastBtnW,
                 firefoxConnected,
                 () =>
                 {
                     var (ok, msg) = ExtensionSetupService.LaunchFirefoxStoreInstall();
                     ShowStatusBanner(msg, isError: !ok);
-                });
-
-            DrawActionButton("btn_ext_folder", Strings.BtnOpenExtFolder,
-                folderX, btnY, actualFolderW, btnH,
-                Theme.BgControl, Theme.BgControlHover, Theme.TextPrimary, Theme.BorderStrong,
-                () =>
-                {
-                    if (!ExtensionSetupService.OpenExtensionFolder())
-                        ShowStatusBanner(Strings.MsgBridgeFolderMissing, isError: true);
                 });
         }
 
@@ -5695,8 +5678,6 @@ internal sealed unsafe class MainWindow : IDisposable
         _bridgeServer.SessionsChanged -= OnBridgeStatusChanged;
         _updateService.StateChanged -= OnUpdateStateChanged;
         _iconRenderer.IconsUpdated -= OnIconsUpdated;
-        _guideWindow?.Dispose();
-        _guideWindow = null;
         _themeEditorWindow?.Dispose();
         _themeEditorWindow = null;
 
