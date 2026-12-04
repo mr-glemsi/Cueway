@@ -7,22 +7,14 @@
 Lightweight native media & audio controller for Windows — priority media key routing, per-tab volume control, and instant tray controls.
 
 <p>
-  <a href="https://github.com/mr-glemsi/Cueway/releases/latest">
-    <img src="https://img.shields.io/github/v/release/mr-glemsi/Cueway?style=flat-square&label=Download&color=2563EB" alt="Latest Release" />
-  </a>
-  <a href="https://apps.microsoft.com/detail/9P6C20S6SF2Z">
-    <img src="https://img.shields.io/badge/Microsoft%20Store-Available-0067B8?style=flat-square" alt="Microsoft Store" />
-  </a>
-  <a href="https://microsoftedge.microsoft.com/addons/detail/cueway-companion/cebckhofejojabmcfeinkdclglibafmk">
-    <img src="https://img.shields.io/badge/Edge%20Add--ons-Available-0078D7?style=flat-square" alt="Edge Add-ons" />
-  </a>
-  <a href="https://addons.mozilla.org/firefox/addon/cueway-companion/">
-    <img src="https://img.shields.io/badge/Firefox%20Add--ons-Available-FF7139?style=flat-square" alt="Firefox Add-ons" />
-  </a>
+  <a href="https://github.com/mr-glemsi/Cueway/releases/latest"><img src="https://img.shields.io/github/v/release/mr-glemsi/Cueway?style=flat-square&label=Download&color=2563EB" alt="Latest Release" /></a>
+  <a href="https://apps.microsoft.com/detail/9P6C20S6SF2Z"><img src="https://img.shields.io/badge/Microsoft%20Store-Available-0067B8?style=flat-square" alt="Microsoft Store" /></a>
   <img src="https://img.shields.io/badge/Platform-Windows-111827?style=flat-square" alt="Windows" />
-  <a href="LICENSE">
-    <img src="https://img.shields.io/badge/License-MIT-374151?style=flat-square" alt="MIT License" />
-  </a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-374151?style=flat-square" alt="MIT License" /></a>
+  <br />
+  <a href="https://chromewebstore.google.com/detail/cueway-companion/bhhfgcpibjhakikpbceelhadjflpofni"><img src="https://img.shields.io/badge/Chrome%20Web%20Store-Available-4285F4?style=flat-square" alt="Chrome Web Store" /></a>
+  <a href="https://microsoftedge.microsoft.com/addons/detail/cueway-companion/cebckhofejojabmcfeinkdclglibafmk"><img src="https://img.shields.io/badge/Edge%20Add--ons-Available-0078D7?style=flat-square" alt="Edge Add-ons" /></a>
+  <a href="https://addons.mozilla.org/firefox/addon/cueway-companion/"><img src="https://img.shields.io/badge/Firefox%20Add--ons-Available-FF7139?style=flat-square" alt="Firefox Add-ons" /></a>
 </p>
 
 <br />
@@ -37,9 +29,7 @@ Cueway routes hardware media keys to the highest-priority active player on your 
 
 Download from [Releases](https://github.com/mr-glemsi/Cueway/releases/latest).
 
-<a href="https://apps.microsoft.com/detail/9P6C20S6SF2Z">
-  <img src="https://get.microsoft.com/images/en-us%20dark.svg" alt="Download from the Microsoft Store" width="200" />
-</a>
+<a href="https://apps.microsoft.com/detail/9P6C20S6SF2Z"><img src="https://get.microsoft.com/images/en-us%20dark.svg" alt="Download from the Microsoft Store" width="200" /></a>
 
 Or with WinGet:
 
@@ -55,12 +45,12 @@ winget install 9P6C20S6SF2Z
 - Manual target lock, solo mode, and fullscreen game guard
 
 **Tray & Smart Audio**
-- Compact tray quick-control flyout with per-session playback controls, volume sliders, and an instant audio output switcher (headphones ↔ speakers)
+- Compact tray quick-control flyout with per-session playback controls, Quick Priority ordering, volume sliders, and an instant audio output switcher (headphones ↔ speakers)
 - Per-site volume memory for browser tabs so noisy websites stay at your preferred level
 - Smart audio ducking for new media and active voice calls / microphone sessions, plus a 10-second fade-out sleep timer
 
 **Native & Customizable**
-- Fast Native AOT Windows build with low idle footprint and an in-app auto-updater
+- Fast Native AOT Windows build with low idle footprint and native in-app updates for both GitHub and Microsoft Store editions
 - Optional global hotkeys (playback, target volume, mute, output device cycle, per-app priority) and a one-click ignore list
 - Custom Theme Studio and 13 interface languages
 
@@ -86,10 +76,10 @@ winget install 9P6C20S6SF2Z
 
 ## Browser Extensions
 
-The companion extensions talk to the desktop app over a local loopback WebSocket (`127.0.0.1:47621`) and make no external network requests.
+The companion extensions talk to the desktop app over a local loopback WebSocket (`127.0.0.1:47621`) and make no external network requests. You can install them in one click from your browser's official store (or directly from Cueway Settings):
 
+- **Chrome / Brave / Opera / Vivaldi:** [Cueway Companion on Chrome Web Store](https://chromewebstore.google.com/detail/cueway-companion/bhhfgcpibjhakikpbceelhadjflpofni)
 - **Microsoft Edge:** [Cueway Companion on Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/cueway-companion/cebckhofejojabmcfeinkdclglibafmk)
-- **Chromium (Chrome, Brave, Opera):** `BrowserExtension/Chromium` (Manifest V3)
 - **Firefox / Zen:** [Cueway Companion on Firefox Add-ons](https://addons.mozilla.org/firefox/addon/cueway-companion/)
 
 ## Building from Source

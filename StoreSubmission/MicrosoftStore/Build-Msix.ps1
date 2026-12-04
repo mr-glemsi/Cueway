@@ -69,10 +69,6 @@ if (Test-Path $stagingDir) { Remove-Item $stagingDir -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $stagingDir | Out-Null
 
 Copy-Item $exePath (Join-Path $stagingDir "Cueway.exe")
-$extSrc = Join-Path $publishDir "BrowserExtension"
-if (Test-Path $extSrc) {
-    Copy-Item $extSrc (Join-Path $stagingDir "BrowserExtension") -Recurse
-}
 $schedSrc = Join-Path $repoRoot "Register-TaskScheduler.ps1"
 if (Test-Path $schedSrc) {
     Copy-Item $schedSrc (Join-Path $stagingDir "Register-TaskScheduler.ps1")
