@@ -60,6 +60,12 @@ $makeappx = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse 
     Select-Object -Last 1 -ExpandProperty FullName
 if (-not $makeappx) { throw "Windows SDK x64 makeappx.exe not found." }
 
+$makepri = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter "makepri.exe" -ErrorAction SilentlyContinue |
+    Where-Object { $_.FullName -match "\\x64\\makepri\.exe$" } |
+    Sort-Object FullName |
+    Select-Object -Last 1 -ExpandProperty FullName
+if (-not $makepri) { throw "Windows SDK x64 makepri.exe not found." }
+
 if (-not (Test-Path (Join-Path $msixAssetsDir "StoreLogo.png"))) {
     & (Join-Path $scriptDir "Generate-StoreAssets.ps1")
 }
@@ -88,6 +94,17 @@ $manifestXml = $manifestXml.Replace("{{PUBLISHER_DISPLAY_NAME}}", (& $escape $ef
 $manifestXml = $manifestXml.Replace("{{APP_DISPLAY_NAME}}", (& $escape $effAppDisplay))
 $manifestXml = $manifestXml.Replace("{{VERSION}}", $msixVersion)
 [System.IO.File]::WriteAllText((Join-Path $stagingDir "AppxManifest.xml"), $manifestXml, [System.Text.UTF8Encoding]::new($false))
+
+$priConfig = Join-Path $repoRoot "obj\MsixPriConfig.xml"
+if (Test-Path $priConfig) { Remove-Item $priConfig -Force }
+& $makepri createconfig /cf $priConfig /dq en-US /pv 10.0.0 /o
+if ($LASTEXITCODE -ne 0) { throw "makepri createconfig failed ($LASTEXITCODE)" }
+$priXml = Get-Content $priConfig -Raw -Encoding UTF8
+$priXml = [regex]::Replace($priXml, '(?s)<packaging>.*?</packaging>', '')
+[System.IO.File]::WriteAllText($priConfig, $priXml, [System.Text.UTF8Encoding]::new($false))
+& $makepri new /pr $stagingDir /cf $priConfig /mn (Join-Path $stagingDir "AppxManifest.xml") /of (Join-Path $stagingDir "resources.pri") /o
+if ($LASTEXITCODE -ne 0) { throw "makepri new failed ($LASTEXITCODE)" }
+Remove-Item $priConfig -Force -ErrorAction SilentlyContinue
 
 if ([string]::IsNullOrWhiteSpace($OutputDir)) {
     $OutputDir = Join-Path $repoRoot "SetupOutput"

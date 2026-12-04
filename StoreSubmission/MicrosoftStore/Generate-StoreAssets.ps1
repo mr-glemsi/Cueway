@@ -119,11 +119,24 @@ try {
     Save-CenteredPng (Join-Path $msixAssetsDir "StoreLogo.png") 50 50 -PaddingRatio 0.04
     Save-CenteredPng (Join-Path $msixAssetsDir "StoreLogo.scale-200.png") 100 100 -PaddingRatio 0.04
 
-    Save-CenteredPng (Join-Path $msixAssetsDir "Square44x44Logo.png") 44 44 -PaddingRatio 0.04
-    Save-CenteredPng (Join-Path $msixAssetsDir "Square44x44Logo.scale-200.png") 88 88 -PaddingRatio 0.04
-    Save-CenteredPng (Join-Path $msixAssetsDir "Square44x44Logo.targetsize-24_altform-unplated.png") 24 24 -PaddingRatio 0.04
-    Save-CenteredPng (Join-Path $msixAssetsDir "Square44x44Logo.targetsize-48_altform-unplated.png") 48 48 -PaddingRatio 0.04
-    Save-CenteredPng (Join-Path $msixAssetsDir "Square44x44Logo.targetsize-256_altform-unplated.png") 256 256 -PaddingRatio 0.04
+    Save-CenteredPng (Join-Path $msixAssetsDir "Square44x44Logo.png") 44 44 -PaddingRatio 0.02
+    Save-CenteredPng (Join-Path $msixAssetsDir "Square44x44Logo.scale-100.png") 44 44 -PaddingRatio 0.02
+    Save-CenteredPng (Join-Path $msixAssetsDir "Square44x44Logo.scale-125.png") 55 55 -PaddingRatio 0.02
+    Save-CenteredPng (Join-Path $msixAssetsDir "Square44x44Logo.scale-150.png") 66 66 -PaddingRatio 0.02
+    Save-CenteredPng (Join-Path $msixAssetsDir "Square44x44Logo.scale-200.png") 88 88 -PaddingRatio 0.02
+    Save-CenteredPng (Join-Path $msixAssetsDir "Square44x44Logo.scale-400.png") 176 176 -PaddingRatio 0.02
+
+    Save-CenteredPng (Join-Path $msixAssetsDir "Square44x44Logo.targetsize-16_altform-unplated.png") 16 16 -PaddingRatio 0.0
+    Save-CenteredPng (Join-Path $msixAssetsDir "Square44x44Logo.targetsize-24_altform-unplated.png") 24 24 -PaddingRatio 0.0
+    Save-CenteredPng (Join-Path $msixAssetsDir "Square44x44Logo.targetsize-32_altform-unplated.png") 32 32 -PaddingRatio 0.0
+    Save-CenteredPng (Join-Path $msixAssetsDir "Square44x44Logo.targetsize-48_altform-unplated.png") 48 48 -PaddingRatio 0.0
+    Save-CenteredPng (Join-Path $msixAssetsDir "Square44x44Logo.targetsize-256_altform-unplated.png") 256 256 -PaddingRatio 0.0
+
+    Save-CenteredPng (Join-Path $msixAssetsDir "Square44x44Logo.targetsize-16_altform-lightunplated.png") 16 16 -PaddingRatio 0.0
+    Save-CenteredPng (Join-Path $msixAssetsDir "Square44x44Logo.targetsize-24_altform-lightunplated.png") 24 24 -PaddingRatio 0.0
+    Save-CenteredPng (Join-Path $msixAssetsDir "Square44x44Logo.targetsize-32_altform-lightunplated.png") 32 32 -PaddingRatio 0.0
+    Save-CenteredPng (Join-Path $msixAssetsDir "Square44x44Logo.targetsize-48_altform-lightunplated.png") 48 48 -PaddingRatio 0.0
+    Save-CenteredPng (Join-Path $msixAssetsDir "Square44x44Logo.targetsize-256_altform-lightunplated.png") 256 256 -PaddingRatio 0.0
 
     Save-CenteredPng (Join-Path $msixAssetsDir "Square150x150Logo.png") 150 150 -PaddingRatio 0.14
     Save-CenteredPng (Join-Path $msixAssetsDir "Square150x150Logo.scale-200.png") 300 300 -PaddingRatio 0.14
@@ -144,7 +157,6 @@ try {
     Save-FramedScreenshot (Join-Path $repoRoot "Assets\preview.png") (Join-Path $listingAssetsDir "Screenshot-1-Control-1920x1080.png")
     Save-FramedScreenshot (Join-Path $repoRoot "Assets\preview-apps.png") (Join-Path $listingAssetsDir "Screenshot-2-Apps-1920x1080.png")
     Save-FramedScreenshot (Join-Path $repoRoot "Assets\preview-themes.png") (Join-Path $listingAssetsDir "Screenshot-3-Themes-1920x1080.png")
-    Save-FramedScreenshot (Join-Path $repoRoot "Assets\preview-settings.png") (Join-Path $listingAssetsDir "Screenshot-4-Settings-1920x1080.png")
 
     Write-Host "Generated MSIX and Microsoft Store listing assets successfully."
 }
