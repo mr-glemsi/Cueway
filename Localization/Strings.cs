@@ -263,6 +263,8 @@ internal static class Strings
 
     public static string SecPriorityList => T("UYGULAMA ÖNCELİK SIRASI", "APPLICATION PRIORITY ORDER", "应用优先级顺序", "ORDEN DE PRIORIDAD", "ПОРЯДОК ПРИОРИТЕТА", "PRIORITÄTSREIHENFOLGE", "ORDRE DE PRIORITÉ", "アプリの優先順位", "앱 우선순위", "ORDEM DE PRIORIDADE", "ORDINE DI PRIORITÀ", "KOLEJNOŚĆ PRIORYTETÓW", "SOVELLUSTEN PRIORITEETTI");
     public static string BtnResetHistory => T("Geçmişi Sıfırla", "Reset History", "重置历史", "Reiniciar historial", "Сбросить список", "Verlauf zurücksetzen", "Réinitialiser", "履歴をリセット", "기록 초기화", "Limpar Histórico", "Azzera cronologia", "Wyczyść historię", "Tyhjennä historia");
+    public static string BtnShowAppInfo => T("Bilgi göster", "Show info", "显示信息", "Ver info", "Инфо", "Info anzeigen", "Afficher info", "情報を表示", "정보 보기", "Mostrar info", "Mostra info", "Pokaż info", "Näytä tiedot");
+    public static string BtnHideAppInfo => T("Gizle", "Hide", "隐藏", "Ocultar", "Скрыть", "Ausblenden", "Masquer", "隠す", "숨기기", "Ocultar", "Nascondi", "Ukryj", "Piilota");
     public static string EmptyPriorityTitle => T(
         "Henüz kayıtlı uygulama yok",
         "No applications recorded yet",
