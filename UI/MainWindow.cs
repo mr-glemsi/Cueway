@@ -149,6 +149,7 @@ internal sealed unsafe class MainWindow : IDisposable
     private RouterStateSnapshot _snapshot;
     private AppSettings _settings;
     private List<DiscoveredApp> _priorityApps;
+    private readonly HashSet<string> _expandedAppInfoKeys = new(StringComparer.OrdinalIgnoreCase);
     private UpdateSnapshot _updateSnapshot;
 
     private string? _highlightPrioAppKey;
@@ -3257,7 +3258,11 @@ internal sealed unsafe class MainWindow : IDisposable
         {
             DrawActionButton("btn_clear_hist", Strings.BtnResetHistory, x + w - clearW, y - S(2), clearW, S(26),
                 Theme.BgCard, Theme.RedSoft, Theme.Red, Theme.BorderSubtle,
-                () => _stateStore.ClearPriorityHistory(), ptSize: 11);
+                () =>
+                {
+                    _expandedAppInfoKeys.Clear();
+                    _stateStore.ClearPriorityHistory();
+                }, ptSize: 11);
         }
         y += S(28);
 
@@ -3441,15 +3446,101 @@ internal sealed unsafe class MainWindow : IDisposable
         int titleMeasured = _d2d.MeasureTextWidth(app.DisplayName, 13, Win32.FW_SEMIBOLD, _dpi) + S(4);
         int nameDrawRight = Math.Clamp(textX + titleMeasured, textX, Math.Max(textX, textRight - nameReserve));
 
-        _d2d.DrawText(app.DisplayName, textX, drawYFloat + S(8), textRight - nameReserve, drawYFloat + S(28), 13, Win32.FW_SEMIBOLD, Theme.TextPrimary, _dpi);
+        _d2d.DrawText(app.DisplayName, textX, drawYFloat + S(7), textRight - nameReserve, drawYFloat + S(27), 13, Win32.FW_SEMIBOLD, Theme.TextPrimary, _dpi);
         if (isWeb && nameDrawRight + globeSz + S(2) <= textRight)
-            _d2d.DrawGlobeGlyph(nameDrawRight + S(3), drawYFloat + S(12), globeSz, Theme.TextMuted, _dpi);
+            _d2d.DrawGlobeGlyph(nameDrawRight + S(3), drawYFloat + S(11), globeSz, Theme.TextMuted, _dpi);
 
         string? browserKey = BrowserSiteScanner.ExtractBrowserKeyFromAppKey(app.AppKey);
-        string exeSub = string.IsNullOrWhiteSpace(app.ExePath) ? app.AppKey : app.ExePath;
-        if (!string.IsNullOrEmpty(browserKey))
-            exeSub = $"{ProcessResolver.FormatDisplayName(browserKey, app.ExePath)} • {exeSub}";
-        _d2d.DrawText(exeSub, textX, drawYFloat + S(27), textRight, drawYFloat + S(46), 11, Win32.FW_NORMAL, Theme.TextMuted, _dpi);
+        bool isInfoExpanded = _expandedAppInfoKeys.Contains(app.AppKey);
+        string infoId = $"prio_info_{app.AppKey}";
+        float infoHovT = GetHoverT(infoId);
+        int infoPillH = S(18);
+        float infoPillY = drawYFloat + S(28);
+        int hitInfoPillY = hitY + S(28);
+        int infoGlyphSz = S(10);
+
+        if (!isInfoExpanded)
+        {
+            int pillX = textX;
+            string infoLabel = Strings.BtnShowAppInfo;
+            int infoLabelW = _d2d.MeasureTextWidth(infoLabel, 10, Win32.FW_SEMIBOLD, _dpi);
+            int infoPillW = S(6) + infoGlyphSz + S(4) + infoLabelW + S(7);
+
+            if (!string.IsNullOrEmpty(browserKey))
+            {
+                string browserName = ProcessResolver.FormatDisplayName(browserKey, app.ExePath);
+                int maxBrowserW = Math.Max(0, textRight - textX - infoPillW - S(8));
+                int browserW = Math.Min(_d2d.MeasureTextWidth(browserName, 11, Win32.FW_NORMAL, _dpi) + S(2), maxBrowserW);
+                if (browserW > S(24))
+                {
+                    _d2d.DrawText(browserName, textX, drawYFloat + S(27), textX + browserW, drawYFloat + S(46), 11, Win32.FW_NORMAL, Theme.TextMuted, _dpi);
+                    pillX = textX + browserW + S(8);
+                }
+            }
+
+            if (pillX + infoPillW <= textRight)
+            {
+                uint infoPillBg = Theme.BlendRgb(Theme.BgControl, Theme.BgControlHover, infoHovT);
+                uint pillBorder = Theme.BlendRgb(Theme.BorderSubtle, Theme.BorderStrong, infoHovT);
+                uint infoFg = Theme.BlendRgb(Theme.TextMuted, Theme.TextPrimary, infoHovT);
+                _d2d.FillAndStrokeRoundedRect(pillX, infoPillY, infoPillW, infoPillH, SF(5),
+                    infoPillBg, 0.45f + 0.55f * infoHovT,
+                    pillBorder, 0.60f + 0.40f * infoHovT, 1f);
+                _d2d.DrawInfoGlyph(pillX + S(6), infoPillY + (infoPillH - infoGlyphSz) * 0.5f, infoGlyphSz, infoFg, _dpi);
+                _d2d.DrawText(infoLabel, pillX + S(6) + infoGlyphSz + S(4), infoPillY, pillX + infoPillW - S(4), infoPillY + infoPillH,
+                    10, Win32.FW_SEMIBOLD, infoFg, _dpi);
+
+                if (hitY + rowH > headerH)
+                {
+                    string capturedKey = app.AppKey;
+                    _hitRegions.Add(new HitRegion(
+                        new Win32.RECT { Left = pillX, Top = hitInfoPillY - S(2), Right = pillX + infoPillW, Bottom = hitInfoPillY + infoPillH + S(2) },
+                        infoId,
+                        () =>
+                        {
+                            _expandedAppInfoKeys.Add(capturedKey);
+                            RequestRepaint();
+                        }));
+                }
+            }
+        }
+        else
+        {
+            string hideLabel = Strings.BtnHideAppInfo;
+            int infoLabelW = _d2d.MeasureTextWidth(hideLabel, 10, Win32.FW_SEMIBOLD, _dpi);
+            int infoPillW = S(6) + infoGlyphSz + S(4) + infoLabelW + S(7);
+
+            if (textX + infoPillW <= textRight)
+            {
+                uint infoPillBg = Theme.BlendRgb(Theme.AccentSoft, Theme.Accent, infoHovT * 0.20f);
+                _d2d.FillAndStrokeRoundedRect(textX, infoPillY, infoPillW, infoPillH, SF(5),
+                    infoPillBg, 0.85f + 0.15f * infoHovT,
+                    Theme.Accent, 0.45f + 0.45f * infoHovT, 1f);
+                _d2d.DrawInfoGlyph(textX + S(6), infoPillY + (infoPillH - infoGlyphSz) * 0.5f, infoGlyphSz, Theme.Accent, _dpi);
+                _d2d.DrawText(hideLabel, textX + S(6) + infoGlyphSz + S(4), infoPillY, textX + infoPillW - S(4), infoPillY + infoPillH,
+                    10, Win32.FW_SEMIBOLD, Theme.Accent, _dpi);
+
+                if (hitY + rowH > headerH)
+                {
+                    string capturedKey = app.AppKey;
+                    _hitRegions.Add(new HitRegion(
+                        new Win32.RECT { Left = textX, Top = hitInfoPillY - S(2), Right = textX + infoPillW, Bottom = hitInfoPillY + infoPillH + S(2) },
+                        infoId,
+                        () =>
+                        {
+                            _expandedAppInfoKeys.Remove(capturedKey);
+                            RequestRepaint();
+                        }));
+                }
+
+                int pathX = textX + infoPillW + S(8);
+                if (pathX < textRight - S(20))
+                {
+                    string exeSub = string.IsNullOrWhiteSpace(app.ExePath) ? app.AppKey : app.ExePath;
+                    _d2d.DrawText(exeSub, pathX, drawYFloat + S(27), textRight, drawYFloat + S(46), 11, Win32.FW_NORMAL, Theme.TextSecondary, _dpi);
+                }
+            }
+        }
 
         if (hitY + rowH > headerH)
         {
@@ -3493,7 +3584,11 @@ internal sealed unsafe class MainWindow : IDisposable
                     }
                 }, danger: true, hitY: hitBtnY);
             DrawIconButton($"prio_rm_{app.AppKey}", SmallButtonGlyph.Close, delX, btnY, btnSz, true,
-                () => _stateStore.RemovePriorityApp(app.AppKey), danger: true, hitY: hitBtnY);
+                () =>
+                {
+                    _expandedAppInfoKeys.Remove(app.AppKey);
+                    _stateStore.RemovePriorityApp(app.AppKey);
+                }, danger: true, hitY: hitBtnY);
         }
 
         if (didTransform)

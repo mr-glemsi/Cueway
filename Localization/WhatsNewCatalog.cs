@@ -20,7 +20,7 @@ internal sealed record WhatsNewRelease(
 
 internal static class WhatsNewCatalog
 {
-    public const string CatalogVersion = "1.6.5";
+    public const string CatalogVersion = "1.6.6";
     private const int MaxDisplayItems = 8;
 
     public static WhatsNewRelease? ParseFromGitHubMarkdown(string version, string markdownBody, string? htmlUrl = null)
@@ -78,51 +78,35 @@ internal static class WhatsNewCatalog
                 new WhatsNewItem(
                     WhatsNewCategory.Added,
                     Strings.Tr(
-                        "Chrome, Brave, Opera ve Vivaldi için Ayarlar içinden tek tıkla Chrome Web Store kurulumu eklendi.",
-                        "Added one-click Chrome Web Store installation for Chrome, Brave, Opera, and Vivaldi right inside Settings.",
-                        "在设置中为 Chrome、Brave、Opera 和 Vivaldi 新增了一键跳转 Chrome 应用商店安装功能。",
-                        "Se añadió la instalación en un clic desde Chrome Web Store para Chrome, Brave, Opera y Vivaldi en Ajustes.",
-                        "В настройки добавлена установка в один клик из Chrome Web Store для Chrome, Brave, Opera и Vivaldi.",
-                        "Ein-Klick-Installation aus dem Chrome Web Store für Chrome, Brave, Opera und Vivaldi direkt in den Einstellungen hinzugefügt.",
-                        "Ajout de l'installation en un clic depuis le Chrome Web Store pour Chrome, Brave, Opera et Vivaldi dans les Paramètres.",
-                        "設定画面から Chrome、Brave、Opera、Vivaldi 向けに Chrome ウェブストアのワンクリック導入を追加しました。",
-                        "설정에서 Chrome, Brave, Opera 및 Vivaldi용 Chrome 웹 스토어 원클릭 설치 기능을 추가했습니다.",
-                        "Adicionada instalação em um clique pela Chrome Web Store para Chrome, Brave, Opera e Vivaldi nas Configurações.",
-                        "Aggiunta l'installazione in un clic dal Chrome Web Store per Chrome, Brave, Opera e Vivaldi nelle Impostazioni.",
-                        "Dodano instalację jednym kliknięciem z Chrome Web Store dla Chrome, Brave, Opera i Vivaldi w Ustawieniach.",
-                        "Lisättiin yhden klikkauksen Chrome Web Store -asennus Chrome-, Brave-, Opera- ja Vivaldi-selaimille Asetuksiin.")),
+                        "Her uygulamanın altına istendiğinde tam dosya yolunu açıp gizleyen ufak Bilgi göster düğmesi eklendi.",
+                        "Added a compact Show info button under each app to reveal or hide its full file path on demand.",
+                        "在每个应用名称下方新增了紧凑的显示信息按钮，可按需展开或隐藏完整文件路径。",
+                        "Se añadió un botón compacto Ver info debajo de cada aplicación para mostrar u ocultar la ruta del archivo.",
+                        "Под каждым приложением добавлена компактная кнопка информации, позволяющая показать или скрыть путь к файлу.",
+                        "Unter jeder App wurde eine kompakte Info-Schaltfläche hinzugefügt, um den Dateipfad bei Bedarf ein- oder auszublenden.",
+                        "Ajout d'un bouton discret Afficher info sous chaque application pour afficher ou masquer le chemin du fichier.",
+                        "各アプリの下にコンパクトな情報表示ボタンを追加し、必要に応じてファイルパスを表示または非表示にできるようにしました。",
+                        "각 앱 아래에 파일 경로를 필요할 때만 펼치거나 숨길 수 있는 작은 정보 보기 버튼을 추가했습니다.",
+                        "Adicionado um botão compacto Mostrar info abaixo de cada app para exibir ou ocultar o caminho completo do arquivo.",
+                        "Aggiunto un pulsante compatto Mostra info sotto ogni app per mostrare o nascondere il percorso completo del file.",
+                        "Dodano mały przycisk Pokaż info pod każdą aplikacją, aby w razie potrzeby pokazać lub ukryć ścieżkę pliku.",
+                        "Kunkin sovelluksen alle lisättiin pieni Näytä tiedot -painike tiedostopolun näyttämiseen ja piilottamiseen.")),
                 new WhatsNewItem(
                     WhatsNewCategory.Improved,
                     Strings.Tr(
-                        "Ayarlar'daki Tarayıcı Eklentisi bölümü Chrome, Edge ve Firefox için üç doğrudan mağaza butonuna sadeleştirildi.",
-                        "Simplified the Browser Extension section in Settings into three direct store buttons for Chrome, Edge, and Firefox.",
-                        "将设置中的浏览器扩展区域简化为 Chrome、Edge 和 Firefox 三个直达商店按钮。",
-                        "Se simplificó la sección de extensión del navegador en Ajustes a tres botones directos de tienda para Chrome, Edge y Firefox.",
-                        "Раздел расширений браузера в настройках упрощён до трёх прямых кнопок магазинов для Chrome, Edge и Firefox.",
-                        "Der Bereich für Browser-Erweiterungen in den Einstellungen wurde auf drei direkte Store-Buttons für Chrome, Edge und Firefox vereinfacht.",
-                        "Simplification de la section Extension navigateur dans les Paramètres en trois boutons directs vers les boutiques Chrome, Edge et Firefox.",
-                        "設定のブラウザ拡張セクションを Chrome・Edge・Firefox 向けの 3 つの直接ストアボタンへ整理しました。",
-                        "설정의 브라우저 확장 프로그램 섹션을 Chrome, Edge, Firefox용 3개 스토어 바로가기 버튼으로 단순화했습니다.",
-                        "Simplificada a seção de Extensão de Navegador nas Configurações para três botões diretos das lojas Chrome, Edge e Firefox.",
-                        "Semplificata la sezione Estensione browser nelle Impostazioni in tre pulsanti diretti agli store di Chrome, Edge e Firefox.",
-                        "Uproszczono sekcję rozszerzeń przeglądarki w Ustawieniach do trzech bezpośrednich przycisków sklepów dla Chrome, Edge i Firefox.",
-                        "Selaimen laajennusosio Asetuksissa yksinkertaistettiin kolmeksi suoraksi kauppanapiksi Chrome-, Edge- ja Firefox-selaimille.")),
-                new WhatsNewItem(
-                    WhatsNewCategory.Improved,
-                    Strings.Tr(
-                        "Daha temiz ve hafif kurulum için eski manuel eklenti yükleme rehberi ve yerel paket dosyaları kaldırıldı.",
-                        "Removed the legacy manual extension sideloading guide and bundled extension files for a cleaner, smaller installation.",
-                        "移除了旧版手动扩展加载指南及本地捆绑扩展文件，使安装包更加精简干净。",
-                        "Se eliminó la guía manual heredada y los archivos locales de extensión para lograr una instalación más limpia y ligera.",
-                        "Устаревшее руководство по ручной установке и локальные файлы расширений удалены для более чистой и компактной сборки.",
-                        "Veraltete manuelle Installationsanleitung und lokal gebündelte Erweiterungsdateien für eine schlankere Installation entfernt.",
-                        "Suppression de l'ancien guide d'installation manuelle et des fichiers locaux pour une installation plus légère et plus propre.",
-                        "旧来の手動拡張導入ガイドとローカル同梱ファイルを削除し、より軽量でクリーンな構成にしました。",
-                        "더 깔끔하고 가벼운 설치를 위해 기존 수동 확장 설치 가이드와 번들 파일을 제거했습니다.",
-                        "Removido o guia manual legado de instalação e os arquivos locais para uma instalação mais limpa e menor.",
-                        "Rimossa la vecchia guida manuale e i file locali dell'estensione per un'installazione più pulita e leggera.",
-                        "Usunięto stary przewodnik ręcznej instalacji i lokalne pliki rozszerzeń, aby instalacja była lżejsza i czystsza.",
-                        "Vanha manuaalinen asennusopas ja paikalliset laajennustiedostot poistettiin puhtaamman ja kevyemmän asennuksen vuoksi."))
+                        "Daha sade bir görünüm için Uygulamalar öncelik listesindeki dosya yolları varsayılan olarak gizlendi.",
+                        "Hid executable file paths by default in the Apps priority list for a cleaner layout.",
+                        "为了界面更加简洁，默认隐藏了应用优先级列表中的可执行文件路径。",
+                        "Se ocultaron de forma predeterminada las rutas de los archivos en la lista de prioridad para un diseño más limpio.",
+                        "Пути к исполняемым файлам в списке приоритета приложений теперь скрыты по умолчанию для более чистого вида.",
+                        "Ausführbare Dateipfade werden in der App-Prioritätsliste für ein aufgeräumteres Layout standardmäßig ausgeblendet.",
+                        "Masquage par défaut des chemins d'accès dans la liste de priorité des applications pour une interface plus épurée.",
+                        "よりすっきりとした表示にするため、アプリ優先順位リストの実行ファイルパスをデフォルトで非表示にしました。",
+                        "더 깔끔한 화면 구성을 위해 앱 우선순위 목록에서 실행 파일 경로를 기본적으로 숨겼습니다.",
+                        "Os caminhos dos arquivos executáveis foram ocultados por padrão na lista de prioridade para um visual mais limpo.",
+                        "Nascosti per impostazione predefinita i percorsi dei file eseguibili nell'elenco priorità per un aspetto più pulito.",
+                        "Domyślnie ukryto ścieżki plików wykonywalnych na liście priorytetów aplikacji dla czystszego wyglądu.",
+                        "Sovellusten tärkeysjärjestyslistan tiedostopolut piilotettiin oletuksena selkeämmän ilmeen saavuttamiseksi."))
             ],
             $"https://github.com/mr-glemsi/Cueway/releases/tag/v{ver}",
             IsFromGitHub: false);

@@ -1027,6 +1027,21 @@ internal sealed unsafe class D2DRenderer : IDisposable
         }
     }
 
+    public void DrawInfoGlyph(float x, float y, float sz, uint rgb, uint dpi)
+    {
+        float pad = sz * 0.10f;
+        float left = x + pad;
+        float top = y + pad;
+        float d = MathF.Max(4f, sz - pad * 2f);
+        float midX = left + d * 0.5f;
+        float strokeW = MathF.Max(1.05f, Theme.ScaleF(1.1f, dpi));
+
+        StrokeCircle(left, top, d, rgb, strokeW);
+        float dotD = MathF.Max(1.3f, strokeW * 1.15f);
+        FillCircle(midX - dotD * 0.5f, top + d * 0.25f - dotD * 0.5f, dotD, rgb);
+        DrawLine(midX, top + d * 0.44f, midX, top + d * 0.76f, rgb, strokeW);
+    }
+
     public void DrawFocusArrowGlyph(float x, float y, float sz, uint rgb, uint dpi)
     {
         float pad = sz * 0.16f;
