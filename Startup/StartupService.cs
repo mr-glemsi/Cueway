@@ -4,29 +4,36 @@ using System.Security.Principal;
 using System.Text;
 using Cueway.Interop;
 using Cueway.Localization;
+using Windows.ApplicationModel;
 
 namespace Cueway.Startup;
 
 internal sealed class StartupService
 {
     private const string RunSubKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string StartupApprovedRunSubKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
     private const string AppValueName = "Cueway";
     private const string TaskName = "Cueway";
+    private const string MsixStartupTaskId = "CuewayStartup";
 
     private volatile bool _isScheduledTaskInstalled;
     private volatile bool _isScheduledTaskElevated;
+    private volatile bool _isMsixStartupEnabled;
     private readonly bool _isElevated;
+    private readonly bool _isMsixPackaged;
 
     public bool IsElevated => _isElevated;
+    public bool IsMsixPackaged => _isMsixPackaged;
     public bool IsScheduledTaskInstalled => _isScheduledTaskInstalled;
     public bool IsScheduledTaskElevated => _isScheduledTaskElevated;
-    public bool IsStartupEnabled => IsRegistryStartupEnabled() || _isScheduledTaskInstalled;
+    public bool IsStartupEnabled => (_isMsixPackaged ? _isMsixStartupEnabled : IsRegistryStartupEnabled()) || _isScheduledTaskInstalled;
 
     public event Action? StatusChanged;
 
     public StartupService()
     {
         _isElevated = QueryIsElevated();
+        _isMsixPackaged = Win32.IsRunningAsMsixPackage();
     }
 
     internal static unsafe bool QueryIsElevated()
@@ -53,26 +60,114 @@ internal sealed class StartupService
         }
     }
 
-    public unsafe bool IsRegistryStartupEnabled()
+    public bool IsRegistryStartupEnabled()
+    {
+        if (_isMsixPackaged)
+            return false;
+
+        string? cmd = TryReadRegistryRunCommand();
+        if (string.IsNullOrWhiteSpace(cmd))
+            return false;
+
+        string? exe = ExtractExecutablePath(cmd);
+        return !string.IsNullOrWhiteSpace(exe) && File.Exists(exe) && IsRegistryStartupApproved();
+    }
+
+    private static unsafe string? TryReadRegistryRunCommand()
     {
         nint hKey = 0;
         try
         {
             if (Win32.RegOpenKeyExW(Win32.HKEY_CURRENT_USER, RunSubKey, 0, Win32.KEY_READ, out hKey) != 0 || hKey == 0)
-                return false;
+                return null;
 
             uint size = 0;
-            int rc = Win32.RegQueryValueExW(hKey, AppValueName, 0, out _, null, ref size);
-            return rc == 0 && size > 2;
+            if (Win32.RegQueryValueExW(hKey, AppValueName, 0, out uint type, null, ref size) != 0 ||
+                type != Win32.REG_SZ || size < 4 || size > 4096)
+            {
+                return null;
+            }
+
+            byte[] buf = new byte[size];
+            fixed (byte* pBuf = buf)
+            {
+                if (Win32.RegQueryValueExW(hKey, AppValueName, 0, out _, pBuf, ref size) != 0)
+                    return null;
+            }
+            return Encoding.Unicode.GetString(buf, 0, (int)size).TrimEnd('\0');
         }
         catch
         {
-            return false;
+            return null;
         }
         finally
         {
             if (hKey != 0) Win32.RegCloseKey(hKey);
         }
+    }
+
+    private static unsafe bool IsRegistryStartupApproved()
+    {
+        nint hKey = 0;
+        try
+        {
+            if (Win32.RegOpenKeyExW(Win32.HKEY_CURRENT_USER, StartupApprovedRunSubKey, 0, Win32.KEY_READ, out hKey) != 0 || hKey == 0)
+                return true;
+
+            uint size = 0;
+            if (Win32.RegQueryValueExW(hKey, AppValueName, 0, out _, null, ref size) != 0 || size == 0 || size > 64)
+                return true;
+
+            byte[] buf = new byte[size];
+            fixed (byte* pBuf = buf)
+            {
+                if (Win32.RegQueryValueExW(hKey, AppValueName, 0, out _, pBuf, ref size) != 0 || size == 0)
+                    return true;
+            }
+            // Windows Task Manager / Settings StartupApproved status byte: 0x02 / 0x06 = enabled, odd (0x03/0x01) = disabled
+            return buf[0] == 0x02 || buf[0] == 0x06;
+        }
+        catch
+        {
+            return true;
+        }
+        finally
+        {
+            if (hKey != 0) Win32.RegCloseKey(hKey);
+        }
+    }
+
+    private static void ClearStartupApprovedDisabledFlag()
+    {
+        nint hKey = 0;
+        try
+        {
+            if (Win32.RegOpenKeyExW(Win32.HKEY_CURRENT_USER, StartupApprovedRunSubKey, 0, Win32.KEY_SET_VALUE, out hKey) == 0 && hKey != 0)
+                Win32.RegDeleteValueW(hKey, AppValueName);
+        }
+        catch
+        {
+        }
+        finally
+        {
+            if (hKey != 0) Win32.RegCloseKey(hKey);
+        }
+    }
+
+    private static string? ExtractExecutablePath(string cmdLine)
+    {
+        string trimmed = cmdLine.Trim();
+        if (trimmed.Length == 0)
+            return null;
+
+        if (trimmed[0] == '"')
+        {
+            int endQuote = trimmed.IndexOf('"', 1);
+            return endQuote > 1 ? trimmed[1..endQuote] : null;
+        }
+
+        int space = trimmed.IndexOf(' ');
+        return space > 0 ? trimmed[..space] : trimmed;
     }
 
     public async Task RefreshScheduledTaskStatusAsync()
@@ -106,7 +201,41 @@ internal sealed class StartupService
             }
         }).ConfigureAwait(false);
 
-        if (_isScheduledTaskInstalled != installed || _isScheduledTaskElevated != elevated)
+        bool msixStartupChanged = false;
+        if (_isMsixPackaged)
+        {
+            try
+            {
+                var task = await StartupTask.GetAsync(MsixStartupTaskId);
+                bool enabled = task.State is StartupTaskState.Enabled or StartupTaskState.EnabledByPolicy;
+                if (_isMsixStartupEnabled != enabled)
+                {
+                    _isMsixStartupEnabled = enabled;
+                    msixStartupChanged = true;
+                }
+            }
+            catch
+            {
+            }
+        }
+        else
+        {
+            string? cmd = TryReadRegistryRunCommand();
+            string? currentExe = Environment.ProcessPath;
+            if (!string.IsNullOrWhiteSpace(cmd) &&
+                !string.IsNullOrWhiteSpace(currentExe) &&
+                File.Exists(currentExe) &&
+                IsRegistryStartupApproved())
+            {
+                string? registeredExe = ExtractExecutablePath(cmd);
+                if (!string.Equals(registeredExe, currentExe, StringComparison.OrdinalIgnoreCase))
+                {
+                    SetRegistryRun(true, cmd.Contains("--minimized", StringComparison.OrdinalIgnoreCase));
+                }
+            }
+        }
+
+        if (_isScheduledTaskInstalled != installed || _isScheduledTaskElevated != elevated || msixStartupChanged)
         {
             _isScheduledTaskInstalled = installed;
             _isScheduledTaskElevated = elevated;
@@ -114,8 +243,71 @@ internal sealed class StartupService
         }
     }
 
+    public async Task<(bool Success, string Message)> SetBasicStartupAsync(bool enabled, bool startMinimized)
+    {
+        if (_isMsixPackaged)
+        {
+            if (enabled)
+            {
+                if (_isScheduledTaskInstalled && (!_isScheduledTaskElevated || _isElevated))
+                {
+                    _ = InstallScheduledTaskAsync(startMinimized, _isScheduledTaskElevated);
+                    return (true, Strings.MsgStartupOn);
+                }
+
+                try
+                {
+                    var task = await StartupTask.GetAsync(MsixStartupTaskId);
+                    var state = await task.RequestEnableAsync();
+                    if (state is StartupTaskState.Enabled or StartupTaskState.EnabledByPolicy)
+                    {
+                        _isMsixStartupEnabled = true;
+                        StatusChanged?.Invoke();
+                        return (true, Strings.MsgStartupOn);
+                    }
+
+                    _isMsixStartupEnabled = false;
+                    StatusChanged?.Invoke();
+                    return state is StartupTaskState.DisabledByUser or StartupTaskState.DisabledByPolicy
+                        ? (false, Strings.MsgStartupDisabledByWindows)
+                        : (false, Strings.MsgStartupFail);
+                }
+                catch
+                {
+                    _isMsixStartupEnabled = false;
+                    StatusChanged?.Invoke();
+                    return (false, Strings.MsgStartupFail);
+                }
+            }
+            else
+            {
+                try
+                {
+                    var task = await StartupTask.GetAsync(MsixStartupTaskId);
+                    task.Disable();
+                }
+                catch
+                {
+                }
+
+                _isMsixStartupEnabled = false;
+                if (_isScheduledTaskInstalled)
+                    await RemoveScheduledTaskAsync().ConfigureAwait(false);
+                else
+                    StatusChanged?.Invoke();
+                return (true, Strings.MsgStartupOff);
+            }
+        }
+
+        bool ok = SetBasicStartup(enabled, startMinimized);
+        return (ok, ok ? (enabled ? Strings.MsgStartupOn : Strings.MsgStartupOff) : Strings.MsgStartupFail);
+    }
+
     public bool SetBasicStartup(bool enabled, bool startMinimized)
     {
+        if (_isMsixPackaged)
+            return false;
+
         if (enabled)
         {
             if (_isScheduledTaskInstalled && (!_isScheduledTaskElevated || _isElevated))
@@ -146,7 +338,7 @@ internal sealed class StartupService
 
     public void SyncStartupArgumentsIfEnabled(bool startMinimized)
     {
-        if (IsRegistryStartupEnabled())
+        if (!_isMsixPackaged && IsRegistryStartupEnabled())
         {
             SetRegistryRun(true, startMinimized);
         }
@@ -165,6 +357,9 @@ internal sealed class StartupService
                 ? Win32.RegCreateKeyExW(Win32.HKEY_CURRENT_USER, RunSubKey, 0, null, 0, Win32.KEY_SET_VALUE, 0, out hKey, out _)
                 : Win32.RegOpenKeyExW(Win32.HKEY_CURRENT_USER, RunSubKey, 0, Win32.KEY_SET_VALUE, out hKey);
 
+            if (!enable && rc == 2)
+                return true;
+
             if (rc != 0 || hKey == 0)
                 return false;
 
@@ -182,8 +377,11 @@ internal sealed class StartupService
             fixed (char* pCmd = cmd)
             {
                 uint bytes = (uint)((cmd.Length + 1) * sizeof(char));
-                return Win32.RegSetValueExW(hKey, AppValueName, 0, Win32.REG_SZ, (byte*)pCmd, bytes) == 0;
+                if (Win32.RegSetValueExW(hKey, AppValueName, 0, Win32.REG_SZ, (byte*)pCmd, bytes) != 0)
+                    return false;
             }
+            ClearStartupApprovedDisabledFlag();
+            return true;
         }
         catch
         {
@@ -215,7 +413,16 @@ internal sealed class StartupService
 
     public async Task<(bool Success, string Message)> InstallScheduledTaskAsync(bool startMinimized, bool elevated = true)
     {
-        string? exe = Environment.ProcessPath;
+        string? exe = null;
+        if (_isMsixPackaged)
+        {
+            string alias = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Microsoft", "WindowsApps", "cueway.exe");
+            if (File.Exists(alias))
+                exe = alias;
+        }
+        exe ??= Environment.ProcessPath;
         if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe))
             return (false, Strings.MsgTaskExeMissing);
 

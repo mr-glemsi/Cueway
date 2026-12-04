@@ -128,6 +128,7 @@ internal sealed unsafe class MainWindow : IDisposable
     private bool _statusBannerIsError;
     private long _statusBannerUntilTick;
     private bool _taskOpBusy;
+    private bool _startupToggleBusy;
     private bool _launchingUpdate;
     private KeyboardHookService? _keyboardHook;
     private string? _capturingTargetId;
@@ -4038,10 +4039,23 @@ internal sealed unsafe class MainWindow : IDisposable
             _startupService.IsStartupEnabled,
             () =>
             {
+                if (_startupToggleBusy) return;
+                _startupToggleBusy = true;
                 bool next = !_startupService.IsStartupEnabled;
-                bool ok = _startupService.SetBasicStartup(next, _settings.StartMinimized);
-                ShowStatusBanner(
-                    ok ? (next ? Strings.MsgStartupOn : Strings.MsgStartupOff) : Strings.MsgStartupFail, !ok);
+                _startupService.SetBasicStartupAsync(next, _settings.StartMinimized).ContinueWith(t => BeginInvoke(() =>
+                {
+                    _startupToggleBusy = false;
+                    if (_disposed) return;
+                    if (t.IsCompletedSuccessfully)
+                    {
+                        var (ok, msg) = t.Result;
+                        ShowStatusBanner(msg, !ok);
+                    }
+                    else
+                    {
+                        ShowStatusBanner(Strings.MsgStartupFail, true);
+                    }
+                }), TaskScheduler.Default);
             });
         y += S(8);
 

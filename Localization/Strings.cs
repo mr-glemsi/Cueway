@@ -1129,6 +1129,20 @@ internal static class Strings
     public static string MsgStartupOn => T("Otomatik başlatma etkinleştirildi.", "Startup enabled.", "已启用开机自启。", "Inicio automático activado.", "Автозапуск включён.", "Autostart aktiviert.", "Démarrage automatique activé.", "自動起動を有効にしました。", "자동 시작이 활성화되었습니다.", "Inicialização automática ativada.", "Avvio automatico attivato.", "Autostart włączony.", "Automaattinen käynnistys käytössä.");
     public static string MsgStartupOff => T("Otomatik başlatma devre dışı bırakıldı.", "Startup disabled.", "已禁用开机自启。", "Inicio automático desactivado.", "Автозапуск отключён.", "Autostart deaktiviert.", "Démarrage automatique désactivé.", "自動起動を無効にしました。", "자동 시작이 비활성화되었습니다.", "Inicialização automática desativada.", "Avvio automatico disattivato.", "Autostart wyłączony.", "Automaattinen käynnistys pois käytöstä.");
     public static string MsgStartupFail => T("Başlangıç ayarı güncellenemedi.", "Failed to update startup setting.", "无法更新开机启动设置。", "No se pudo actualizar el inicio.", "Не удалось обновить автозапуск.", "Autostart konnte nicht geändert werden.", "Impossible de modifier le démarrage.", "自動起動の設定を更新できませんでした。", "시작 설정을 업데이트하지 못했습니다.", "Falha ao atualizar a inicialização automática.", "Impossibile aggiornare l'avvio automatico.", "Nie udało się zaktualizować ustawienia autostartu.", "Käynnistysasetuksen päivitys epäonnistui.");
+    public static string MsgStartupDisabledByWindows => T(
+        "Windows Başlangıç Uygulamaları tarafından engellenmiş — Ayarlar > Uygulamalar > Başlangıç'tan etkinleştirin.",
+        "Blocked by Windows Startup Apps — enable Cueway in Settings > Apps > Startup.",
+        "已被 Windows 启动应用阻止 — 请在 设置 > 应用 > 启动 中启用 Cueway。",
+        "Bloqueado por Aplicaciones de inicio — activa Cueway en Configuración > Aplicaciones > Inicio.",
+        "Отключено в автозагрузке Windows — включите Cueway в Параметры > Приложения > Автозагрузка.",
+        "Von Windows-Autostart blockiert — Cueway unter Einstellungen > Apps > Autostart aktivieren.",
+        "Bloqué par Windows — activez Cueway dans Paramètres > Applications > Démarrage.",
+        "Windows のスタートアップ設定で無効です — 設定 > アプリ > スタートアップ で有効にしてください。",
+        "Windows 시작 앱에서 차단됨 — 설정 > 앱 > 시작 프로그램에서 Cueway를 켜세요.",
+        "Bloqueado pelo Windows — ative o Cueway em Configurações > Aplicativos > Inicialização.",
+        "Bloccato da App di avvio di Windows — abilita Cueway in Impostazioni > App > Avvio.",
+        "Zablokowane przez Aplikacje autostartu — włącz Cueway w Ustawienia > Aplikacje > Autostart.",
+        "Windowsin käynnistyssovellukset estävät tämän — ota Cueway käyttöön Asetukset > Sovellukset > Käynnistys.");
     public static string MsgRestartAdminCancelled => T("Yönetici olarak yeniden başlatma iptal edildi.", "Restart as Administrator cancelled.", "已取消管理员权限重启。", "Reinicio como administrador cancelado.", "Перезапуск с правами администратора отменён.", "Neustart als Administrator abgebrochen.", "Redémarrage administrateur annulé.", "管理者としての再起動をキャンセルしました。", "관리자 권한 재시작이 취소되었습니다.", "Reinício como Administrador cancelado.", "Riavvio come amministratore annullato.", "Anulowano ponowne uruchomienie jako administrator.", "Käynnistys järjestelmänvalvojana peruutettu.");
 
     public static string MsgTaskExeMissing => T("Uygulama yolu bulunamadı.", "Executable path not found.", "未找到程序路径。", "No se encontró el ejecutable.", "Путь к файлу не найден.", "Programmpfad nicht gefunden.", "Chemin de l'exécutable introuvable.", "実行ファイルパスが見つかりません。", "실행 파일 경로를 찾을 수 없습니다.", "Caminho do executável não encontrado.", "Percorso dell'eseguibile non trovato.", "Nie znaleziono ścieżki pliku wykonywalnego.", "Suoritettavan tiedoston polkua ei löytynyt.");

@@ -20,7 +20,7 @@ internal sealed record WhatsNewRelease(
 
 internal static class WhatsNewCatalog
 {
-    public const string CatalogVersion = "1.6.6";
+    public const string CatalogVersion = "1.6.7";
     private const int MaxDisplayItems = 8;
 
     public static WhatsNewRelease? ParseFromGitHubMarkdown(string version, string markdownBody, string? htmlUrl = null)
@@ -76,37 +76,53 @@ internal static class WhatsNewCatalog
             ver,
             [
                 new WhatsNewItem(
-                    WhatsNewCategory.Added,
+                    WhatsNewCategory.Fixed,
                     Strings.Tr(
-                        "Her uygulamanın altına istendiğinde tam dosya yolunu açıp gizleyen ufak Bilgi göster düğmesi eklendi.",
-                        "Added a compact Show info button under each app to reveal or hide its full file path on demand.",
-                        "在每个应用名称下方新增了紧凑的显示信息按钮，可按需展开或隐藏完整文件路径。",
-                        "Se añadió un botón compacto Ver info debajo de cada aplicación para mostrar u ocultar la ruta del archivo.",
-                        "Под каждым приложением добавлена компактная кнопка информации, позволяющая показать или скрыть путь к файлу.",
-                        "Unter jeder App wurde eine kompakte Info-Schaltfläche hinzugefügt, um den Dateipfad bei Bedarf ein- oder auszublenden.",
-                        "Ajout d'un bouton discret Afficher info sous chaque application pour afficher ou masquer le chemin du fichier.",
-                        "各アプリの下にコンパクトな情報表示ボタンを追加し、必要に応じてファイルパスを表示または非表示にできるようにしました。",
-                        "각 앱 아래에 파일 경로를 필요할 때만 펼치거나 숨길 수 있는 작은 정보 보기 버튼을 추가했습니다.",
-                        "Adicionado um botão compacto Mostrar info abaixo de cada app para exibir ou ocultar o caminho completo do arquivo.",
-                        "Aggiunto un pulsante compatto Mostra info sotto ogni app per mostrare o nascondere il percorso completo del file.",
-                        "Dodano mały przycisk Pokaż info pod każdą aplikacją, aby w razie potrzeby pokazać lub ukryć ścieżkę pliku.",
-                        "Kunkin sovelluksen alle lisättiin pieni Näytä tiedot -painike tiedostopolun näyttämiseen ja piilottamiseen.")),
+                        "Microsoft Store kurulumlarında Windows ile Başlat ayarının Cueway'i otomatik açmaması sorunu giderildi.",
+                        "Fixed Start with Windows not launching Cueway automatically on Microsoft Store installations.",
+                        "修复了在 Microsoft Store 安装版本中“随 Windows 启动”无法自动启动 Cueway 的问题。",
+                        "Se corrigió el fallo por el que Iniciar con Windows no abría Cueway automáticamente en Microsoft Store.",
+                        "Исправлена ошибка, из-за которой автозапуск с Windows не открывал Cueway в версии из Microsoft Store.",
+                        "Behoben: „Mit Windows starten“ startete Cueway bei Microsoft Store-Installationen nicht automatisch.",
+                        "Correction du démarrage automatique avec Windows qui ne lançait pas Cueway sur l'édition Microsoft Store.",
+                        "Microsoft Store 版で Windows と同時に起動する設定が Cueway を自動起動しない不具合を修正しました。",
+                        "Microsoft Store 버전에서 Windows 시작 시 자동 실행이 Cueway를 열지 못하던 문제를 수정했습니다.",
+                        "Corrigido o problema em que Iniciar com o Windows não abria o Cueway automaticamente na Microsoft Store.",
+                        "Risolto il problema per cui l'avvio con Windows non apriva automaticamente Cueway nell'edizione Microsoft Store.",
+                        "Naprawiono błąd, przez który autostart z systemem Windows nie uruchamiał Cueway w wersji z Microsoft Store.",
+                        "Korjattiin ongelma, jossa Käynnistä Windowsin mukana ei avannut Cuewayta Microsoft Store -versiossa.")),
                 new WhatsNewItem(
-                    WhatsNewCategory.Improved,
+                    WhatsNewCategory.Fixed,
                     Strings.Tr(
-                        "Daha sade bir görünüm için Uygulamalar öncelik listesindeki dosya yolları varsayılan olarak gizlendi.",
-                        "Hid executable file paths by default in the Apps priority list for a cleaner layout.",
-                        "为了界面更加简洁，默认隐藏了应用优先级列表中的可执行文件路径。",
-                        "Se ocultaron de forma predeterminada las rutas de los archivos en la lista de prioridad para un diseño más limpio.",
-                        "Пути к исполняемым файлам в списке приоритета приложений теперь скрыты по умолчанию для более чистого вида.",
-                        "Ausführbare Dateipfade werden in der App-Prioritätsliste für ein aufgeräumteres Layout standardmäßig ausgeblendet.",
-                        "Masquage par défaut des chemins d'accès dans la liste de priorité des applications pour une interface plus épurée.",
-                        "よりすっきりとした表示にするため、アプリ優先順位リストの実行ファイルパスをデフォルトで非表示にしました。",
-                        "더 깔끔한 화면 구성을 위해 앱 우선순위 목록에서 실행 파일 경로를 기본적으로 숨겼습니다.",
-                        "Os caminhos dos arquivos executáveis foram ocultados por padrão na lista de prioridade para um visual mais limpo.",
-                        "Nascosti per impostazione predefinita i percorsi dei file eseguibili nell'elenco priorità per un aspetto più pulito.",
-                        "Domyślnie ukryto ścieżki plików wykonywalnych na liście priorytetów aplikacji dla czystszego wyglądu.",
-                        "Sovellusten tärkeysjärjestyslistan tiedostopolut piilotettiin oletuksena selkeämmän ilmeen saavuttamiseksi."))
+                        "Windows Başlangıç Uygulamaları tarafından engellenmiş veya taşınmış kurulum yollarında otomatik başlatmanın çalışmaması düzeltildi.",
+                        "Fixed Start with Windows failing when previously disabled in Windows Startup Apps or pointing to a moved path.",
+                        "修复了当启动项曾被 Windows 启动管理禁用或指向已移动路径时自动启动失效的问题。",
+                        "Se corrigió el fallo del inicio con Windows cuando estaba desactivado en el sistema o apuntaba a una ruta movida.",
+                        "Исправлена ошибка автозапуска, возникавшая при предыдущем отключении в параметрах Windows или смене пути.",
+                        "Behoben: Der Windows-Autostart funktionierte nicht, wenn er zuvor in den System-Einstellungen deaktiviert oder der Pfad verschoben wurde.",
+                        "Correction de l'échec du démarrage avec Windows s'il avait été désactivé par Windows ou si le chemin avait changé.",
+                        "Windows のスタートアップ設定で無効化されていた場合や実行ファイル移動後に自動起動できない不具合を修正しました。",
+                        "Windows 시작 앱에서 비활성화되었거나 이동된 경로를 가리킬 때 자동 시작이 실패하던 문제를 수정했습니다.",
+                        "Corrigida a falha ao iniciar com o Windows quando desativado nos Aplicativos de Inicialização ou com caminho alterado.",
+                        "Risolto il mancato avvio con Windows quando disattivato nelle app di avvio di sistema o con percorso spostato.",
+                        "Naprawiono błąd autostartu, gdy aplikacja była wcześniej wyłączona w systemie Windows lub wskazuje nieaktualną ścieżkę.",
+                        "Korjattiin automaattisen käynnistyksen virhe tilanteissa, joissa Windows oli estänyt sen tai tiedostopolku oli siirtynyt.")),
+                new WhatsNewItem(
+                    WhatsNewCategory.Fixed,
+                    Strings.Tr(
+                        "Microsoft Store sürümünde görev çubuğu simgesinin arkasında beliren mavi kare arka plan hatası giderildi.",
+                        "Fixed the blue square background plate appearing behind the taskbar icon in the Microsoft Store edition.",
+                        "修复了 Microsoft Store 版本中任务栏图标背后出现蓝色方块背景的问题。",
+                        "Se corrigió el recuadro azul de fondo que aparecía detrás del icono en la barra de tareas en Microsoft Store.",
+                        "Исправлена ошибка с появлением синего квадратного фона за значком в панели задач в версии из Microsoft Store.",
+                        "Behoben: In der Microsoft Store-Version erschien ein blaues Hintergrundquadrat hinter dem Taskleistensymbol.",
+                        "Correction du carré bleu apparaissant derrière l'icône de la barre des tâches dans l'édition Microsoft Store.",
+                        "Microsoft Store 版でタスクバーアイコンの背後に青い四角い背景が表示される不具合を修正しました。",
+                        "Microsoft Store 버전에서 작업 표시줄 아이콘 뒤에 파란색 사각형 배경이 표시되던 문제를 수정했습니다.",
+                        "Corrigido o quadrado azul de fundo que aparecia atrás do ícone na barra de tarefas na versão da Microsoft Store.",
+                        "Risolto il problema dello sfondo quadrato blu dietro l'icona nella barra delle applicazioni nell'edizione Microsoft Store.",
+                        "Naprawiono błąd powodujący pojawianie się niebieskiego kwadratowego tła za ikoną na pasku zadań w wydaniu Microsoft Store.",
+                        "Korjattiin vika, jossa Microsoft Store -version tehtäväpalkin kuvakkeen taakse ilmestyi sininen neliö."))
             ],
             $"https://github.com/mr-glemsi/Cueway/releases/tag/v{ver}",
             IsFromGitHub: false);
