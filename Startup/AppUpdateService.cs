@@ -5,7 +5,9 @@ using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Cueway.Config;
+using Cueway.Interop;
 using Cueway.Localization;
+using Windows.ApplicationModel;
 using Windows.Foundation;
 using Windows.Services.Store;
 using WinRT.Interop;
@@ -493,11 +495,12 @@ internal sealed class AppUpdateService : IDisposable
     private Task<StorePackageUpdateResult> RunStoreProgressOpAsync(
         Func<StoreContext, IAsyncOperationWithProgress<StorePackageUpdateResult, StorePackageUpdateStatus>> starter,
         Action<StorePackageUpdateStatus>? onProgress,
+        bool requireUiThread,
         CancellationToken ct)
     {
         var tcs = new TaskCompletionSource<StorePackageUpdateResult>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        void StartOnSta()
+        void StartOp(bool initWindow)
         {
             try
             {
@@ -507,7 +510,7 @@ internal sealed class AppUpdateService : IDisposable
                     return;
                 }
 
-                var ctx = GetOrCreateStoreContext(requireWindowInit: true);
+                var ctx = GetOrCreateStoreContext(requireWindowInit: initWindow);
                 var op = starter(ctx);
                 if (onProgress != null)
                 {
@@ -551,14 +554,22 @@ internal sealed class AppUpdateService : IDisposable
             }
         }
 
+        if (!requireUiThread)
+        {
+            StartOp(initWindow: false);
+            return tcs.Task;
+        }
+
+        try { GetOrCreateStoreContext(requireWindowInit: false); } catch { }
+
         Action<Action>? uiInvoke;
         lock (_syncLock)
             uiInvoke = _uiInvoke;
 
         if (uiInvoke != null)
-            uiInvoke(StartOnSta);
+            uiInvoke(() => StartOp(initWindow: true));
         else
-            StartOnSta();
+            StartOp(initWindow: true);
 
         return tcs.Task;
     }
@@ -1016,6 +1027,7 @@ internal sealed class AppUpdateService : IDisposable
                 result = await RunStoreProgressOpAsync(
                     ctx => ctx.TrySilentDownloadStorePackageUpdatesAsync(updates),
                     OnProgress,
+                    requireUiThread: false,
                     cts.Token).ConfigureAwait(false);
             }
 
@@ -1027,6 +1039,7 @@ internal sealed class AppUpdateService : IDisposable
                 result = await RunStoreProgressOpAsync(
                     ctx => ctx.RequestDownloadStorePackageUpdatesAsync(updates),
                     OnProgress,
+                    requireUiThread: true,
                     cts.Token).ConfigureAwait(false);
             }
 
@@ -1159,6 +1172,8 @@ internal sealed class AppUpdateService : IDisposable
 
         try
         {
+            Win32.RegisterApplicationRestart("--show", Win32.RESTART_NO_CRASH | Win32.RESTART_NO_HANG);
+
             bool canSilent = false;
             try
             {
@@ -1174,6 +1189,7 @@ internal sealed class AppUpdateService : IDisposable
                 result = await RunStoreProgressOpAsync(
                     ctx => ctx.TrySilentDownloadAndInstallStorePackageUpdatesAsync(updates),
                     null,
+                    requireUiThread: false,
                     CancellationToken.None).ConfigureAwait(false);
             }
 
@@ -1184,6 +1200,7 @@ internal sealed class AppUpdateService : IDisposable
                 result = await RunStoreProgressOpAsync(
                     ctx => ctx.RequestDownloadAndInstallStorePackageUpdatesAsync(updates),
                     null,
+                    requireUiThread: true,
                     CancellationToken.None).ConfigureAwait(false);
             }
 
@@ -1201,6 +1218,46 @@ internal sealed class AppUpdateService : IDisposable
         {
             return new StoreInstallResult(false, false, Strings.UpdateFailedBanner);
         }
+    }
+
+    public bool TryLaunchUpdatedStoreApp()
+    {
+        if (!IsStoreManaged)
+            return false;
+
+        try
+        {
+            string aliasPath = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                "AppData", "Local", "Microsoft", "WindowsApps", "cueway.exe");
+            if (File.Exists(aliasPath))
+            {
+                using var _ = Process.Start(new ProcessStartInfo
+                {
+                    FileName = aliasPath,
+                    Arguments = "--show",
+                    UseShellExecute = true
+                });
+                return true;
+            }
+
+            string familyName = Package.Current.Id.FamilyName;
+            if (!string.IsNullOrWhiteSpace(familyName))
+            {
+                using var _ = Process.Start(new ProcessStartInfo
+                {
+                    FileName = "explorer.exe",
+                    Arguments = $"shell:AppsFolder\\{familyName}!Cueway",
+                    UseShellExecute = true
+                });
+                return true;
+            }
+        }
+        catch
+        {
+        }
+
+        return false;
     }
 
 #if DEBUG

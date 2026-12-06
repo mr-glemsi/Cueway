@@ -62,8 +62,12 @@ internal static unsafe partial class Win32
     public const int WA_INACTIVE = 0;
     public const uint MSGFLT_ALLOW = 1;
     public const uint WM_CLOSE = 0x0010;
+    public const uint WM_QUERYENDSESSION = 0x0011;
     public const uint WM_QUIT = 0x0012;
     public const uint WM_ERASEBKGND = 0x0014;
+    public const uint WM_ENDSESSION = 0x0016;
+    public const uint RESTART_NO_CRASH = 0x00000001;
+    public const uint RESTART_NO_HANG = 0x00000002;
     public const uint WM_SHOWWINDOW = 0x0018;
     public const uint WM_SETCURSOR = 0x0020;
     public const uint WM_GETMINMAXINFO = 0x0024;
@@ -1524,5 +1528,99 @@ internal static unsafe partial class Win32
 
         pickedRgb = initialRgb;
         return false;
+    }
+
+    public static bool CreateShellShortcut(
+        string lnkPath,
+        string targetPath,
+        string? arguments,
+        string? iconPath,
+        string? description)
+    {
+        if (string.IsNullOrWhiteSpace(lnkPath) || string.IsNullOrWhiteSpace(targetPath))
+            return false;
+
+        int coHr = CoInitializeEx(0, COINIT_APARTMENTTHREADED);
+        bool coInit = coHr == 0 || coHr == 1;
+        nint pShellLink = 0;
+        nint pPersist = 0;
+
+        try
+        {
+            var clsidShellLink = new Guid("00021401-0000-0000-C000-000000000046");
+            var iidShellLinkW = new Guid("000214F9-0000-0000-C000-000000000046");
+            var iidPersistFile = new Guid("0000010B-0000-0000-C000-000000000046");
+
+            const uint CLSCTX_INPROC_SERVER = 1;
+            int hr = CoCreateInstance(&clsidShellLink, 0, CLSCTX_INPROC_SERVER, &iidShellLinkW, out pShellLink);
+            if (hr < 0 || pShellLink == 0)
+                return false;
+
+            void** slVtbl = *(void***)pShellLink;
+
+            fixed (char* pTarget = targetPath)
+            {
+                var setPath = (delegate* unmanaged[Stdcall]<nint, char*, int>)slVtbl[20];
+                if (setPath(pShellLink, pTarget) < 0)
+                    return false;
+            }
+
+            if (!string.IsNullOrEmpty(arguments))
+            {
+                fixed (char* pArgs = arguments)
+                {
+                    var setArgs = (delegate* unmanaged[Stdcall]<nint, char*, int>)slVtbl[11];
+                    setArgs(pShellLink, pArgs);
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(iconPath))
+            {
+                fixed (char* pIcon = iconPath)
+                {
+                    var setIcon = (delegate* unmanaged[Stdcall]<nint, char*, int, int>)slVtbl[17];
+                    setIcon(pShellLink, pIcon, 0);
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(description))
+            {
+                fixed (char* pDesc = description)
+                {
+                    var setDesc = (delegate* unmanaged[Stdcall]<nint, char*, int>)slVtbl[7];
+                    setDesc(pShellLink, pDesc);
+                }
+            }
+
+            var queryInterface = (delegate* unmanaged[Stdcall]<nint, Guid*, nint*, int>)slVtbl[0];
+            if (queryInterface(pShellLink, &iidPersistFile, &pPersist) < 0 || pPersist == 0)
+                return false;
+
+            void** pfVtbl = *(void***)pPersist;
+            fixed (char* pLnk = lnkPath)
+            {
+                var save = (delegate* unmanaged[Stdcall]<nint, char*, int, int>)pfVtbl[6];
+                return save(pPersist, pLnk, 1) >= 0;
+            }
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            if (pPersist != 0)
+            {
+                void** vtbl = *(void***)pPersist;
+                ((delegate* unmanaged[Stdcall]<nint, uint>)vtbl[2])(pPersist);
+            }
+            if (pShellLink != 0)
+            {
+                void** vtbl = *(void***)pShellLink;
+                ((delegate* unmanaged[Stdcall]<nint, uint>)vtbl[2])(pShellLink);
+            }
+            if (coInit)
+                CoUninitialize();
+        }
     }
 }

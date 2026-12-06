@@ -58,6 +58,21 @@ internal static unsafe class Program
             bridgeServer.Start();
             using var stateStore = new StateStore();
             var startupService = new StartupService();
+            if (startupService.IsMsixPackaged)
+            {
+                Win32.RegisterApplicationRestart(
+                    startMinimized ? "--minimized" : null,
+                    Win32.RESTART_NO_CRASH | Win32.RESTART_NO_HANG);
+
+                if (!stateStore.GetSettingsSnapshot().StoreDesktopShortcutCreated)
+                {
+                    _ = Task.Run(() =>
+                    {
+                        if (startupService.EnsureStoreDesktopShortcut())
+                            stateStore.UpdateSettings(s => s.StoreDesktopShortcutCreated = true);
+                    });
+                }
+            }
             using var updateService = new AppUpdateService();
             using var audioService = new CoreAudioService();
             using var sessionManager = new MediaSessionManager(stateStore, audioService, bridgeServer);

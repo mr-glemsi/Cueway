@@ -287,6 +287,7 @@ internal sealed class StateStore : IDisposable
             AlwaysOnTop = s.AlwaysOnTop,
             AutoCheckUpdates = s.AutoCheckUpdates,
             LastSeenVersion = s.LastSeenVersion,
+            StoreDesktopShortcutCreated = s.StoreDesktopShortcutCreated,
             MediaHookEnabled = s.MediaHookEnabled,
             TrayWheelVolumeEnabled = s.TrayWheelVolumeEnabled,
             VolumeStepPercent = s.VolumeStepPercent,
@@ -399,6 +400,7 @@ internal sealed class StateStore : IDisposable
             {
                 Language = Strings.NormalizeCode(currentLang),
                 LastSeenVersion = _state.Settings.LastSeenVersion,
+                StoreDesktopShortcutCreated = _state.Settings.StoreDesktopShortcutCreated,
                 CustomThemes = customThemes,
                 IgnoredApps = ignoredApps,
                 SavedSiteVolumes = savedVols,

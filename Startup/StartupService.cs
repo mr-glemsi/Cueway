@@ -585,6 +585,55 @@ internal sealed class StartupService
         }
     }
 
+    public bool EnsureStoreDesktopShortcut()
+    {
+        if (!_isMsixPackaged)
+            return false;
+
+        try
+        {
+            string lnkPath = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+                "Cueway.lnk");
+            if (File.Exists(lnkPath))
+                return true;
+
+            string? iconPath = null;
+            try
+            {
+                string srcIco = Path.Combine(AppContext.BaseDirectory, "Assets", "Cueway.ico");
+                if (File.Exists(srcIco))
+                {
+                    string dstDir = Windows.Storage.ApplicationData.Current.LocalFolder.Path;
+                    Directory.CreateDirectory(dstDir);
+                    string dstIco = Path.Combine(dstDir, "Cueway.ico");
+                    if (!File.Exists(dstIco))
+                        File.Copy(srcIco, dstIco, overwrite: false);
+                    if (File.Exists(dstIco))
+                        iconPath = dstIco;
+                }
+            }
+            catch
+            {
+            }
+
+            string aliasPath = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                "AppData", "Local", "Microsoft", "WindowsApps", "cueway.exe");
+            if (File.Exists(aliasPath))
+                return Win32.CreateShellShortcut(lnkPath, aliasPath, null, iconPath, "Cueway");
+
+            string familyName = Package.Current.Id.FamilyName;
+            if (!string.IsNullOrWhiteSpace(familyName))
+                return Win32.CreateShellShortcut(lnkPath, "explorer.exe", $"shell:AppsFolder\\{familyName}!Cueway", iconPath, "Cueway");
+        }
+        catch
+        {
+        }
+
+        return false;
+    }
+
     public static void OpenConfigFolder(string filePath)
     {
         try

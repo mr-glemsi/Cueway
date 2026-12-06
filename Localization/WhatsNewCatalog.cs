@@ -20,7 +20,7 @@ internal sealed record WhatsNewRelease(
 
 internal static class WhatsNewCatalog
 {
-    public const string CatalogVersion = "1.6.8";
+    public const string CatalogVersion = "1.6.9";
     private const int MaxDisplayItems = 8;
 
     public static WhatsNewRelease? ParseFromGitHubMarkdown(string version, string markdownBody, string? htmlUrl = null)
@@ -76,69 +76,53 @@ internal static class WhatsNewCatalog
             ver,
             [
                 new WhatsNewItem(
-                    WhatsNewCategory.Improved,
-                    Strings.Tr(
-                        "Sayfa yenileme ve medya geçişleri sırasında ardışık oturum olayları birleştirilerek anlık işlemci sıçramaları azaltıldı.",
-                        "Reduced CPU spikes during page reloads and media transitions by coalescing rapid session events.",
-                        "通过合并连续会话事件，降低了页面刷新和媒体切换时的瞬时 CPU 峰值。",
-                        "Se redujeron los picos de CPU durante la recarga de páginas y cambios de medios al combinar eventos rápidos de sesión.",
-                        "Снижены скачки нагрузки на процессор при обновлении страниц и смене медиа за счёт объединения частых событий сеансов.",
-                        "CPU-Spitzen beim Neuladen von Seiten und Medienwechseln durch Zusammenführen schneller Sitzungsereignisse reduziert.",
-                        "Réduction des pics CPU lors du rechargement de pages et des changements de média en regroupant les événements rapides.",
-                        "ページ再読み込みやメディア切り替え時の連続セッションイベントを統合し、瞬間的な CPU 負荷を抑えました。",
-                        "페이지 새로고침 및 미디어 전환 시 연속 세션 이벤트를 통합해 순간적인 CPU 사용량 급증을 줄였습니다.",
-                        "Redução de picos de CPU ao recarregar páginas e alternar mídias ao agrupar eventos rápidos de sessão.",
-                        "Ridotti i picchi della CPU durante il ricaricamento delle pagine e i cambi multimediali raggruppando gli eventi rapidi.",
-                        "Zmniejszono skoki użycia procesora podczas odświeżania stron i zmian multimediów dzięki łączeniu szybkich zdarzeń sesji.",
-                        "Vähennettiin suorittimen kuormituspiikkejä sivun päivitysten ja median vaihdon aikana yhdistämällä nopeat istuntotapahtumat.")),
-                new WhatsNewItem(
-                    WhatsNewCategory.Improved,
-                    Strings.Tr(
-                        "Ana pencere ve sistem tepsisi penceresi gizliyken gereksiz arayüz yenilemeleri atlanırken tepsi durumu anlık tutulmaya devam edildi.",
-                        "Skipped unnecessary UI redraws while the main window and tray flyout are hidden while keeping tray status up to date.",
-                        "在主窗口和托盘弹出窗口隐藏时跳过不必要的界面重绘，同时保持托盘状态实时更新。",
-                        "Se omitieron redibujos innecesarios de la interfaz cuando la ventana principal y el menú de bandeja están ocultos, manteniendo el estado al día.",
-                        "Пропускается лишняя перерисовка интерфейса при скрытом главном окне и окне в трее при сохранении актуального статуса в трее.",
-                        "Unnötiges Neuzeichnen der Oberfläche bei ausgeblendetem Hauptfenster und Tray-Flyout übersprungen, während der Tray-Status aktuell bleibt.",
-                        "Les redessins inutiles sont ignorés lorsque la fenêtre principale et le menu de zone de notification sont masqués tout en gardant l'état à jour.",
-                        "メインウィンドウとトレイポップアップが非表示の間の不要な再描画を省略し、トレイの状態は最新に保つようにしました。",
-                        "기본 창과 트레이 플라이아웃이 숨겨져 있을 때 불필요한 UI 다시 그리기를 건너뛰면서 트레이 상태는 최신으로 유지합니다.",
-                        "Redesenho desnecessário da interface ignorado quando a janela principal e o painel da bandeja estão ocultos, mantendo o status atualizado.",
-                        "Saltati i ridisegni superflui dell'interfaccia quando la finestra principale e il riquadro nell'area di notifica sono nascosti, mantenendo lo stato aggiornato.",
-                        "Pominięto zbędne odświeżanie interfejsu przy ukrytym oknie głównym i wysuwanym menu zasobnika, zachowując aktualny stan zasobnika.",
-                        "Ohitettiin tarpeeton käyttöliittymän uudelleenpiirto pääikkunan ja ilmaisinalueen ponnahdusikkunan ollessa piilotettuna pitäen tilan silti ajan tasalla.")),
-                new WhatsNewItem(
-                    WhatsNewCategory.Improved,
-                    Strings.Tr(
-                        "Uygulama simge önbelleği güvenli sınırla optimize edildi ve daha düşük bellek ve dosya boyutu için Native AOT iyileştirmeleri uygulandı.",
-                        "Added bounded application icon caching and Native AOT optimizations for lower memory usage and a smaller executable.",
-                        "为应用图标缓存添加了安全上限，并应用 Native AOT 优化以降低内存占用并减小文件体积。",
-                        "Se añadió un límite seguro en la caché de iconos de aplicaciones y optimizaciones Native AOT para reducir la memoria y el tamaño del archivo.",
-                        "Добавлено ограниченное кэширование значков приложений и оптимизации Native AOT для снижения расхода памяти и размера файла.",
-                        "Begrenztes App-Symbol-Caching und Native-AOT-Optimierungen für geringeren Speicherverbrauch und kleinere Dateigröße hinzugefügt.",
-                        "Ajout d'une mise en cache bornée des icônes d'application et d'optimisations Native AOT pour réduire la mémoire et la taille de l'exécutable.",
-                        "アプリ アイコン キャッシュに安全な上限を設け、Native AOT の最適化によりメモリ使用量とファイルサイズを削減しました。",
-                        "앱 아이콘 캐시에 안전한 상한을 적용하고 Native AOT 최적화를 통해 메모리 사용량과 실행 파일 크기를 줄였습니다.",
-                        "Adicionado cache limitado para ícones de aplicativos e otimizações Native AOT para menor uso de memória e arquivo menor.",
-                        "Aggiunta cache limitata per le icone delle app e ottimizzazioni Native AOT per ridurre l'uso di memoria e la dimensione del file.",
-                        "Dodano ograniczoną pamięć podręczną ikon aplikacji oraz optymalizacje Native AOT zmniejszające zużycie pamięci i rozmiar pliku.",
-                        "Lisättiin rajoitettu sovelluskuvakkeiden välimuisti sekä Native AOT -optimointeja muistinkäytön ja tiedostokoon pienentämiseksi.")),
-                new WhatsNewItem(
                     WhatsNewCategory.Fixed,
                     Strings.Tr(
-                        "Uzun süreli kullanımda gereksiz bellek ve kaynak kullanımına yol açabilen arka plan ayırmaları ve nesne temizliği düzeltildi.",
-                        "Fixed background allocations and resource cleanup issues to keep long-running idle memory usage low.",
-                        "修复了可能导致长时间运行后产生额外内存与资源占用的后台分配及对象清理问题。",
-                        "Se corrigieron asignaciones en segundo plano y problemas de limpieza de recursos para mantener bajo el consumo de memoria en reposo.",
-                        "Исправлены фоновые выделения памяти и очистка ресурсов для поддержания низкого потребления памяти при длительной работе.",
-                        "Hintergrundallokationen und Ressourcenbereinigung korrigiert, um den Speicherverbrauch im Dauerbetrieb niedrig zu halten.",
-                        "Correction d'allocations en arrière-plan et du nettoyage des ressources afin de maintenir une faible consommation mémoire au repos.",
-                        "長時間使用時に不要なメモリやリソース消費を引き起こし得るバックグラウンドの割り当てと解放処理を修正しました。",
-                        "장시간 실행 시 불필요한 메모리와 리소스 점유를 유발할 수 있는 백그라운드 할당 및 정리 문제를 수정했습니다.",
-                        "Corrigidas alocações em segundo plano e limpeza de recursos para manter baixo o uso de memória em execução contínua.",
-                        "Risolti problemi di allocazione in background e pulizia delle risorse per mantenere basso il consumo di memoria a lungo termine.",
-                        "Naprawiono alokacje w tle oraz zwalnianie zasobów, aby utrzymać niskie zużycie pamięci podczas długiej pracy w spoczynku.",
-                        "Korjattiin taustavarauksia ja resurssien vapauttamista, jotta muistinkäyttö pysyy pienenä pitkässä käytössä."))
+                        "Microsoft Store sürümünde uygulama içi güncellemeye tıklandığında arayüzün birkaç saniye donması giderildi.",
+                        "Fixed a brief interface freeze when starting an in-app update in the Microsoft Store edition.",
+                        "修复了在 Microsoft Store 版本中点击应用内更新时界面短暂卡顿几秒的问题。",
+                        "Se corrigió una breve congelación de la interfaz al iniciar una actualización dentro de la aplicación en la edición de Microsoft Store.",
+                        "Исправлено кратковременное зависание интерфейса при запуске обновления внутри приложения в версии для Microsoft Store.",
+                        "Kurzes Einfrieren der Oberfläche beim Starten eines In-App-Updates in der Microsoft Store-Version behoben.",
+                        "Correction d'un bref blocage de l'interface lors du lancement d'une mise à jour intégrée dans l'édition Microsoft Store.",
+                        "Microsoft Store 版でアプリ内更新を開始した際に画面が数秒固まる不具合を修正しました。",
+                        "Microsoft Store 버전에서 앱 내 업데이트를 시작할 때 화면이 몇 초간 멈추던 문제를 수정했습니다.",
+                        "Corrigido um breve congelamento da interface ao iniciar uma atualização no aplicativo na edição da Microsoft Store.",
+                        "Risolto un breve blocco dell'interfaccia all'avvio di un aggiornamento in-app nell'edizione Microsoft Store.",
+                        "Naprawiono krótkie zawieszenie interfejsu podczas uruchamiania aktualizacji w aplikacji w wydaniu Microsoft Store.",
+                        "Korjattiin käyttöliittymän hetkellinen jumiutuminen sovelluksen sisäistä päivitystä aloitettaessa Microsoft Store -versiossa.")),
+                new WhatsNewItem(
+                    WhatsNewCategory.Improved,
+                    Strings.Tr(
+                        "Microsoft Store güncellemesi tamamlandıktan sonra Cueway'in otomatik olarak yeniden açılması eklendi.",
+                        "Added automatic relaunch after installing updates in the Microsoft Store edition.",
+                        "新增了在 Microsoft Store 版本完成更新安装后自动重新打开 Cueway 的功能。",
+                        "Se añadió el reinicio automático después de instalar actualizaciones en la edición de Microsoft Store.",
+                        "Добавлен автоматический перезапуск после установки обновлений в версии для Microsoft Store.",
+                        "Automatischer Neustart nach der Installation von Updates in der Microsoft Store-Version hinzugefügt.",
+                        "Ajout du relancement automatique après l'installation des mises à jour dans l'édition Microsoft Store.",
+                        "Microsoft Store 版でアップデートのインストール完了後に Cueway を自動で再起動する機能を追加しました。",
+                        "Microsoft Store 버전에서 업데이트 설치가 끝난 후 Cueway가 자동으로 다시 열리도록 추가했습니다.",
+                        "Adicionado reinício automático após instalar atualizações na edição da Microsoft Store.",
+                        "Aggiunto il riavvio automatico dopo l'installazione degli aggiornamenti nell'edizione Microsoft Store.",
+                        "Dodano automatyczne ponowne uruchomienie po zainstalowaniu aktualizacji w wydaniu Microsoft Store.",
+                        "Lisättiin automaattinen uudelleenkäynnistys päivitysten asentamisen jälkeen Microsoft Store -versiossa.")),
+                new WhatsNewItem(
+                    WhatsNewCategory.Added,
+                    Strings.Tr(
+                        "Microsoft Store kurulumunda ilk açılışta tek seferlik masaüstü kısayolu oluşturulması eklendi.",
+                        "Added automatic one-time desktop shortcut creation on first launch for Microsoft Store installations.",
+                        "新增了 Microsoft Store 安装版本首次启动时自动创建一次桌面快捷方式的功能。",
+                        "Se añadió la creación automática de un acceso directo en el escritorio la primera vez que se abre en Microsoft Store.",
+                        "Добавлено однократное автоматическое создание ярлыка на рабочем столе при первом запуске версии из Microsoft Store.",
+                        "Einmalige automatische Erstellung einer Desktopverknüpfung beim ersten Start für Microsoft Store-Installationen hinzugefügt.",
+                        "Ajout de la création automatique et unique d'un raccourci sur le bureau au premier lancement pour les installations Microsoft Store.",
+                        "Microsoft Store 版の初回起動時にデスクトップショートカットを一度だけ自動作成する機能を追加しました。",
+                        "Microsoft Store 설치 환경에서 처음 실행할 때 바탕 화면 바로가기를 한 번 자동으로 만드는 기능을 추가했습니다.",
+                        "Adicionada a criação automática e única de um atalho na área de trabalho na primeira execução para instalações da Microsoft Store.",
+                        "Aggiunta la creazione automatica singola di un collegamento sul desktop al primo avvio per le installazioni da Microsoft Store.",
+                        "Dodano automatyczne jednorazowe tworzenie skrótu na pulpicie przy pierwszym uruchomieniu wersji z Microsoft Store.",
+                        "Lisättiin automaattinen kertaluonteinen työpöytäpikakuvakkeen luonti ensimmäisellä käynnistyskerralla Microsoft Store -asennuksissa."))
             ],
             $"https://github.com/mr-glemsi/Cueway/releases/tag/v{ver}",
             IsFromGitHub: false);

@@ -1477,6 +1477,18 @@ internal sealed unsafe class MainWindow : IDisposable
                     }
                     break;
 
+                case Win32.WM_QUERYENDSESSION:
+                    return 1;
+
+                case Win32.WM_ENDSESSION:
+                    if (wParam != 0)
+                    {
+                        inst.CancelHotkeyCapture();
+                        inst.CloseOpenDropdown();
+                        inst.ExitRequested?.Invoke();
+                    }
+                    return 0;
+
                 case Win32.WM_CLOSE:
                     if (inst._settings.MinimizeToTrayOnClose)
                     {
@@ -2349,13 +2361,14 @@ internal sealed unsafe class MainWindow : IDisposable
 
         if (_updateService.IsStoreManaged)
         {
-            _updateService.InstallStoreUpdateAsync().ContinueWith(t => BeginInvoke(() =>
+            Task.Run(() => _updateService.InstallStoreUpdateAsync()).ContinueWith(t => BeginInvoke(() =>
             {
                 _launchingUpdate = false;
                 if (_disposed)
                     return;
                 if (t.IsCompletedSuccessfully && t.Result.Succeeded)
                 {
+                    _updateService.TryLaunchUpdatedStoreApp();
                     ExitRequested?.Invoke();
                 }
                 else

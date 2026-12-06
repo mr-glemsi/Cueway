@@ -13,6 +13,7 @@ public sealed class AppSettings
     public bool AlwaysOnTop { get; set; } = false;
     public bool AutoCheckUpdates { get; set; } = true;
     public string LastSeenVersion { get; set; } = string.Empty;
+    public bool StoreDesktopShortcutCreated { get; set; } = false;
     public bool MediaHookEnabled { get; set; } = true;
     public bool TrayWheelVolumeEnabled { get; set; } = false;
     public int VolumeStepPercent { get; set; } = 5;
