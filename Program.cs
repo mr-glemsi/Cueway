@@ -171,11 +171,16 @@ internal static unsafe class Program
             tray.ExitRequested += ShutdownApp;
 
             stateStore.StateChanged += () => mainWindow.BeginInvoke(() => UpdatePollTimer());
-            audioService.OutputDevicesChanged += () => mainWindow.BeginInvoke(() =>
+            audioService.OutputDevicesChanged += () =>
             {
-                flyout.RefreshAudioDevices();
-                mainWindow.RefreshOutputDevices();
-            });
+                if (!isWindowVisible && !flyout.IsVisible)
+                    return;
+                mainWindow.BeginInvoke(() =>
+                {
+                    flyout.RefreshAudioDevices();
+                    mainWindow.RefreshOutputDevices();
+                });
+            };
             engine.SleepTimerChanged += () => mainWindow.BeginInvoke(() =>
             {
                 bool active = engine.IsSleepTimerActive;
@@ -188,13 +193,14 @@ internal static unsafe class Program
                         Win32.KillTimer(mainWindow.Handle, TIMER_SLEEP_TICK);
                 }
                 tray.Update(engine.GetSnapshot());
-                mainWindow.RefreshVisuals(clearIcons: false);
+                if (isWindowVisible)
+                    mainWindow.RefreshVisuals(clearIcons: false);
             });
 
             engine.StateChanged += snap => mainWindow.BeginInvoke(() =>
             {
                 tray.Update(snap);
-                if (snap.Sessions.Count > 0)
+                if (snap.Sessions.Count > 0 && (isWindowVisible || flyout.IsVisible))
                     iconRenderer.WarmupIconsAsync(snap.Sessions.Select(s => ((string?)s.AppKey, (string?)s.ExePath)));
                 bool live = snap.Sessions.Count > 0;
                 if (live != hasLiveSessions)

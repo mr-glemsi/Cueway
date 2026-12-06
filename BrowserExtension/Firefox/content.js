@@ -594,11 +594,11 @@
 
   function reportState(force = false) {
     if (window.__wmrVersion !== WMR_VERSION) return;
-    if (IS_TOP_FRAME) {
+    const state = buildState();
+    if (IS_TOP_FRAME && (force || state.hasMedia || hadMediaInFrame)) {
       reportPageMeta(force);
     }
 
-    const state = buildState();
     if (!IS_TOP_FRAME && !state.hasMedia) {
       if (hadMediaInFrame) {
         hadMediaInFrame = false;
@@ -611,11 +611,20 @@
       ensureWatcher(false);
       return;
     }
-    if (state.hasMedia) {
-      hadMediaInFrame = true;
-    }
 
     const signature = `${state.hasMedia ? 1 : 0}|${state.isInlinePreview ? 1 : 0}|${state.url || ""}|${state.title || ""}|${state.artist || ""}|${state.siteName || ""}|${state.isPlaying ? 1 : 0}|${state.isMuted ? 1 : 0}|${Math.round((state.volume ?? 1) * 100)}|${state.hasVideo ? 1 : 0}`;
+
+    if (IS_TOP_FRAME && !force && !state.hasMedia && !state.isInlinePreview && !hadMediaInFrame && lastSerialized === "") {
+      lastSerialized = signature;
+      ensureWatcher(false);
+      return;
+    }
+
+    if (state.hasMedia) {
+      hadMediaInFrame = true;
+    } else if (hadMediaInFrame) {
+      hadMediaInFrame = false;
+    }
 
     if (force || signature !== lastSerialized) {
       lastSerialized = signature;
@@ -788,12 +797,13 @@
       ensureWatcher(true);
     }
     if (!document.hidden) {
-      scheduleReport(true);
+      scheduleReport(false);
     }
   }
 
   function handlePageHide() {
     if (window.__wmrVersion !== WMR_VERSION) return;
+    const shouldNotify = hadMediaInFrame || Boolean(lastMediaSnapshot) || Boolean(hadMediaOnHost);
     lastMediaSnapshot = null;
     hadMediaOnHost = "";
     hadMediaInFrame = false;
@@ -801,6 +811,7 @@
     lastActiveEl = null;
     lastSerialized = "";
     lastPageMetaSig = "";
+    if (!shouldNotify) return;
     try {
       const res = api.runtime.sendMessage({
         type: "media_state",
@@ -812,7 +823,7 @@
 
   function handleNavChange() {
     if (window.__wmrVersion !== WMR_VERSION) return;
-    scheduleReport(true);
+    scheduleReport(false);
   }
 
   const events = ["play", "playing", "pause", "ended", "volumechange", "loadedmetadata", "emptied"];
@@ -866,5 +877,5 @@
     try { api.runtime.onMessage.removeListener(onRuntimeMessage); } catch {}
   };
 
-  scheduleReport(true);
+  scheduleReport(false);
 })();

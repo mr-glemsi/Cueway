@@ -80,7 +80,7 @@ internal sealed unsafe class MainWindow : IDisposable
     private nint _hwnd;
     private nint _cursorArrow;
     private nint _cursorHand;
-    private bool _uiDataDirty;
+    private volatile bool _uiDataDirty;
     private nint _windowBigIcon;
     private nint _windowSmallIcon;
     private uint _lastDwmBgHeader = uint.MaxValue;
@@ -316,6 +316,11 @@ internal sealed unsafe class MainWindow : IDisposable
 
     public void RefreshOutputDevices()
     {
+        if (!Win32.IsWindowVisible(_hwnd))
+        {
+            _uiDataDirty = true;
+            return;
+        }
         RefreshOutputDevicesCache(fresh: false);
         if (_openDropdown == DropdownKind.SessionOutputDevice)
         {
@@ -641,7 +646,10 @@ internal sealed unsafe class MainWindow : IDisposable
         }
         if (_uiDataDirty)
         {
+            _snapshot = _engine.GetSnapshot();
             _priorityApps = _stateStore.GetPriorityAppsSnapshot();
+            SyncDwmThemeIfNeeded();
+            ClampScroll();
             _uiDataDirty = false;
         }
         _settings = _stateStore.GetSettingsSnapshot();
@@ -1079,6 +1087,13 @@ internal sealed unsafe class MainWindow : IDisposable
 
     private void OnEngineStateChanged(RouterStateSnapshot snap)
     {
+        if (_disposed || _hwnd == 0) return;
+        if (!Win32.IsWindowVisible(_hwnd))
+        {
+            _uiDataDirty = true;
+            return;
+        }
+
         BeginInvoke(() =>
         {
             string? prevTargetId = _snapshot.ActiveTarget?.SessionId;
@@ -1104,6 +1119,7 @@ internal sealed unsafe class MainWindow : IDisposable
     {
         BeginInvoke(() =>
         {
+            bool visible = Win32.IsWindowVisible(_hwnd);
             var prevPriorityApps = _priorityApps;
             _priorityApps = _stateStore.GetPriorityAppsSnapshot();
             var nextSettings = _stateStore.GetSettingsSnapshot();
@@ -1111,7 +1127,7 @@ internal sealed unsafe class MainWindow : IDisposable
             bool langChanged = !string.Equals(_settings.Language, nextSettings.Language, StringComparison.OrdinalIgnoreCase);
             bool themeChanged = !string.Equals(_settings.Theme, nextSettings.Theme, StringComparison.OrdinalIgnoreCase);
             _settings = nextSettings;
-            if (Win32.IsWindowVisible(_hwnd) &&
+            if (visible &&
                 prevPriorityApps.Count > 1 &&
                 _priorityApps.Count == prevPriorityApps.Count &&
                 !string.Equals(prevPriorityApps[0].AppKey, _priorityApps[0].AppKey, StringComparison.OrdinalIgnoreCase) &&
@@ -1121,19 +1137,12 @@ internal sealed unsafe class MainWindow : IDisposable
             }
             if (topChanged)
                 ApplyAlwaysOnTop(_settings.AlwaysOnTop);
-            SyncDwmThemeIfNeeded();
-            if (themeChanged || _deviceColorsAccent != Theme.Accent)
+            if (themeChanged)
             {
-                _deviceColors = AudioDeviceColors.BuildDeviceColorMap(_outputDevices, Theme.IsLight, Theme.Accent);
-                _deviceColorsForLight = Theme.IsLight;
-                _deviceColorsAccent = Theme.Accent;
-                if (themeChanged)
-                {
-                    _iconRenderer.InvalidateThemeDependentIcons();
-                    _d2d.ClearIconCache();
-                    _iconRenderer.FlushRetiredIcons();
-                    _themeEditorWindow?.RefreshLocalizationAndTheme();
-                }
+                _iconRenderer.InvalidateThemeDependentIcons();
+                _d2d.ClearIconCache();
+                _iconRenderer.FlushRetiredIcons();
+                _themeEditorWindow?.RefreshLocalizationAndTheme();
             }
             if (langChanged && _hwnd != 0)
             {
@@ -1141,6 +1150,18 @@ internal sealed unsafe class MainWindow : IDisposable
                 Win32.SetWindowTextW(_hwnd, Strings.WindowTitle);
                 _themeEditorWindow?.RefreshLocalizationAndTheme();
                 _engine.Reevaluate();
+            }
+            if (!visible)
+            {
+                _uiDataDirty = true;
+                return;
+            }
+            SyncDwmThemeIfNeeded();
+            if (themeChanged || _deviceColorsAccent != Theme.Accent)
+            {
+                _deviceColors = AudioDeviceColors.BuildDeviceColorMap(_outputDevices, Theme.IsLight, Theme.Accent);
+                _deviceColorsForLight = Theme.IsLight;
+                _deviceColorsAccent = Theme.Accent;
             }
             KickAnimations();
         });
@@ -1165,6 +1186,11 @@ internal sealed unsafe class MainWindow : IDisposable
         BeginInvoke(() =>
         {
             _updateSnapshot = snap;
+            if (!Win32.IsWindowVisible(_hwnd))
+            {
+                _uiDataDirty = true;
+                return;
+            }
             ClampScroll();
             RequestRepaint();
         });
@@ -2508,7 +2534,7 @@ internal sealed unsafe class MainWindow : IDisposable
         return y;
     }
 
-    private int DrawMultiLivePlayerCards(int x, int y, int w, int headerH, IReadOnlyList<MediaSessionInfo> players, double nowMs)
+    private int DrawMultiLivePlayerCards(int x, int y, int w, int headerH, List<MediaSessionInfo> players, double nowMs)
     {
         int count = Math.Min(players.Count, 3);
         int gap = S(10);
@@ -3286,11 +3312,11 @@ internal sealed unsafe class MainWindow : IDisposable
                 string key = _priorityApps[i].AppKey;
                 float targetRelY = i * (rowH + rowGap);
                 _prioTargetY[key] = targetRelY;
-                if (!_prioAnimY.ContainsKey(key) || _settings.ReducedAnimations)
+                if (_settings.ReducedAnimations || !_prioAnimY.TryGetValue(key, out float curY))
                 {
                     _prioAnimY[key] = targetRelY;
                 }
-                else if (MathF.Abs(_prioAnimY[key] - targetRelY) > 0.35f)
+                else if (MathF.Abs(curY - targetRelY) > 0.35f)
                 {
                     _anySpringAnimating = true;
                 }
@@ -3349,7 +3375,7 @@ internal sealed unsafe class MainWindow : IDisposable
         return y;
     }
 
-    private int DrawPriorityRow(
+    private void DrawPriorityRow(
         int x, int hitY, float drawYFloat, int w,
         DiscoveredApp app, int index, int total, int headerH, double nowMs)
     {
@@ -3594,8 +3620,6 @@ internal sealed unsafe class MainWindow : IDisposable
 
         if (didTransform)
             _d2d.PopTransform();
-
-        return hitY + rowH;
     }
 
     // =========================================================================

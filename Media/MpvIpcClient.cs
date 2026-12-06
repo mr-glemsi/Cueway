@@ -12,6 +12,9 @@ internal readonly record struct MpvState(
 
 internal sealed class MpvIpcClient
 {
+    public static bool IsPipeAvailable(string pipeName)
+        => !string.IsNullOrWhiteSpace(pipeName) && File.Exists($@"\\.\pipe\{pipeName}");
+
     public MpvState QueryState(string pipeName)
     {
         if (string.IsNullOrWhiteSpace(pipeName))

@@ -270,7 +270,7 @@ internal static unsafe class ProcessResolver
         return index;
     }
 
-    private static Dictionary<int, (int Score, string Title)> BuildBestTitleMap(IReadOnlyList<Win32.VisibleWindowInfo> windows)
+    private static Dictionary<int, (int Score, string Title)> BuildBestTitleMap(List<Win32.VisibleWindowInfo> windows)
     {
         var map = new Dictionary<int, (int Score, string Title)>(windows.Count);
         foreach (var w in windows)

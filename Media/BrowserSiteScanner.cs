@@ -705,7 +705,7 @@ internal static unsafe partial class BrowserSiteScanner
     }
 
     private static List<BrowserWindowInfo> GetVisibleBrowserWindows(
-        IReadOnlyCollection<int> pids,
+        List<int> pids,
         IReadOnlyList<Win32.VisibleWindowInfo>? allVisibleWindows = null)
     {
         var results = new List<BrowserWindowInfo>();

@@ -41,7 +41,6 @@ internal sealed class MediaRouterEngine : IDisposable
     private string? _lastPlayedSessionId;
     private string? _lastPlayedAppKey;
     private MediaSessionInfo? _lastPlayedSnapshot;
-    private bool _gameGuardActive;
 
     private sealed record DuckedEntry(
         float OriginalVolume,
@@ -155,7 +154,7 @@ internal sealed class MediaRouterEngine : IDisposable
                 }
             }
             if (pidSet.Count > 0)
-                appOutMap = _audioService.GetAppOutputDeviceIds(pidSet.ToList());
+                appOutMap = _audioService.GetAppOutputDeviceIds(pidSet);
         }
         if (sessions.Count > 1 && (settings.AutoDuckingEnabled || settings.AutoPauseEnabled))
         {
@@ -177,7 +176,6 @@ internal sealed class MediaRouterEngine : IDisposable
             if (myGen < _lastCommittedEvalGen)
                 return;
             _lastCommittedEvalGen = myGen;
-            _gameGuardActive = gameActive;
 
             if (!string.IsNullOrEmpty(_lockedAppKey) && _stateStore.IsAppIgnored(_lockedAppKey))
             {
@@ -342,11 +340,8 @@ internal sealed class MediaRouterEngine : IDisposable
                 foreach (var kv in _autoDucked)
                 {
                     long ver = BumpRampVersionLocked(kv.Key);
-                    if (sessionMap.ContainsKey(kv.Key))
-                    {
-                        toUnduck.Add((kv.Key, kv.Value.OriginalVolume, kv.Value.Source, ver, kv.Value.ProcessIds));
-                    }
-                    else if (kv.Value.Source != SessionSource.BrowserBridge && kv.Value.ProcessIds.Length > 0)
+                    if (sessionMap.ContainsKey(kv.Key) ||
+                        (kv.Value.Source != SessionSource.BrowserBridge && kv.Value.ProcessIds.Length > 0))
                     {
                         toUnduck.Add((kv.Key, kv.Value.OriginalVolume, kv.Value.Source, ver, kv.Value.ProcessIds));
                     }
@@ -751,7 +746,7 @@ internal sealed class MediaRouterEngine : IDisposable
         // 2. Check if any trigger session stopped playing, disappeared, or moved to another output -> resume auto-paused sessions
         if (_autoPausedBy.Count > 0)
         {
-            var resumable = new List<string>();
+            List<string>? resumable = null;
             foreach (var kv in _autoPausedBy)
             {
                 string pausedId = kv.Key;
@@ -763,18 +758,21 @@ internal sealed class MediaRouterEngine : IDisposable
                     AreOnSameOutputDeviceLocked(pausedId, trigId, defaultOutId);
                 if (!triggerStillPlayingSameOutput)
                 {
-                    resumable.Add(pausedId);
+                    (resumable ??= []).Add(pausedId);
                 }
             }
 
-            foreach (string id in resumable)
+            if (resumable != null)
             {
-                if (sessionMap.TryGetValue(id, out var pausedSession) && !pausedSession.IsPlaying)
+                foreach (string id in resumable)
                 {
-                    toAutoResume.Add(id);
-                    _suppressNextTransition.Add(id);
+                    if (sessionMap.TryGetValue(id, out var pausedSession) && !pausedSession.IsPlaying)
+                    {
+                        toAutoResume.Add(id);
+                        _suppressNextTransition.Add(id);
+                    }
+                    _autoPausedBy.Remove(id);
                 }
-                _autoPausedBy.Remove(id);
             }
         }
     }
@@ -813,26 +811,34 @@ internal sealed class MediaRouterEngine : IDisposable
         // Migrate orphaned SessionIds (e.g. smtc: <-> audio:) or restore non-bridge WASAPI volume directly when a session vanished
         if (_autoDucked.Count > 0)
         {
-            var missingKeys = _autoDucked.Keys.Where(k => !sessionMap.ContainsKey(k)).ToList();
-            foreach (string oldKey in missingKeys)
+            List<string>? missingKeys = null;
+            foreach (string k in _autoDucked.Keys)
             {
-                if (!_autoDucked.Remove(oldKey, out var entry))
-                    continue;
+                if (!sessionMap.ContainsKey(k))
+                    (missingKeys ??= []).Add(k);
+            }
+            if (missingKeys != null)
+            {
+                foreach (string oldKey in missingKeys)
+                {
+                    if (!_autoDucked.Remove(oldKey, out var entry))
+                        continue;
 
-                MediaSessionInfo? successor = sessions.Find(s =>
-                    string.Equals(s.AppKey, entry.AppKey, StringComparison.OrdinalIgnoreCase) &&
-                    !_autoDucked.ContainsKey(s.SessionId));
-                if (successor != null)
-                {
-                    _autoDucked[successor.SessionId] = entry with
+                    MediaSessionInfo? successor = sessions.Find(s =>
+                        string.Equals(s.AppKey, entry.AppKey, StringComparison.OrdinalIgnoreCase) &&
+                        !_autoDucked.ContainsKey(s.SessionId));
+                    if (successor != null)
                     {
-                        Source = successor.Source,
-                        ProcessIds = successor.ProcessIds
-                    };
-                }
-                else if (entry.Source != SessionSource.BrowserBridge && entry.ProcessIds.Length > 0)
-                {
-                    toUnduck.Add((oldKey, entry.OriginalVolume, entry.Source, BumpRampVersionLocked(oldKey), entry.ProcessIds));
+                        _autoDucked[successor.SessionId] = entry with
+                        {
+                            Source = successor.Source,
+                            ProcessIds = successor.ProcessIds
+                        };
+                    }
+                    else if (entry.Source != SessionSource.BrowserBridge && entry.ProcessIds.Length > 0)
+                    {
+                        toUnduck.Add((oldKey, entry.OriginalVolume, entry.Source, BumpRampVersionLocked(oldKey), entry.ProcessIds));
+                    }
                 }
             }
         }
@@ -907,7 +913,7 @@ internal sealed class MediaRouterEngine : IDisposable
         // Restore volume once the triggering session stops playing, disappears, or moves to a different output device
         if (_autoDucked.Count > 0)
         {
-            var restorable = new List<string>();
+            List<string>? restorable = null;
             foreach (var kv in _autoDucked)
             {
                 bool triggerStillPlayingSameOutput =
@@ -917,20 +923,23 @@ internal sealed class MediaRouterEngine : IDisposable
                     AreOnSameOutputDeviceLocked(kv.Key, kv.Value.TriggerSessionId, defaultOutId);
                 if (!triggerStillPlayingSameOutput)
                 {
-                    restorable.Add(kv.Key);
+                    (restorable ??= []).Add(kv.Key);
                 }
             }
 
-            foreach (string id in restorable)
+            if (restorable != null)
             {
-                if (_autoDucked.Remove(id, out var entry))
+                foreach (string id in restorable)
                 {
-                    if (sessionMap.ContainsKey(id) ||
-                        (entry.Source != SessionSource.BrowserBridge && entry.ProcessIds.Length > 0))
+                    if (_autoDucked.Remove(id, out var entry))
                     {
-                        _recentRestoredOriginal[id] = (entry.OriginalVolume, nowDuckTick + 1200);
-                        long ver = BumpRampVersionLocked(id);
-                        toUnduck.Add((id, entry.OriginalVolume, entry.Source, ver, entry.ProcessIds));
+                        if (sessionMap.ContainsKey(id) ||
+                            (entry.Source != SessionSource.BrowserBridge && entry.ProcessIds.Length > 0))
+                        {
+                            _recentRestoredOriginal[id] = (entry.OriginalVolume, nowDuckTick + 1200);
+                            long ver = BumpRampVersionLocked(id);
+                            toUnduck.Add((id, entry.OriginalVolume, entry.Source, ver, entry.ProcessIds));
+                        }
                     }
                 }
             }
@@ -1041,20 +1050,34 @@ internal sealed class MediaRouterEngine : IDisposable
         List<(string SessionId, float TargetVol, SessionSource Source, long RampVersion)> toDuck,
         List<(string SessionId, float RestoreVol, SessionSource Source, long RampVersion, int[]? FallbackPids)> toUnduck)
     {
+        if ((!enabled || !micActive) && _micDucked.Count == 0)
+        {
+            _micStoppedSinceTick = 0;
+            return;
+        }
+
         var sessionMap = new Dictionary<string, MediaSessionInfo>(sessions.Count, StringComparer.Ordinal);
         foreach (var s in sessions)
             sessionMap[s.SessionId] = s;
 
         if (_micDucked.Count > 0)
         {
-            var stale = _micDucked.Keys.Where(k => !sessionMap.ContainsKey(k)).ToList();
-            foreach (string k in stale)
+            List<string>? stale = null;
+            foreach (string k in _micDucked.Keys)
             {
-                if (_micDucked.Remove(k, out var entry) &&
-                    entry.Source != SessionSource.BrowserBridge &&
-                    entry.ProcessIds.Length > 0)
+                if (!sessionMap.ContainsKey(k))
+                    (stale ??= []).Add(k);
+            }
+            if (stale != null)
+            {
+                foreach (string k in stale)
                 {
-                    toUnduck.Add((k, entry.OriginalVolume, entry.Source, BumpRampVersionLocked(k), entry.ProcessIds));
+                    if (_micDucked.Remove(k, out var entry) &&
+                        entry.Source != SessionSource.BrowserBridge &&
+                        entry.ProcessIds.Length > 0)
+                    {
+                        toUnduck.Add((k, entry.OriginalVolume, entry.Source, BumpRampVersionLocked(k), entry.ProcessIds));
+                    }
                 }
             }
         }

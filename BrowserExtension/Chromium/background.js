@@ -21,6 +21,7 @@ let flushTimer = null;
 let probeEpoch = 0;
 let connectInFlight = false;
 let connectWaiters = [];
+let lastSentTabsSig = null;
 
 function ensureConnected() {
   if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
@@ -74,13 +75,26 @@ function sendWs(payload) {
   return false;
 }
 
-function sendTabsNow() {
-  return sendWs({
+function tabStateSig(st) {
+  return `${st.tabId}|${st.windowId}|${st.url}|${st.title}|${st.artist}|${st.siteName || ""}|${(st.iconDataUrl || "").length}|${st.isPlaying ? 1 : 0}|${st.isPaused ? 1 : 0}|${st.isMuted ? 1 : 0}|${Math.round((Number.isFinite(Number(st.volume)) ? Number(st.volume) : 1) * 100)}|${st.hasVideo ? 1 : 0}|${st.hasAudio !== false ? 1 : 0}`;
+}
+
+function sendTabsNow(force = false) {
+  const tabs = Array.from(tabStates.values(), serializeTabState);
+  const sig = tabs.map(tabStateSig).join("\n");
+  if (!force && sig === lastSentTabsSig) {
+    return false;
+  }
+  const ok = sendWs({
     type: "tabs",
     browser: BROWSER_KEY,
     version: BRIDGE_PROTOCOL_VERSION,
-    tabs: Array.from(tabStates.values(), serializeTabState)
+    tabs
   });
+  if (ok) {
+    lastSentTabsSig = sig;
+  }
+  return ok;
 }
 
 function scheduleFlush() {
@@ -406,6 +420,7 @@ function teardownSocket(socket) {
   if (ws === socket) {
     ws = null;
     connected = false;
+    lastSentTabsSig = null;
     clearConnectTimeout();
     stopHeartbeat();
   }
@@ -443,11 +458,12 @@ function openWebSocket() {
     if (ws !== socket) return;
     clearConnectTimeout();
     connected = true;
+    lastSentTabsSig = null;
     reconnectDelayMs = 350;
     lastPongAt = Date.now();
     sendWs({ type: "hello", browser: BROWSER_KEY, version: BRIDGE_PROTOCOL_VERSION });
     if (tabStates.size > 0) {
-      sendTabsNow();
+      sendTabsNow(true);
     } else {
       scheduleFlush();
     }
@@ -693,13 +709,14 @@ function recomputeTabState(tabId, tabObj) {
   const meta = getEffectiveMeta(tabId, tabObj);
   const frames = tabFrames.get(tabId);
   const best = pickWinningFrame(frames);
+  const prev = tabStates.get(tabId);
+  const prevSig = prev ? tabStateSig(prev) : null;
 
   if (!best) {
     if (meta.audible && meta.url && !meta.inlinePreview) {
-      const prev = tabStates.get(tabId);
       const host = normHost(meta.url);
       const iconDataUrl = hostIconCache.get(host) || prev?.iconDataUrl || "";
-      tabStates.set(tabId, {
+      const nextState = {
         tabId,
         windowId: tabObj?.windowId || prev?.windowId || 0,
         url: meta.url,
@@ -716,9 +733,12 @@ function recomputeTabState(tabId, tabObj) {
         duration: 0,
         currentTime: 0,
         _frameId: -1
-      });
+      };
+      tabStates.set(tabId, nextState);
       ensureFaviconForTab(tabId, meta.url, meta.favIconUrl);
-      scheduleFlush();
+      if (prevSig !== tabStateSig(nextState)) {
+        scheduleFlush();
+      }
       return;
     }
 
@@ -735,11 +755,11 @@ function recomputeTabState(tabId, tabObj) {
   const title = best.frameId === 0
     ? (best.title || tabObj?.title || meta.title || "")
     : (tabObj?.title || meta.title || best.title || "");
-  const iconDataUrl = hostIconCache.get(host) || tabStates.get(tabId)?.iconDataUrl || "";
+  const iconDataUrl = hostIconCache.get(host) || prev?.iconDataUrl || "";
 
-  tabStates.set(tabId, {
+  const nextState = {
     tabId,
-    windowId: tabObj?.windowId || tabStates.get(tabId)?.windowId || 0,
+    windowId: tabObj?.windowId || prev?.windowId || 0,
     url: finalUrl,
     title,
     artist: best.artist || "",
@@ -754,10 +774,13 @@ function recomputeTabState(tabId, tabObj) {
     duration: Number(best.duration) || 0,
     currentTime: Number(best.currentTime) || 0,
     _frameId: best.frameId
-  });
+  };
+  tabStates.set(tabId, nextState);
 
   ensureFaviconForTab(tabId, finalUrl, meta.favIconUrl);
-  scheduleFlush();
+  if (prevSig !== tabStateSig(nextState)) {
+    scheduleFlush();
+  }
 }
 
 api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
@@ -888,6 +911,15 @@ api.tabs.onRemoved.addListener((tabId) => {
 });
 
 api.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  if (changeInfo.discarded !== true &&
+      !changeInfo.url &&
+      !changeInfo.favIconUrl &&
+      !changeInfo.title &&
+      changeInfo.status !== "complete" &&
+      typeof changeInfo.audible !== "boolean") {
+    return;
+  }
+
   ensureConnected();
   if (changeInfo.discarded === true) {
     if (removeTabTracking(tabId)) {
@@ -924,7 +956,11 @@ api.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   if (isHttp && (changeInfo.favIconUrl || changeInfo.title)) {
     getEffectiveMeta(tabId, tab);
     if (tabStates.has(tabId)) {
-      recomputeTabState(tabId, tab);
+      const host = normHost(tabUrl);
+      const skipFaviconOnly = !changeInfo.title && (BUILTIN_ICON_HOSTS.test(host) || hostIconCache.has(host));
+      if (!skipFaviconOnly) {
+        recomputeTabState(tabId, tab);
+      }
     }
   }
 
@@ -932,7 +968,20 @@ api.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
     getEffectiveMeta(tabId, tab);
     if (tabStates.has(tabId)) {
       recomputeTabState(tabId, tab);
-      api.tabs.sendMessage(tabId, { type: "query_state" }).catch(() => {});
+      const frames = tabFrames.get(tabId);
+      let recentlyReported = false;
+      if (frames) {
+        const now = Date.now();
+        for (const fr of frames.values()) {
+          if (now - (fr.updatedAt || 0) < 250) {
+            recentlyReported = true;
+            break;
+          }
+        }
+      }
+      if (!recentlyReported) {
+        api.tabs.sendMessage(tabId, { type: "query_state" }).catch(() => {});
+      }
     }
   }
 

@@ -595,7 +595,6 @@ internal static unsafe partial class CoreAudio
         }
 
         private NativeObject* _native;
-        private readonly nint* _vtbl;
         private GCHandle _selfHandle;
         private readonly Action<string, string?> _onDeviceChange;
         private int _disposed;
@@ -607,18 +606,18 @@ internal static unsafe partial class CoreAudio
             _onDeviceChange = onDeviceChange;
             _selfHandle = GCHandle.Alloc(this);
 
-            _vtbl = (nint*)NativeMemory.AllocZeroed(8, (nuint)sizeof(nint));
-            _vtbl[0] = (nint)(delegate* unmanaged[Stdcall]<NativeObject*, Guid*, nint*, int>)&QueryInterfaceImpl;
-            _vtbl[1] = (nint)(delegate* unmanaged[Stdcall]<NativeObject*, uint>)&AddRefImpl;
-            _vtbl[2] = (nint)(delegate* unmanaged[Stdcall]<NativeObject*, uint>)&ReleaseImpl;
-            _vtbl[3] = (nint)(delegate* unmanaged[Stdcall]<NativeObject*, char*, uint, int>)&OnDeviceStateChangedImpl;
-            _vtbl[4] = (nint)(delegate* unmanaged[Stdcall]<NativeObject*, char*, int>)&OnDeviceAddedImpl;
-            _vtbl[5] = (nint)(delegate* unmanaged[Stdcall]<NativeObject*, char*, int>)&OnDeviceRemovedImpl;
-            _vtbl[6] = (nint)(delegate* unmanaged[Stdcall]<NativeObject*, int, int, char*, int>)&OnDefaultDeviceChangedImpl;
-            _vtbl[7] = (nint)(delegate* unmanaged[Stdcall]<NativeObject*, char*, PROPERTYKEY, int>)&OnPropertyValueChangedImpl;
+            nint* vtbl = (nint*)NativeMemory.AllocZeroed(8, (nuint)sizeof(nint));
+            vtbl[0] = (nint)(delegate* unmanaged[Stdcall]<NativeObject*, Guid*, nint*, int>)&QueryInterfaceImpl;
+            vtbl[1] = (nint)(delegate* unmanaged[Stdcall]<NativeObject*, uint>)&AddRefImpl;
+            vtbl[2] = (nint)(delegate* unmanaged[Stdcall]<NativeObject*, uint>)&ReleaseImpl;
+            vtbl[3] = (nint)(delegate* unmanaged[Stdcall]<NativeObject*, char*, uint, int>)&OnDeviceStateChangedImpl;
+            vtbl[4] = (nint)(delegate* unmanaged[Stdcall]<NativeObject*, char*, int>)&OnDeviceAddedImpl;
+            vtbl[5] = (nint)(delegate* unmanaged[Stdcall]<NativeObject*, char*, int>)&OnDeviceRemovedImpl;
+            vtbl[6] = (nint)(delegate* unmanaged[Stdcall]<NativeObject*, int, int, char*, int>)&OnDefaultDeviceChangedImpl;
+            vtbl[7] = (nint)(delegate* unmanaged[Stdcall]<NativeObject*, char*, PROPERTYKEY, int>)&OnPropertyValueChangedImpl;
 
             _native = (NativeObject*)NativeMemory.AllocZeroed((nuint)sizeof(NativeObject));
-            _native->Vtbl = (nint)_vtbl;
+            _native->Vtbl = (nint)vtbl;
             _native->RefCount = 1;
             _native->ManagedHandle = GCHandle.ToIntPtr(_selfHandle);
         }

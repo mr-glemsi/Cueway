@@ -526,7 +526,7 @@ internal sealed class CoreAudioService : IDisposable
         Interlocked.Exchange(ref _suppressDeviceGuardUntilTick, Environment.TickCount64 + 4000);
 
         var uniquePids = new List<int>(pids.Count);
-        var seenAll = new HashSet<int>();
+        var seenAll = new HashSet<int>(pids.Count);
         foreach (int p in pids)
         {
             if (p > 0 && seenAll.Add(p))
@@ -631,7 +631,7 @@ internal sealed class CoreAudioService : IDisposable
             return;
 
         var uniquePids = new List<int>(Math.Min(pids.Count, 12));
-        var seen = new HashSet<int>();
+        var seen = new HashSet<int>(pids.Count);
         foreach (int p in pids)
         {
             if (p > 0 && seen.Add(p))
@@ -815,7 +815,7 @@ internal sealed class CoreAudioService : IDisposable
         if (pids.Count == 0)
             return null;
 
-        var pidSet = new HashSet<uint>();
+        var pidSet = new HashSet<uint>(pids.Count);
         foreach (int p in pids)
         {
             if (p > 0) pidSet.Add((uint)p);
@@ -848,7 +848,7 @@ internal sealed class CoreAudioService : IDisposable
         if (pids.Count == 0)
             return null;
 
-        var pidSet = new HashSet<uint>();
+        var pidSet = new HashSet<uint>(pids.Count);
         foreach (int p in pids)
         {
             if (p > 0) pidSet.Add((uint)p);
@@ -878,7 +878,7 @@ internal sealed class CoreAudioService : IDisposable
         if (pids.Count == 0)
             return null;
 
-        var pidSet = new HashSet<uint>();
+        var pidSet = new HashSet<uint>(pids.Count);
         foreach (int p in pids)
         {
             if (p > 0) pidSet.Add((uint)p);

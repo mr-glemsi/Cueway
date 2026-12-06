@@ -9,6 +9,7 @@ internal sealed unsafe class DynamicIconRenderer : IDisposable
 {
     private const string PngDataUrlPrefix = "data:image/png;base64,";
     private const int MaxIconBytes = 64 * 1024;
+    private const int MaxExeIconCacheEntries = 96;
 
     private static readonly string SiteIconsDir = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -24,6 +25,7 @@ internal sealed unsafe class DynamicIconRenderer : IDisposable
 
     private readonly object _cacheLock = new();
     private readonly Dictionary<string, nint> _exeIconCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Queue<string> _exeIconOrder = new();
     private readonly Dictionary<string, nint> _siteIconCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _cachedSiteIconHashes = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<int, nint> _brandIconCache = new();
@@ -257,7 +259,7 @@ internal sealed unsafe class DynamicIconRenderer : IDisposable
                 if (hIcon != 0) Win32.DestroyIcon(hIcon);
                 return existing;
             }
-            if (_exeIconCache.Count >= 256)
+            if (_exeIconCache.Count >= MaxExeIconCacheEntries)
             {
                 List<string>? zeroKeys = null;
                 foreach (var kv in _exeIconCache)
@@ -270,9 +272,17 @@ internal sealed unsafe class DynamicIconRenderer : IDisposable
                     foreach (string k in zeroKeys)
                         _exeIconCache.Remove(k);
                 }
+                while (_exeIconCache.Count >= MaxExeIconCacheEntries && _exeIconOrder.TryDequeue(out string? oldKey))
+                {
+                    if (_exeIconCache.Remove(oldKey, out nint evicted) && evicted != 0)
+                        _retiredIcons.Enqueue(evicted);
+                }
             }
-            if (hIcon != 0 || _exeIconCache.Count < 256)
+            if (hIcon != 0 || _exeIconCache.Count < MaxExeIconCacheEntries)
+            {
                 _exeIconCache[exePath] = hIcon;
+                _exeIconOrder.Enqueue(exePath);
+            }
             return hIcon;
         }
     }
@@ -467,12 +477,9 @@ internal sealed unsafe class DynamicIconRenderer : IDisposable
             }
             if (_siteIconCache.Count >= 128)
             {
-                foreach (string k in _siteIconCache.Keys)
-                {
-                    if (_siteIconCache.Remove(k, out nint evicted) && evicted != 0)
-                        _retiredIcons.Enqueue(evicted);
-                    break;
-                }
+                using var e = _siteIconCache.Keys.GetEnumerator();
+                if (e.MoveNext() && _siteIconCache.Remove(e.Current, out nint evicted) && evicted != 0)
+                    _retiredIcons.Enqueue(evicted);
             }
             _siteIconCache[cacheKey] = hIcon;
             return hIcon;
@@ -548,12 +555,9 @@ internal sealed unsafe class DynamicIconRenderer : IDisposable
             }
             if (_brandIconCache.Count >= 16)
             {
-                foreach (int k in _brandIconCache.Keys)
-                {
-                    if (_brandIconCache.Remove(k, out nint evicted) && evicted != 0)
-                        _retiredIcons.Enqueue(evicted);
-                    break;
-                }
+                using var e = _brandIconCache.Keys.GetEnumerator();
+                if (e.MoveNext() && _brandIconCache.Remove(e.Current, out nint evicted) && evicted != 0)
+                    _retiredIcons.Enqueue(evicted);
             }
             _brandIconCache[size] = hIcon;
             return hIcon;
@@ -1001,6 +1005,7 @@ internal sealed unsafe class DynamicIconRenderer : IDisposable
                 if (icon != 0) Win32.DestroyIcon(icon);
             }
             _exeIconCache.Clear();
+            _exeIconOrder.Clear();
 
             foreach (nint icon in _siteIconCache.Values)
             {

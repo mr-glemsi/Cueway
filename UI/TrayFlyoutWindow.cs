@@ -129,6 +129,7 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
             Interlocked.Exchange(ref self._vsyncPending, 0);
     };
     private byte _lastAppliedAlpha = 255;
+    private volatile bool _iconCacheDirty;
     private bool _disposed;
 
     public event Action? OpenDashboardRequested;
@@ -268,6 +269,11 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
     {
         if (_disposed || _hwnd == 0) return;
         Win32.KillTimer(_hwnd, TIMER_IDLE_RELEASE);
+        if (_iconCacheDirty)
+        {
+            _iconCacheDirty = false;
+            _d2d.ClearIconCache();
+        }
         _snapshot = _engine.GetSnapshot();
         _settings = _stateStore.GetSettingsSnapshot();
         _priorityApps = _stateStore.GetPriorityAppsSnapshot();
@@ -347,7 +353,15 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
 
     public void InvalidateIconCache() => _d2d.ClearIconCache();
 
-    private void OnIconsUpdated() => NotifyVisualRefresh(clearIcons: true);
+    private void OnIconsUpdated()
+    {
+        if (!Win32.IsWindowVisible(_hwnd))
+        {
+            _iconCacheDirty = true;
+            return;
+        }
+        NotifyVisualRefresh(clearIcons: true);
+    }
 
     public void RefreshVisuals()
     {
@@ -358,15 +372,12 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
 
     public void RefreshAudioDevices()
     {
-        if (_disposed || _hwnd == 0) return;
+        if (_disposed || _hwnd == 0 || !Win32.IsWindowVisible(_hwnd)) return;
         _outputDevices = _engine.GetOutputDevicesCached();
         RebuildOutputDeviceColorCache();
-        if (Win32.IsWindowVisible(_hwnd))
-        {
-            if (_openDrawer == FlyoutDrawer.AudioDevices || _openDrawer == FlyoutDrawer.AppOutputDevice)
-                PositionAndResize();
-            KickAnimations();
-        }
+        if (_openDrawer == FlyoutDrawer.AudioDevices || _openDrawer == FlyoutDrawer.AppOutputDevice)
+            PositionAndResize();
+        KickAnimations();
     }
 
     private void OnSleepTimerChanged() => NotifyVisualRefresh(clearIcons: false);

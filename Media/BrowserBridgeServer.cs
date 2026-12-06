@@ -356,7 +356,7 @@ internal sealed class BrowserBridgeServer : IDisposable
             while (!ct.IsCancellationRequested)
             {
                 var client = await listener.AcceptTcpClientAsync(ct).ConfigureAwait(false);
-                _ = Task.Run(() => HandleClientAsync(client, ct));
+                _ = Task.Run(() => HandleClientAsync(client, ct), CancellationToken.None);
             }
         }
         catch
@@ -656,25 +656,66 @@ internal sealed class BrowserBridgeServer : IDisposable
                 break;
 
             case "tabs":
+                bool changed = false;
                 lock (_connLock)
                 {
-                    if (normalizedBrowser != null)
+                    if (normalizedBrowser != null && !string.Equals(conn.BrowserKey, normalizedBrowser, StringComparison.Ordinal))
+                    {
                         conn.BrowserKey = normalizedBrowser;
-                    if (msg.Version > 0)
+                        changed = true;
+                    }
+                    if (msg.Version > 0 && conn.ProtocolVersion != msg.Version)
+                    {
                         conn.ProtocolVersion = msg.Version;
+                        changed = true;
+                    }
+                    List<BridgeTabDto> nextTabs;
                     if (msg.Tabs != null)
                     {
                         int cap = Math.Min(msg.Tabs.Count, MaxTabsPerConnection);
-                        conn.Tabs = msg.Tabs.GetRange(0, cap);
+                        nextTabs = msg.Tabs.GetRange(0, cap);
                     }
                     else
                     {
-                        conn.Tabs = [];
+                        nextTabs = [];
                     }
+                    if (!changed && !AreTabListsEquivalent(conn.Tabs, nextTabs))
+                        changed = true;
+                    conn.Tabs = nextTabs;
                 }
-                SessionsChanged?.Invoke();
+                if (changed)
+                    SessionsChanged?.Invoke();
                 break;
         }
+    }
+
+    private static bool AreTabListsEquivalent(List<BridgeTabDto> a, List<BridgeTabDto> b)
+    {
+        if (a.Count != b.Count)
+            return false;
+
+        for (int i = 0; i < a.Count; i++)
+        {
+            BridgeTabDto ta = a[i];
+            BridgeTabDto tb = b[i];
+            if (ta.TabId != tb.TabId ||
+                ta.WindowId != tb.WindowId ||
+                ta.IsPlaying != tb.IsPlaying ||
+                ta.IsPaused != tb.IsPaused ||
+                ta.IsMuted != tb.IsMuted ||
+                ta.HasVideo != tb.HasVideo ||
+                ta.HasAudio != tb.HasAudio ||
+                Math.Abs(ta.Volume - tb.Volume) > 0.001 ||
+                !string.Equals(ta.Url, tb.Url, StringComparison.Ordinal) ||
+                !string.Equals(ta.Title, tb.Title, StringComparison.Ordinal) ||
+                !string.Equals(ta.Artist, tb.Artist, StringComparison.Ordinal) ||
+                !string.Equals(ta.SiteName, tb.SiteName, StringComparison.Ordinal) ||
+                !string.Equals(ta.IconDataUrl, tb.IconDataUrl, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static bool IsHealthProbeRequest(string requestLine)

@@ -10,12 +10,16 @@ namespace Cueway.Media;
 
 internal sealed class MediaSessionManager : IDisposable
 {
+    private const int PassiveRefreshDebounceMs = 65;
+
     private readonly StateStore _stateStore;
     private readonly CoreAudioService _audioService;
     private readonly BrowserBridgeServer _bridgeServer;
     private readonly MpvIpcClient _mpvClient = new();
     private readonly SemaphoreSlim _refreshLock = new(1, 1);
     private readonly SemaphoreSlim _smtcInitLock = new(1, 1);
+    private readonly object _debounceLock = new();
+    private readonly System.Threading.Timer _debounceTimer;
     private int _refreshPending;
 
     private readonly object _sessionsLock = new();
@@ -60,10 +64,44 @@ internal sealed class MediaSessionManager : IDisposable
         _stateStore = stateStore;
         _audioService = audioService;
         _bridgeServer = bridgeServer;
+        _debounceTimer = new System.Threading.Timer(OnDebounceTimerElapsed, null, Timeout.Infinite, Timeout.Infinite);
         _bridgeServer.SessionsChanged += OnBridgeSessionsChanged;
     }
 
-    private void OnBridgeSessionsChanged() => _ = RefreshAsync();
+    private void OnDebounceTimerElapsed(object? state)
+    {
+        if (!_disposed)
+            _ = RefreshAsync();
+    }
+
+    private void RequestDebouncedRefresh()
+    {
+        if (_disposed) return;
+        lock (_debounceLock)
+        {
+            if (_disposed) return;
+            try
+            {
+                _debounceTimer.Change(PassiveRefreshDebounceMs, Timeout.Infinite);
+            }
+            catch (ObjectDisposedException) { }
+        }
+    }
+
+    private void CancelDebouncedRefresh()
+    {
+        lock (_debounceLock)
+        {
+            if (_disposed) return;
+            try
+            {
+                _debounceTimer.Change(Timeout.Infinite, Timeout.Infinite);
+            }
+            catch (ObjectDisposedException) { }
+        }
+    }
+
+    private void OnBridgeSessionsChanged() => RequestDebouncedRefresh();
 
     public async Task InitializeAsync()
     {
@@ -119,10 +157,10 @@ internal sealed class MediaSessionManager : IDisposable
     }
 
     private void OnSmtcSessionsChanged(GlobalSystemMediaTransportControlsSessionManager sender, SessionsChangedEventArgs args)
-        => _ = RefreshAsync();
+        => RequestDebouncedRefresh();
 
     private void OnSmtcCurrentSessionChanged(GlobalSystemMediaTransportControlsSessionManager sender, CurrentSessionChangedEventArgs args)
-        => _ = RefreshAsync();
+        => RequestDebouncedRefresh();
 
     public List<MediaSessionInfo> GetSessionsSnapshot()
     {
@@ -135,6 +173,7 @@ internal sealed class MediaSessionManager : IDisposable
     public async Task RefreshAsync()
     {
         if (_disposed) return;
+        CancelDebouncedRefresh();
 
         bool acquired;
         try
@@ -313,9 +352,68 @@ internal sealed class MediaSessionManager : IDisposable
                 await TryEnsureSmtcManagerAsync().ConfigureAwait(false);
 
             var settings = _stateStore.GetSettingsSnapshot();
+            var audioByPid = _audioService.GetAudioStatesByPid();
+            var bridgeTabs = _bridgeServer.GetAllTabsSnapshot();
+
+            IReadOnlyList<GlobalSystemMediaTransportControlsSession>? rawSmtcSessions = null;
+            if (_smtcManager != null)
+            {
+                try
+                {
+                    rawSmtcSessions = _smtcManager.GetSessions();
+                }
+                catch (COMException)
+                {
+                    var oldMgr = _smtcManager;
+                    _smtcManager = null;
+                    if (oldMgr != null)
+                    {
+                        try
+                        {
+                            oldMgr.SessionsChanged -= OnSmtcSessionsChanged;
+                            oldMgr.CurrentSessionChanged -= OnSmtcCurrentSessionChanged;
+                        }
+                        catch { }
+                    }
+                    rawSmtcSessions = [];
+                }
+                catch
+                {
+                    rawSmtcSessions = [];
+                }
+            }
+
+            if (audioByPid.Count == 0 &&
+                bridgeTabs.Count == 0 &&
+                (rawSmtcSessions == null || rawSmtcSessions.Count == 0))
+            {
+                bool hasRetainedTabs;
+                lock (_sessionsLock)
+                    hasRetainedTabs = _recentSmtcBrowserTabs.Count > 0;
+
+                if (!hasRetainedTabs && !MpvIpcClient.IsPipeAvailable(settings.MpvPipeName))
+                {
+                    bool needNotify = false;
+                    lock (_sessionsLock)
+                    {
+                        if (_currentSessions.Count > 0 || _smtcSessions.Count > 0 || _bridgeTargets.Count > 0)
+                        {
+                            _smtcSessions.Clear();
+                            _bridgeTargets.Clear();
+                            _currentSessions = [];
+                            needNotify = true;
+                        }
+                        PruneExpiredOptimistic(_optimisticPlayback);
+                        PruneExpiredOptimistic(_optimisticVolume);
+                    }
+                    if (needNotify)
+                        SessionsUpdated?.Invoke();
+                    return;
+                }
+            }
+
             var (procSnapshot, visibleWindows) = ProcessResolver.TakeSnapshotWithWindows();
             var procsByName = ProcessResolver.BuildNameIndex(procSnapshot);
-            var audioByPid = _audioService.GetAudioStatesByPid();
 
             var collected = new List<MediaSessionInfo>();
             var liveSmtcMap = new Dictionary<string, GlobalSystemMediaTransportControlsSession>(StringComparer.Ordinal);
@@ -342,7 +440,6 @@ internal sealed class MediaSessionManager : IDisposable
             }
 
             // 1. Companion browser extension sessions (each media tab is an independent live session)
-            var bridgeTabs = _bridgeServer.GetAllTabsSnapshot();
             if (bridgeTabs.Count > 0)
             {
                 var seenBridgeIds = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -451,36 +548,11 @@ internal sealed class MediaSessionManager : IDisposable
                 }
             }
 
-            if (_smtcManager != null)
+            if (rawSmtcSessions != null && rawSmtcSessions.Count > 0)
             {
-                IReadOnlyList<GlobalSystemMediaTransportControlsSession> rawSessions;
-                try
-                {
-                    rawSessions = _smtcManager.GetSessions();
-                }
-                catch (COMException)
-                {
-                    var oldMgr = _smtcManager;
-                    _smtcManager = null;
-                    if (oldMgr != null)
-                    {
-                        try
-                        {
-                            oldMgr.SessionsChanged -= OnSmtcSessionsChanged;
-                            oldMgr.CurrentSessionChanged -= OnSmtcCurrentSessionChanged;
-                        }
-                        catch { }
-                    }
-                    rawSessions = [];
-                }
-                catch
-                {
-                    rawSessions = [];
-                }
-
                 var seenIds = new Dictionary<string, int>(StringComparer.Ordinal);
 
-                foreach (var session in rawSessions)
+                foreach (var session in rawSmtcSessions)
                 {
                     try
                     {
@@ -849,7 +921,7 @@ internal sealed class MediaSessionManager : IDisposable
         }
     }
 
-    private static (int[] Pids, string ExePath) ExtractPidsAndExe(IReadOnlyList<RunningProcessInfo> procs)
+    private static (int[] Pids, string ExePath) ExtractPidsAndExe(List<RunningProcessInfo> procs)
     {
         var pids = new int[procs.Count];
         string exePath = string.Empty;
@@ -2063,7 +2135,12 @@ internal sealed class MediaSessionManager : IDisposable
 
     public void Dispose()
     {
-        _disposed = true;
+        lock (_debounceLock)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            try { _debounceTimer.Dispose(); } catch { }
+        }
         _bridgeServer.SessionsChanged -= OnBridgeSessionsChanged;
         if (_smtcManager != null)
         {

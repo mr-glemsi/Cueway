@@ -47,7 +47,6 @@ internal sealed unsafe class ThemeEditorWindow : IDisposable
     private int _backH;
     private uint _dpi = 96;
     private int _clientW = 480;
-    private int _clientH = 590;
 
     private string? _editingThemeId;
     private uint _bgRgb = 0x13161F;
@@ -434,7 +433,6 @@ internal sealed unsafe class ThemeEditorWindow : IDisposable
             {
                 case Win32.WM_SIZE:
                     inst._clientW = (int)(lParam & 0xFFFF);
-                    inst._clientH = (int)((lParam >> 16) & 0xFFFF);
                     inst.PositionEditControl();
                     inst.RequestRepaint();
                     return 0;
@@ -569,7 +567,6 @@ internal sealed unsafe class ThemeEditorWindow : IDisposable
         int w = Math.Max(1, rc.Width);
         int h = Math.Max(1, rc.Height);
         _clientW = w;
-        _clientH = h;
 
         EnsureBackBuffer(w, h);
         if (_backDc == 0) return;
@@ -696,7 +693,7 @@ internal sealed unsafe class ThemeEditorWindow : IDisposable
             y += S(78) + S(12);
 
             // Collapsible Advanced Settings section at bottom (above footer)
-            y = DrawAdvancedAccordion(dc, gfx, pad, y, contentW);
+            DrawAdvancedAccordion(dc, gfx, pad, y, contentW);
 
             // Footer buttons pinned at bottom
             int btnH = S(36);

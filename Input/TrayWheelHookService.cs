@@ -15,11 +15,10 @@ internal sealed unsafe class TrayWheelHookService : IDisposable
     private readonly MediaRouterEngine _engine;
     private readonly Action<Action> _dispatchToUiThread;
     private nint _hookHandle;
-    private volatile bool _trayWheelVolumeEnabled = true;
-    private volatile int _volumeStepPercent = 5;
+    private volatile bool _trayWheelVolumeEnabled;
+    private volatile int _volumeStepPercent;
     private bool _hasCachedRect;
     private Win32.RECT _cachedRect;
-    private long _cachedRectTick;
     private long _lastQueryTick;
     private int _rectRefreshPending;
     private int _wheelDeltaAccum;
@@ -74,7 +73,6 @@ internal sealed unsafe class TrayWheelHookService : IDisposable
     public void InvalidateRectCache()
     {
         _hasCachedRect = false;
-        _cachedRectTick = 0;
         _lastQueryTick = 0;
         _wheelDeltaAccum = 0;
         if (!_disposed && _trayWheelVolumeEnabled)
@@ -102,7 +100,6 @@ internal sealed unsafe class TrayWheelHookService : IDisposable
             {
                 _cachedRect = maybeRect.Value;
                 _hasCachedRect = true;
-                _cachedRectTick = Environment.TickCount64;
             }
         });
     }
