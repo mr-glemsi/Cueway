@@ -498,11 +498,12 @@ internal sealed class BrowserBridgeServer : IDisposable
         using var fragmentBuffer = new MemoryStream();
         byte fragmentedOpcode = 0;
 
+        using var idleCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var readCt = idleCts.Token;
+
         while (!ct.IsCancellationRequested)
         {
-            using var idleCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             idleCts.CancelAfter(ClientReadIdleTimeoutMs);
-            var readCt = idleCts.Token;
             if (!await ReadExactAsync(conn.Stream, headerBuf, 2, readCt).ConfigureAwait(false))
                 break;
 
@@ -545,6 +546,8 @@ internal sealed class BrowserBridgeServer : IDisposable
                     for (int i = 0; i < intLen; i++)
                         payload[i] ^= maskKey[i & 3];
                 }
+
+                idleCts.CancelAfter(Timeout.Infinite);
 
                 switch (opcode)
                 {
@@ -703,6 +706,7 @@ internal sealed class BrowserBridgeServer : IDisposable
                 ta.IsPlaying != tb.IsPlaying ||
                 ta.IsPaused != tb.IsPaused ||
                 ta.IsMuted != tb.IsMuted ||
+                ta.IsActive != tb.IsActive ||
                 ta.HasVideo != tb.HasVideo ||
                 ta.HasAudio != tb.HasAudio ||
                 Math.Abs(ta.Volume - tb.Volume) > 0.001 ||

@@ -141,18 +141,74 @@ internal static unsafe class ProcessResolver
     private static readonly List<int> _stalePids = new(64);
     private static int _pidCacheGen;
 
+    private static readonly object _snapCacheLock = new();
+    private static List<RunningProcessInfo>? _cachedProcSnapshot;
+    private static Dictionary<string, List<RunningProcessInfo>>? _cachedProcsByName;
+    private static long _cachedProcSnapshotTick;
+
     public static List<RunningProcessInfo> TakeSnapshot()
         => TakeSnapshotWithWindows().Processes;
+
+    public static bool? IsAnyCachedProcessNamed(string nameA, string nameB)
+    {
+        lock (_pidCacheLock)
+        {
+            if (_pidCache.Count == 0)
+                return null;
+            foreach (var entry in _pidCache.Values)
+            {
+                if (string.Equals(entry.Name, nameA, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(entry.Name, nameB, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    public static (List<RunningProcessInfo> Processes, Dictionary<string, List<RunningProcessInfo>> ByName, bool FromCache) TakeProcessSnapshotCached(int maxAgeMs = 750)
+    {
+        long now = Environment.TickCount64;
+        if (maxAgeMs > 0)
+        {
+            lock (_snapCacheLock)
+            {
+                if (_cachedProcSnapshot != null &&
+                    _cachedProcsByName != null &&
+                    now - _cachedProcSnapshotTick <= maxAgeMs)
+                {
+                    return (_cachedProcSnapshot, _cachedProcsByName, true);
+                }
+            }
+        }
+
+        var list = TakeProcessSnapshotCore(bestTitleByPid: null);
+        var byName = BuildNameIndex(list);
+        long capturedTick = Environment.TickCount64;
+        lock (_snapCacheLock)
+        {
+            _cachedProcSnapshot = list;
+            _cachedProcsByName = byName;
+            _cachedProcSnapshotTick = capturedTick;
+        }
+        return (list, byName, false);
+    }
 
     public static (List<RunningProcessInfo> Processes, List<Win32.VisibleWindowInfo> VisibleWindows) TakeSnapshotWithWindows()
     {
         var visibleWindows = Win32.SnapshotVisibleWindows();
         var bestTitleByPid = BuildBestTitleMap(visibleWindows);
+        var list = TakeProcessSnapshotCore(bestTitleByPid);
+        return (list, visibleWindows);
+    }
 
+    private static List<RunningProcessInfo> TakeProcessSnapshotCore(Dictionary<int, (int Score, string Title)>? bestTitleByPid)
+    {
         var list = new List<RunningProcessInfo>(256);
         nint snap = Win32.CreateToolhelp32Snapshot(Win32.TH32CS_SNAPPROCESS, 0);
         if (snap == 0 || snap == Win32.INVALID_HANDLE_VALUE)
-            return (list, visibleWindows);
+            return list;
 
         List<(int Pid, string Name)>? newPids = null;
         int gen;
@@ -186,7 +242,7 @@ internal static unsafe class ProcessResolver
                             nameSpan.Equals(cached.Name.AsSpan(), StringComparison.OrdinalIgnoreCase))
                         {
                             _pidCache[pid] = (cached.Name, cached.ExePath, gen);
-                            string title = bestTitleByPid.TryGetValue(pid, out var bt) ? bt.Title : string.Empty;
+                            string title = bestTitleByPid != null && bestTitleByPid.TryGetValue(pid, out var bt) ? bt.Title : string.Empty;
                             list.Add(new RunningProcessInfo(pid, cached.Name, cached.ExePath, title));
                         }
                         else
@@ -215,7 +271,7 @@ internal static unsafe class ProcessResolver
             {
                 string exePath = Win32.TryGetProcessImagePath((uint)pid) ?? string.Empty;
                 resolvedNew.Add((pid, name, exePath));
-                string title = bestTitleByPid.TryGetValue(pid, out var bt) ? bt.Title : string.Empty;
+                string title = bestTitleByPid != null && bestTitleByPid.TryGetValue(pid, out var bt) ? bt.Title : string.Empty;
                 list.Add(new RunningProcessInfo(pid, name, exePath, title));
             }
 
@@ -229,7 +285,7 @@ internal static unsafe class ProcessResolver
             }
         }
 
-        return (list, visibleWindows);
+        return list;
     }
 
     private static void PruneStalePidsLocked(int activeGen)
@@ -427,7 +483,8 @@ internal static unsafe class ProcessResolver
     public static ResolvedAppInfo ResolveSmtcAumid(
         string? aumid,
         string? mediaTitle,
-        IReadOnlyList<RunningProcessInfo> snapshot)
+        IReadOnlyList<RunningProcessInfo> snapshot,
+        Func<IReadOnlyList<Win32.VisibleWindowInfo>>? getVisibleWindows = null)
     {
         string raw = (aumid ?? string.Empty).Trim();
         if (string.IsNullOrEmpty(raw))
@@ -458,7 +515,7 @@ internal static unsafe class ProcessResolver
         // Firefox & Zen register AppUserModelIds such as:
         // - "308046B0AF4A39CB" (standard Firefox CityHash) or another 12-20 hex hash for Zen Browser
         // - "MozillaFirefox-308046B0AF4A39CB", "Zen-...", "Mozilla.Firefox..."
-        if (TryResolveBrowserAumid(raw, mediaTitle, snapshot, out var browserInfo))
+        if (TryResolveBrowserAumid(raw, mediaTitle, snapshot, out var browserInfo, getVisibleWindows))
         {
             return browserInfo;
         }
@@ -588,7 +645,8 @@ internal static unsafe class ProcessResolver
         string raw,
         string? mediaTitle,
         IReadOnlyList<RunningProcessInfo> snapshot,
-        out ResolvedAppInfo resolved)
+        out ResolvedAppInfo resolved,
+        Func<IReadOnlyList<Win32.VisibleWindowInfo>>? getVisibleWindows = null)
     {
         resolved = default;
 
@@ -666,19 +724,19 @@ internal static unsafe class ProcessResolver
                 // 308046B0AF4A39CB is Mozilla Firefox's canonical Program Files hash
                 if (raw.StartsWith("308046B", StringComparison.OrdinalIgnoreCase) &&
                     runningGeckoBrowsers.ContainsKey("firefox") &&
-                    !AnyTitleMatches(runningGeckoBrowsers.GetValueOrDefault("zen"), mediaTitle))
+                    !AnyTitleMatches(runningGeckoBrowsers.GetValueOrDefault("zen"), mediaTitle, getVisibleWindows))
                 {
                     chosenKey = "firefox";
                 }
                 else if (!string.IsNullOrWhiteSpace(mediaTitle) &&
                          runningGeckoBrowsers.TryGetValue("zen", out var zenProcs) &&
-                         AnyTitleMatches(zenProcs, mediaTitle))
+                         AnyTitleMatches(zenProcs, mediaTitle, getVisibleWindows))
                 {
                     chosenKey = "zen";
                 }
                 else if (!string.IsNullOrWhiteSpace(mediaTitle) &&
                          runningGeckoBrowsers.TryGetValue("firefox", out var ffProcs) &&
-                         AnyTitleMatches(ffProcs, mediaTitle))
+                         AnyTitleMatches(ffProcs, mediaTitle, getVisibleWindows))
                 {
                     chosenKey = "firefox";
                 }
@@ -699,7 +757,10 @@ internal static unsafe class ProcessResolver
         return false;
     }
 
-    private static bool AnyTitleMatches(List<RunningProcessInfo>? procs, string? mediaTitle)
+    private static bool AnyTitleMatches(
+        List<RunningProcessInfo>? procs,
+        string? mediaTitle,
+        Func<IReadOnlyList<Win32.VisibleWindowInfo>>? getVisibleWindows = null)
     {
         if (procs == null || string.IsNullOrWhiteSpace(mediaTitle)) return false;
         foreach (var p in procs)
@@ -707,6 +768,24 @@ internal static unsafe class ProcessResolver
             if (!string.IsNullOrWhiteSpace(p.MainWindowTitle) &&
                 p.MainWindowTitle.Contains(mediaTitle, StringComparison.OrdinalIgnoreCase))
                 return true;
+        }
+        if (getVisibleWindows != null)
+        {
+            var visibleWindows = getVisibleWindows();
+            foreach (var p in procs)
+            {
+                if (p.Pid <= 0) continue;
+                uint upid = (uint)p.Pid;
+                foreach (var w in visibleWindows)
+                {
+                    if ((w.Pid == upid || w.CorePid == upid) &&
+                        !string.IsNullOrWhiteSpace(w.Title) &&
+                        w.Title.Contains(mediaTitle, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
+                }
+            }
         }
         return false;
     }

@@ -20,7 +20,10 @@ internal sealed unsafe class MainWindow : IDisposable
     public const uint WM_APP_ANIM_FRAME = Win32.WM_APP + 202;
     private const nuint TIMER_UI_ANIM = 8050;
     private const nuint TIMER_IDLE_RELEASE = 8051;
-    private const uint IDLE_RELEASE_MS = 90_000;
+    private const nuint TIMER_CARD_DRAG_HOLD = 8052;
+    private const uint IDLE_RELEASE_MS = 15_000;
+    private const uint CARD_DRAG_HOLD_MS = 170;
+    private const int CARD_DRAG_THRESHOLD_PX = 6;
     private const uint UI_ANIM_FALLBACK_MS = 8;
     private const int UI_HIGHLIGHT_DURATION_MS = 900;
     private const int UI_BRIDGE_PULSE_DURATION_MS = 1800;
@@ -141,12 +144,38 @@ internal sealed unsafe class MainWindow : IDisposable
 
     private readonly List<HitRegion> _hitRegions = [];
     private readonly List<SliderRegion> _sliderRegions = [];
+    private bool _suppressHitRegistration;
     private string? _draggingSliderId;
     private string? _draggingSessionId;
     private int _dragTrackLeft;
     private int _dragTrackWidth;
     private float _dragPreviewVolume;
     private long _lastSliderDispatchTick;
+
+    // 2D Live Session card drag-and-drop reordering state (Control tab)
+    private string? _pendingCardDragSessionId;
+    private int _cardDragDownX;
+    private int _cardDragDownY;
+    private float _cardDragGrabOffsetX;
+    private float _cardDragGrabOffsetY;
+    private string? _draggingCardSessionId;
+    private int _draggingCardStartIndex = -1;
+    private int _draggingCardTargetIndex = -1;
+    private int _cardDragMouseX;
+    private int _cardDragMouseY;
+    private int _sessGridX;
+    private int _sessGridContentTop;
+    private int _sessGridColW;
+    private int _sessGridLastColW;
+    private int _sessGridColGap;
+    private int _sessGridCardH;
+    private int _sessGridRowGap;
+    private int _sessGridCount;
+    private bool _sessGridTwoCol;
+    private readonly Dictionary<string, (float X, float ContentY)> _sessCardAnimPos = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (float X, float ContentY)> _sessCardTargetPos = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, float> _sessCardLiftAnim = new(StringComparer.Ordinal);
+
     private RouterStateSnapshot _snapshot;
     private AppSettings _settings;
     private List<DiscoveredApp> _priorityApps;
@@ -201,6 +230,7 @@ internal sealed unsafe class MainWindow : IDisposable
 
     public nint Handle => _hwnd;
     public event Action<bool>? VisibilityChanged;
+    public event Action? IdleResourcesReleased;
     public event Action? ExitRequested;
 
     public MainWindow(
@@ -601,6 +631,7 @@ internal sealed unsafe class MainWindow : IDisposable
 
     private void SwitchToTab(TabKind nextTab)
     {
+        CancelSessionCardDrag();
         CancelHotkeyCapture();
         CloseOpenDropdown();
         if (_activeTab != nextTab)
@@ -676,6 +707,7 @@ internal sealed unsafe class MainWindow : IDisposable
         Win32.TryFocusWindow(_hwnd);
         VisibilityChanged?.Invoke(true);
         KickAnimations();
+        _startupService.EnsureScheduledTaskStatusLoaded();
 
         if (_settings.AutoCheckUpdates)
         {
@@ -699,6 +731,7 @@ internal sealed unsafe class MainWindow : IDisposable
     private void HideToTray()
     {
         if (_hwnd == 0) return;
+        CancelSessionCardDrag(releaseCapture: false);
         CancelHotkeyCapture();
         StopUiAnimTimer();
         _lastFrameMs = 0;
@@ -719,6 +752,9 @@ internal sealed unsafe class MainWindow : IDisposable
         _volAnim.Clear();
         _prioAnimY.Clear();
         _prioTargetY.Clear();
+        _sessCardAnimPos.Clear();
+        _sessCardTargetPos.Clear();
+        _sessCardLiftAnim.Clear();
         CloseOpenDropdown();
         _themeEditorWindow?.CloseAndRevert();
         _hoverId = null;
@@ -800,7 +836,32 @@ internal sealed unsafe class MainWindow : IDisposable
             _scrollY = _scrollTargetY;
             _hoverAnim.Clear();
             _prioAnimY.Clear();
+            _sessCardAnimPos.Clear();
+            _sessCardLiftAnim.Clear();
             return;
+        }
+
+        // Edge auto-scroll while dragging a Live Media Session card
+        if (_draggingCardSessionId != null)
+        {
+            int topEdge = S(64) + S(34);
+            int botEdge = _clientH - S(46);
+            int prevTargetY = _scrollTargetY;
+            if (_cardDragMouseY < topEdge && _scrollTargetY > 0)
+            {
+                _scrollTargetY = Math.Max(0, _scrollTargetY - Math.Max(2, (int)MathF.Round(S(360) * dt)));
+                ClampScroll();
+            }
+            else if (_cardDragMouseY > botEdge)
+            {
+                _scrollTargetY += Math.Max(2, (int)MathF.Round(S(360) * dt));
+                ClampScroll();
+            }
+            if (_scrollTargetY != prevTargetY)
+            {
+                UpdateCardDragTargetSlot();
+                _anySpringAnimating = true;
+            }
         }
 
         // 1. Smooth scroll easing
@@ -902,6 +963,73 @@ internal sealed unsafe class MainWindow : IDisposable
                     _prioAnimY[kv.Key] = kv.Value;
                 }
             }
+        }
+
+        // 4b. Smooth 2D FLIP session card grid positions (Control tab)
+        if (_sessCardTargetPos.Count > 0)
+        {
+            foreach (var kv in _sessCardTargetPos)
+            {
+                if (string.Equals(kv.Key, _draggingCardSessionId, StringComparison.Ordinal))
+                    continue;
+
+                if (_sessCardAnimPos.TryGetValue(kv.Key, out var curPos))
+                {
+                    float dx = kv.Value.X - curPos.X;
+                    float dy = kv.Value.ContentY - curPos.ContentY;
+                    if (MathF.Abs(dx) > 0.35f || MathF.Abs(dy) > 0.35f)
+                    {
+                        float k = 1f - MathF.Exp(-20f * dt);
+                        _sessCardAnimPos[kv.Key] = (curPos.X + dx * k, curPos.ContentY + dy * k);
+                        _anySpringAnimating = true;
+                    }
+                    else
+                    {
+                        _sessCardAnimPos[kv.Key] = kv.Value;
+                    }
+                }
+                else
+                {
+                    _sessCardAnimPos[kv.Key] = kv.Value;
+                }
+            }
+        }
+
+        // 4c. Smooth card lift/elevation spring while dragging & settling
+        if (_draggingCardSessionId != null && !_sessCardLiftAnim.ContainsKey(_draggingCardSessionId))
+            _sessCardLiftAnim[_draggingCardSessionId] = 0f;
+
+        if (_sessCardLiftAnim.Count > 0)
+        {
+            _animKeyScratch.Clear();
+            foreach (string k in _sessCardLiftAnim.Keys)
+                _animKeyScratch.Add(k);
+            _animPruneScratch.Clear();
+
+            for (int i = 0; i < _animKeyScratch.Count; i++)
+            {
+                string key = _animKeyScratch[i];
+                float prev = _sessCardLiftAnim[key];
+                bool isHeld = string.Equals(key, _draggingCardSessionId, StringComparison.Ordinal);
+                float target = isHeld ? 1f : 0f;
+                float speed = isHeld ? 22f : 18f;
+                float next = prev + (target - prev) * (1f - MathF.Exp(-speed * dt));
+                if (MathF.Abs(target - next) <= 0.004f)
+                {
+                    if (!isHeld)
+                        _animPruneScratch.Add(key);
+                    else
+                        _sessCardLiftAnim[key] = 1f;
+                }
+                else
+                {
+                    _sessCardLiftAnim[key] = next;
+                    _anySpringAnimating = true;
+                }
+            }
+
+            for (int i = 0; i < _animPruneScratch.Count; i++)
+                _sessCardLiftAnim.Remove(_animPruneScratch[i]);
         }
 
         // 5. Clear completed timed animations cleanly
@@ -1340,11 +1468,22 @@ internal sealed unsafe class MainWindow : IDisposable
                         inst.HandleUiAnimTimer();
                         return 0;
                     }
+                    if (wParam == TIMER_CARD_DRAG_HOLD)
+                    {
+                        Win32.KillTimer(hwnd, TIMER_CARD_DRAG_HOLD);
+                        if (inst._pendingCardDragSessionId != null && inst._draggingCardSessionId == null)
+                            inst.BeginSessionCardDrag(inst._cardDragDownX, inst._cardDragDownY);
+                        return 0;
+                    }
                     if (wParam == TIMER_IDLE_RELEASE)
                     {
                         Win32.KillTimer(hwnd, TIMER_IDLE_RELEASE);
                         if (!Win32.IsWindowVisible(hwnd))
-                            inst._d2d.ReleaseDeviceResources();
+                        {
+                            inst._d2d.TrimIdleCaches();
+                            inst._iconRenderer.FlushRetiredIcons();
+                            inst.IdleResourcesReleased?.Invoke();
+                        }
                         return 0;
                     }
                     if (inst._timerCallback != null && inst._timerCallback(wParam))
@@ -1415,8 +1554,9 @@ internal sealed unsafe class MainWindow : IDisposable
 
                 case Win32.WM_MOUSELEAVE:
                     inst._trackingMouse = false;
-                    inst._hoverIsHand = false;
-                    if (inst._hoverId != null && inst._draggingSliderId == null)
+                    if (inst._draggingCardSessionId == null)
+                        inst._hoverIsHand = false;
+                    if (inst._hoverId != null && inst._draggingSliderId == null && inst._draggingCardSessionId == null)
                     {
                         inst._hoverId = null;
                         inst.KickAnimations();
@@ -1433,6 +1573,7 @@ internal sealed unsafe class MainWindow : IDisposable
 
                 case Win32.WM_CAPTURECHANGED:
                     inst._pressedHitId = null;
+                    inst.CancelSessionCardDrag(releaseCapture: false);
                     if (inst._draggingSliderId != null)
                     {
                         inst._draggingSliderId = null;
@@ -1454,16 +1595,23 @@ internal sealed unsafe class MainWindow : IDisposable
                     if ((wParam & 0xFFFF) == Win32.WA_INACTIVE)
                     {
                         inst._pressedHitId = null;
+                        inst.CancelSessionCardDrag();
                         inst.CancelHotkeyCapture();
                     }
                     break;
 
                 case Win32.WM_KILLFOCUS:
                     inst._pressedHitId = null;
+                    inst.CancelSessionCardDrag();
                     inst.CancelHotkeyCapture();
                     break;
 
                 case 0x0100: // WM_KEYDOWN
+                    if (wParam == 0x1B && inst._draggingCardSessionId != null)
+                    {
+                        inst.CancelSessionCardDrag();
+                        return 0;
+                    }
                     if (wParam == 0x1B && inst._showWhatsNew)
                     {
                         inst.DismissWhatsNew();
@@ -1532,6 +1680,28 @@ internal sealed unsafe class MainWindow : IDisposable
         int x = unchecked((short)(lParam & 0xFFFF));
         int y = unchecked((short)((lParam >> 16) & 0xFFFF));
 
+        if (_pendingCardDragSessionId != null && _draggingCardSessionId == null)
+        {
+            int dx = x - _cardDragDownX;
+            int dy = y - _cardDragDownY;
+            int thresh = S(CARD_DRAG_THRESHOLD_PX);
+            if (dx * dx + dy * dy >= thresh * thresh)
+            {
+                BeginSessionCardDrag(x, y);
+            }
+        }
+
+        if (_draggingCardSessionId != null)
+        {
+            _cardDragMouseX = x;
+            _cardDragMouseY = y;
+            UpdateCardDragTargetSlot();
+            _hoverIsHand = true;
+            Win32.SetCursor(_cursorHand != 0 ? _cursorHand : _cursorArrow);
+            KickAnimations();
+            return;
+        }
+
         if (_draggingSliderId != null && _draggingSessionId != null)
         {
             float vol = Math.Clamp((float)(x - _dragTrackLeft) / Math.Max(1, _dragTrackWidth), 0f, 1f);
@@ -1564,7 +1734,7 @@ internal sealed unsafe class MainWindow : IDisposable
         }
 
         var slider = !_showWhatsNew && _openDropdown == DropdownKind.None ? FindSliderHit(x, y) : null;
-        if (slider != null && (topHit == null || !topHit.IsButton))
+        if (slider != null && (topHit == null || !topHit.IsButton || topHit.Id.Contains("_focus", StringComparison.Ordinal)))
         {
             _hoverIsHand = true;
             Win32.SetCursor(_cursorHand != 0 ? _cursorHand : _cursorArrow);
@@ -1603,6 +1773,33 @@ internal sealed unsafe class MainWindow : IDisposable
         if (slider == null || (topHit != null && topHit.IsButton && !topHit.Id.Contains("_focus", StringComparison.Ordinal)))
         {
             _pressedHitId = topHit?.Id;
+            if (_activeTab == TabKind.Control &&
+                !_showWhatsNew &&
+                _openDropdown == DropdownKind.None &&
+                _snapshot.Sessions.Count >= 2 &&
+                topHit != null &&
+                topHit.Id.StartsWith("sess_focus_", StringComparison.Ordinal))
+            {
+                string sessId = topHit.Id["sess_focus_".Length..];
+                int idx = _snapshot.Sessions.FindIndex(s => string.Equals(s.SessionId, sessId, StringComparison.Ordinal));
+                if (idx >= 0)
+                {
+                    var (sx, sContentY, _) = GetSessionGridSlotPos(idx);
+                    float curX = sx;
+                    float curScreenY = sContentY - _scrollY;
+                    if (_sessCardAnimPos.TryGetValue(sessId, out var animPos))
+                    {
+                        curX = animPos.X;
+                        curScreenY = animPos.ContentY - _scrollY;
+                    }
+                    _pendingCardDragSessionId = sessId;
+                    _cardDragDownX = x;
+                    _cardDragDownY = y;
+                    _cardDragGrabOffsetX = x - curX;
+                    _cardDragGrabOffsetY = y - curScreenY;
+                    Win32.SetTimer(_hwnd, TIMER_CARD_DRAG_HOLD, CARD_DRAG_HOLD_MS, 0);
+                }
+            }
             return false;
         }
 
@@ -1625,6 +1822,21 @@ internal sealed unsafe class MainWindow : IDisposable
     {
         int x = unchecked((short)(lParam & 0xFFFF));
         int y = unchecked((short)((lParam >> 16) & 0xFFFF));
+
+        if (_pendingCardDragSessionId != null)
+        {
+            Win32.KillTimer(_hwnd, TIMER_CARD_DRAG_HOLD);
+            _pendingCardDragSessionId = null;
+        }
+
+        if (_draggingCardSessionId != null)
+        {
+            _cardDragMouseX = x;
+            _cardDragMouseY = y;
+            UpdateCardDragTargetSlot();
+            CommitSessionCardDrop();
+            return;
+        }
 
         if (_draggingSliderId != null && _draggingSessionId != null)
         {
@@ -1858,10 +2070,9 @@ internal sealed unsafe class MainWindow : IDisposable
             _d2d.FillRoundedRect(padX, iconY, iconSz, iconSz, SF(6), Theme.Accent);
 
         int titleX = padX + iconSz + S(10);
-        _d2d.DrawText("Cueway", titleX, 0, titleX + S(90), headerH, 16, Win32.FW_BOLD, Theme.TextPrimary, _dpi);
 
         // Right cluster: optional Hook Off / Game Guard badge + Exit button
-        int exitW = S(72);
+        int exitW = Math.Clamp(_d2d.MeasureTextWidth(Strings.BtnExit, 12, Win32.FW_SEMIBOLD, _dpi) + S(28), S(72), S(112));
         int exitH = S(32);
         int exitY = (headerH - exitH) / 2;
         int exitX = w - padX - exitW;
@@ -1874,9 +2085,9 @@ internal sealed unsafe class MainWindow : IDisposable
             int hookX = rightEdge - hookPillW;
             int pillY = (headerH - S(24)) / 2;
             int pillH = S(24);
-            bool hookHovered = string.Equals(_hoverId, "hdr_hook_off", StringComparison.Ordinal);
+            float hookHovT = GetHoverT("hdr_hook_off");
             _d2d.FillAndStrokeRoundedRect(hookX, pillY, hookPillW, pillH, pillH * 0.5f,
-                Theme.RedSoft, 1f, Theme.Red, hookHovered ? 1f : 0.42f, 1.1f);
+                Theme.RedSoft, 1f, Theme.Red, 0.42f + 0.58f * hookHovT, 1.1f);
             _d2d.DrawText(hookOffText, hookX, pillY, hookX + hookPillW, pillY + pillH,
                 10, Win32.FW_SEMIBOLD, Theme.Red, _dpi, centered: true);
             _hitRegions.Add(new HitRegion(
@@ -1931,6 +2142,7 @@ internal sealed unsafe class MainWindow : IDisposable
         }
 
         int navX = Math.Clamp((w - navW) / 2, minNavX, Math.Max(minNavX, maxNavRight - navW));
+        _d2d.DrawText("Cueway", titleX, 0, Math.Clamp(navX - S(6), titleX + S(32), titleX + S(90)), headerH, 16, Win32.FW_BOLD, Theme.TextPrimary, _dpi);
         int navH = S(34);
         int navY = (headerH - navH) / 2;
 
@@ -2203,8 +2415,9 @@ internal sealed unsafe class MainWindow : IDisposable
         };
 
         _d2d.FillRect(0, y, w, barH, bgColor);
-        if (snap.Phase == UpdatePhase.Available && string.Equals(_hoverId, "upd_bar_click", StringComparison.Ordinal))
-            _d2d.FillRect(0, y, w, barH, Theme.Accent, 0.09f);
+        float updHovT = snap.Phase == UpdatePhase.Available ? GetHoverT("upd_bar_click") : 0f;
+        if (updHovT > 0.01f)
+            _d2d.FillRect(0, y, w, barH, Theme.Accent, 0.09f * updHovT);
         _d2d.FillRect(0, y + barH - 1, w, 1, lineColor, 0.55f);
 
         int btnH = S(28);
@@ -2489,13 +2702,13 @@ internal sealed unsafe class MainWindow : IDisposable
         int refH = S(26);
         int refX = x + w - refW;
 
-        _d2d.DrawText($"{Strings.SecLiveSessions} ({_snapshot.Sessions.Count})", x, y, refX - S(10), y + S(24),
+        _d2d.DrawText($"{Strings.SecLiveSessions} ({_snapshot.Sessions.Count})", x, y, refX - S(10), y + S(20),
             11, Win32.FW_BOLD, Theme.TextMuted, _dpi);
 
         if (y + refH > headerH)
         {
             float refHovT = GetHoverT("btn_refresh");
-            int refBtnY = liveHeaderY - S(2);
+            int refBtnY = liveHeaderY - S(3);
             uint refFg = Theme.BlendRgb(Theme.TextSecondary, Theme.TextPrimary, refHovT);
             _d2d.FillAndStrokeRoundedRect(refX, refBtnY, refW, refH, SF(8),
                 Theme.BlendRgb(Theme.BgCard, Theme.BgControlHover, refHovT), 1f,
@@ -2508,7 +2721,7 @@ internal sealed unsafe class MainWindow : IDisposable
                 "btn_refresh",
                 () => _ = _sessionManager.RefreshAsync());
         }
-        y += S(28);
+        y += S(24);
 
         if (_snapshot.Sessions.Count == 0)
         {
@@ -2516,31 +2729,172 @@ internal sealed unsafe class MainWindow : IDisposable
         }
         else
         {
+            _sessGridX = x;
+            _sessGridContentTop = y + _scrollY;
             bool twoCol = w >= S(620);
             int colGap = S(10);
             int colW = twoCol ? (w - colGap) / 2 : w;
             int cardH = S(112);
+            int rowGap = S(10);
 
+            _sessGridTwoCol = twoCol;
+            _sessGridColGap = colGap;
+            _sessGridColW = colW;
+            _sessGridLastColW = twoCol ? (w - colW - colGap) : w;
+            _sessGridCardH = cardH;
+            _sessGridRowGap = rowGap;
+            _sessGridCount = _snapshot.Sessions.Count;
+
+            if (_draggingCardSessionId != null)
+            {
+                int liveDragIdx = _snapshot.Sessions.FindIndex(s =>
+                    string.Equals(s.SessionId, _draggingCardSessionId, StringComparison.Ordinal));
+                if (liveDragIdx < 0)
+                {
+                    CancelSessionCardDrag();
+                }
+                else
+                {
+                    _draggingCardStartIndex = liveDragIdx;
+                    _draggingCardTargetIndex = Math.Clamp(_draggingCardTargetIndex, 0, _sessGridCount - 1);
+                }
+            }
+
+            if (_sessCardTargetPos.Count > _snapshot.Sessions.Count || _sessCardAnimPos.Count > _snapshot.Sessions.Count)
+            {
+                var liveIds = new HashSet<string>(_snapshot.Sessions.Count, StringComparer.Ordinal);
+                foreach (var s in _snapshot.Sessions)
+                    liveIds.Add(s.SessionId);
+                PruneSessionPosMap(_sessCardTargetPos, liveIds);
+                PruneSessionPosMap(_sessCardAnimPos, liveIds);
+            }
+
+            // 1. Magnetic C1 Aura Deck drop-slot placeholder behind cards
+            if (_draggingCardSessionId != null && _draggingCardTargetIndex >= 0 && _draggingCardTargetIndex < _sessGridCount)
+            {
+                var (slotX, slotContentY, slotW) = GetSessionGridSlotPos(_draggingCardTargetIndex);
+                int slotScreenY = slotContentY - _scrollY;
+                if (slotScreenY + cardH >= _bodyClipTop - S(16) && slotScreenY <= _bodyClipBottom + S(16))
+                    DrawSessionDropPlaceholder(slotX, slotScreenY, slotW, cardH, _draggingCardTargetIndex);
+            }
+
+            // 2. Assign target slot coordinates & pick elevated/topmost card to paint last
+            int elevatedIndex = -1;
+            float bestLift = 0.01f;
             for (int i = 0; i < _snapshot.Sessions.Count; i++)
             {
-                int col = twoCol ? (i % 2) : 0;
-                int row = twoCol ? (i / 2) : i;
-                int cx = x + col * (colW + colGap);
-                int cw = twoCol && col == 1 ? (x + w - cx) : colW;
-                int cy = y + row * (cardH + S(10));
-                if (cy + cardH < _bodyClipTop || cy > _bodyClipBottom)
-                    continue;
-                DrawSessionMixerCard(cx, cy, cw, cardH, _snapshot.Sessions[i], headerH, nowMs);
+                var sess = _snapshot.Sessions[i];
+                int visualSlot = i;
+                if (_draggingCardSessionId != null)
+                {
+                    if (i == _draggingCardStartIndex)
+                        visualSlot = _draggingCardTargetIndex;
+                    else if (_draggingCardStartIndex < _draggingCardTargetIndex && i > _draggingCardStartIndex && i <= _draggingCardTargetIndex)
+                        visualSlot = i - 1;
+                    else if (_draggingCardStartIndex > _draggingCardTargetIndex && i >= _draggingCardTargetIndex && i < _draggingCardStartIndex)
+                        visualSlot = i + 1;
+                }
+
+                var (targetX, targetContentY, _) = GetSessionGridSlotPos(visualSlot);
+                _sessCardTargetPos[sess.SessionId] = (targetX, targetContentY);
+                if (!_sessCardAnimPos.ContainsKey(sess.SessionId) || _settings.ReducedAnimations)
+                    _sessCardAnimPos[sess.SessionId] = (targetX, targetContentY);
+
+                bool isDragged = _draggingCardSessionId != null && i == _draggingCardStartIndex;
+                if (isDragged)
+                {
+                    elevatedIndex = i;
+                    bestLift = 2f;
+                }
+                else if (bestLift < 2f && _sessCardLiftAnim.TryGetValue(sess.SessionId, out float lv) && lv > bestLift)
+                {
+                    bestLift = lv;
+                    elevatedIndex = i;
+                }
+            }
+
+            bool suppressHits = _draggingCardSessionId != null;
+            _suppressHitRegistration = suppressHits;
+            try
+            {
+                // 3. Draw sibling cards in their animated 2D slots
+                for (int i = 0; i < _snapshot.Sessions.Count; i++)
+                {
+                    if (i == elevatedIndex)
+                        continue;
+
+                    var sess = _snapshot.Sessions[i];
+                    var pos = _sessCardAnimPos[sess.SessionId];
+                    int cx = (int)MathF.Round(pos.X);
+                    int cy = (int)MathF.Round(pos.ContentY - _scrollY);
+                    int cw = GetSessionCardWidthForX(cx, x, w, twoCol, colW, colGap);
+                    if (cy + cardH < _bodyClipTop - S(20) || cy > _bodyClipBottom + S(20))
+                        continue;
+                    DrawSessionMixerCard(cx, cy, cw, cardH, sess, headerH, nowMs, dragLift: 0f);
+                }
+
+                // 4. Draw elevated/dragged card last (top z-order with scale, shadow & aura)
+                if (elevatedIndex >= 0)
+                {
+                    var sess = _snapshot.Sessions[elevatedIndex];
+                    bool isDragged = _draggingCardSessionId != null && elevatedIndex == _draggingCardStartIndex;
+                    float lift = _settings.ReducedAnimations
+                        ? (isDragged ? 1f : 0f)
+                        : (_sessCardLiftAnim.TryGetValue(sess.SessionId, out float lv) ? lv : (isDragged ? 1f : 0f));
+
+                    float drawX;
+                    float drawY;
+                    int cw;
+                    if (isDragged)
+                    {
+                        var (_, _, targetSlotW) = GetSessionGridSlotPos(_draggingCardTargetIndex);
+                        cw = targetSlotW;
+                        drawX = Math.Clamp(_cardDragMouseX - _cardDragGrabOffsetX, x - S(14), x + w - cw + S(14));
+                        drawY = _cardDragMouseY - _cardDragGrabOffsetY;
+                    }
+                    else
+                    {
+                        var pos = _sessCardAnimPos[sess.SessionId];
+                        drawX = pos.X;
+                        drawY = pos.ContentY - _scrollY;
+                        cw = GetSessionCardWidthForX((int)MathF.Round(drawX), x, w, twoCol, colW, colGap);
+                    }
+
+                    bool didDragTransform = false;
+                    if (!_settings.ReducedAnimations && lift > 0.005f)
+                    {
+                        float scale = 1f + 0.032f * lift;
+                        _d2d.PushTransform(Direct2D.D2D1_MATRIX_3X2_F.ScaleAt(scale, scale, drawX + cw * 0.5f, drawY + cardH * 0.5f));
+                        didDragTransform = true;
+
+                        float shAlphaOuter = (Theme.IsLight ? 0.14f : 0.34f) * lift;
+                        float shAlphaInner = (Theme.IsLight ? 0.10f : 0.24f) * lift;
+                        _d2d.FillRoundedRect(drawX - S(3), drawY + S(10) * lift, cw + S(6), cardH + S(4), SF(16), 0x000000, shAlphaOuter);
+                        _d2d.FillRoundedRect(drawX - S(1), drawY + S(5) * lift, cw + S(2), cardH + S(2), SF(15), 0x000000, shAlphaInner);
+                    }
+
+                    DrawSessionMixerCard((int)MathF.Round(drawX), (int)MathF.Round(drawY), cw, cardH, sess, headerH, nowMs, dragLift: lift);
+
+                    if (!_settings.ReducedAnimations && lift > 0.02f)
+                        _d2d.DrawCardGlow(drawX, drawY, cw, cardH, SF(14), Theme.Accent, 0.80f * lift, Theme.IsLight, _dpi);
+
+                    if (didDragTransform)
+                        _d2d.PopTransform();
+                }
+            }
+            finally
+            {
+                _suppressHitRegistration = false;
             }
 
             int totalRows = twoCol ? (_snapshot.Sessions.Count + 1) / 2 : _snapshot.Sessions.Count;
-            y += totalRows * cardH + Math.Max(0, totalRows - 1) * S(10);
+            y += totalRows * cardH + Math.Max(0, totalRows - 1) * rowGap;
         }
 
         // 3. INLINE QUICK PRIORITY STRIP (immediately accessible without tabbing away)
         if (_priorityApps.Count > 0)
         {
-            y += S(14);
+            y += S(16);
             y = DrawQuickPriorityStrip(x, y, w, headerH);
         }
 
@@ -2564,14 +2918,14 @@ internal sealed unsafe class MainWindow : IDisposable
                               string.Equals(_snapshot.ActiveTarget.SessionId, s.SessionId, StringComparison.Ordinal);
             bool isLocked = _snapshot.IsManualLock && isPriority;
             string focusId = $"multi_focus_{s.SessionId}";
-            bool focusHovered = string.Equals(_hoverId, focusId, StringComparison.Ordinal);
+            float focusHovT = GetHoverT(focusId);
 
             uint borderRgb = isLocked ? Theme.Amber : (isPriority ? Theme.Accent : Theme.Green);
             uint cardBg = isPriority
                 ? Theme.BlendRgb(Theme.BgCardElevated, borderRgb, Theme.IsLight ? 0.06f : 0.11f)
                 : Theme.BgCardElevated;
 
-            _d2d.FillAndStrokeRoundedRect(cx, y, cw, cardH, SF(12),
+            _d2d.FillAndStrokeRoundedRect(cx, y, cw, cardH, SF(14),
                 cardBg, 1f, borderRgb, isPriority ? 0.88f : 0.68f, isPriority ? 1.5f : 1.15f);
 
             // Soft clipped aura highlight
@@ -2583,13 +2937,22 @@ internal sealed unsafe class MainWindow : IDisposable
                 ? GetHighlightIntensity(_highlightTargetStartMs, nowMs)
                 : 0f;
             if (cardGlow > 0.01f)
-                _d2d.DrawCardGlow(cx, y, cw, cardH, SF(12), borderRgb, cardGlow, Theme.IsLight, _dpi);
+                _d2d.DrawCardGlow(cx, y, cw, cardH, SF(14), borderRgb, cardGlow, Theme.IsLight, _dpi);
+
+            if (y + cardH > headerH)
+            {
+                var captured = s;
+                RegisterScrollableHit(
+                    new Win32.RECT { Left = cx, Top = y, Right = cx + cw, Bottom = y + cardH },
+                    focusId,
+                    () => _ = _engine.FocusSessionAsync(captured.SessionId));
+            }
 
             int pad = S(12);
             int icoBox = S(36);
             int icoY = y + S(12);
             _d2d.FillAndStrokeRoundedRect(cx + pad, icoY, icoBox, icoBox, SF(9),
-                Theme.BgCard, 1f, focusHovered ? Theme.Accent : Theme.BorderSubtle, 1f);
+                Theme.BgCard, 1f, Theme.BlendRgb(Theme.BorderSubtle, Theme.Accent, focusHovT), 1f);
 
             int icoSz = S(22);
             DrawAppIconOrMonogram(s.AppKey, s.ExePath, s.DisplayName,
@@ -2647,7 +3010,7 @@ internal sealed unsafe class MainWindow : IDisposable
             int nameMaxRight = Math.Clamp(textX + titleW, textX, Math.Max(textX, textRight - reserveRight));
 
             _d2d.DrawText(s.DisplayName, textX, y + S(11), textRight - reserveRight, y + S(30), 13, Win32.FW_BOLD,
-                focusHovered ? Theme.Accent : Theme.TextPrimary, _dpi);
+                Theme.BlendRgb(Theme.TextPrimary, Theme.Accent, focusHovT), _dpi);
 
             int curX = nameMaxRight + S(2);
             if (isWeb && curX + globeSz <= textRight)
@@ -2656,7 +3019,7 @@ internal sealed unsafe class MainWindow : IDisposable
                 curX += globeSz + globeGap;
             }
             if (curX + arrowSz <= textRight)
-                _d2d.DrawFocusArrowGlyph(curX, y + S(16), arrowSz, focusHovered ? Theme.Accent : Theme.TextMuted, _dpi);
+                _d2d.DrawFocusArrowGlyph(curX, y + S(16), arrowSz, Theme.BlendRgb(Theme.TextMuted, Theme.Accent, focusHovT), _dpi);
 
             if (isPriority)
             {
@@ -2676,12 +3039,6 @@ internal sealed unsafe class MainWindow : IDisposable
 
             if (y + cardH > headerH)
             {
-                var captured = s;
-                RegisterScrollableHit(
-                    new Win32.RECT { Left = cx, Top = y, Right = ctrlLeft - S(4), Bottom = y + S(56) },
-                    focusId,
-                    () => _ = _engine.FocusSessionAsync(captured.SessionId));
-
                 DrawControlCenterVolumeBar($"multi_vol_{s.SessionId}", s.SessionId, s.Volume, s.IsMuted,
                     cx + pad, y + S(66), cw - pad * 2, S(28), headerH);
             }
@@ -2775,6 +3132,14 @@ internal sealed unsafe class MainWindow : IDisposable
             int playY = rowCenterY - playSz / 2;
             int smallY = rowCenterY - smallBtn / 2;
 
+            if (y + cardH > headerH)
+            {
+                RegisterScrollableHit(
+                    new Win32.RECT { Left = x, Top = y, Right = x + w, Bottom = y + cardH },
+                    "act_focus",
+                    () => _ = _engine.FocusSessionAsync(playing.SessionId));
+            }
+
             bool showDevPill = _engine.IsPerAppAudioRoutingSupported && playing.ProcessIds.Length > 0;
             int devPillX = prevX;
             if (showDevPill)
@@ -2797,17 +3162,15 @@ internal sealed unsafe class MainWindow : IDisposable
                 _d2d.DrawText(devLabel, devPillX + S(23), devPillY, devPillX + devPillW - S(7), devPillY + devPillH,
                     10, Win32.FW_SEMIBOLD, devColor, _dpi);
 
-                var capturedPlay = playing;
-                RegisterScrollableHit(devAnchor, "act_dev_pill", () => OpenSessionOutputDeviceMenu(capturedPlay, devAnchor));
+                if (y + cardH > headerH)
+                {
+                    var capturedPlay = playing;
+                    RegisterScrollableHit(devAnchor, "act_dev_pill", () => OpenSessionOutputDeviceMenu(capturedPlay, devAnchor));
+                }
             }
 
             if (y + cardH > headerH)
             {
-                RegisterScrollableHit(
-                    new Win32.RECT { Left = x, Top = y, Right = devPillX - S(8), Bottom = y + cardH },
-                    "act_focus",
-                    () => _ = _engine.FocusSessionAsync(playing.SessionId));
-
                 DrawTransportButton("act_prev", TransportGlyph.Previous, prevX, smallY, smallBtn,
                     () => _ = _engine.DispatchMediaActionToSessionAsync(playing.SessionId, MediaActionKind.Previous), circular: true);
                 DrawTransportButton("act_play", playing.IsPlaying ? TransportGlyph.Pause : TransportGlyph.Play, playX, playY, playSz,
@@ -2909,7 +3272,218 @@ internal sealed unsafe class MainWindow : IDisposable
         return y + cardH;
     }
 
-    private void DrawSessionMixerCard(int x, int y, int w, int h, MediaSessionInfo session, int headerH, double nowMs)
+    private (int X, int ContentY, int W) GetSessionGridSlotPos(int slotIndex)
+    {
+        int clamped = Math.Max(0, slotIndex);
+        int col = _sessGridTwoCol ? (clamped % 2) : 0;
+        int row = _sessGridTwoCol ? (clamped / 2) : clamped;
+        int sx = _sessGridX + col * (_sessGridColW + _sessGridColGap);
+        int sw = (_sessGridTwoCol && col == 1) ? _sessGridLastColW : _sessGridColW;
+        int sy = _sessGridContentTop + row * (_sessGridCardH + _sessGridRowGap);
+        return (sx, sy, sw);
+    }
+
+    private static int GetSessionCardWidthForX(int cx, int gridX, int gridW, bool twoCol, int colW, int colGap)
+    {
+        if (!twoCol)
+            return gridW;
+        return cx > gridX + colW / 2 ? (gridX + gridW - (gridX + colW + colGap)) : colW;
+    }
+
+    private static void PruneSessionPosMap<T>(Dictionary<string, T> map, HashSet<string> liveIds)
+    {
+        List<string>? stale = null;
+        foreach (string k in map.Keys)
+        {
+            if (!liveIds.Contains(k))
+                (stale ??= []).Add(k);
+        }
+        if (stale != null)
+        {
+            foreach (string k in stale)
+                map.Remove(k);
+        }
+    }
+
+    private void BeginSessionCardDrag(int mouseX, int mouseY)
+    {
+        if (_activeTab != TabKind.Control || _pendingCardDragSessionId == null || _snapshot.Sessions.Count < 2)
+        {
+            _pendingCardDragSessionId = null;
+            return;
+        }
+
+        int idx = _snapshot.Sessions.FindIndex(s =>
+            string.Equals(s.SessionId, _pendingCardDragSessionId, StringComparison.Ordinal));
+        if (idx < 0)
+        {
+            _pendingCardDragSessionId = null;
+            return;
+        }
+
+        if (_hwnd != 0)
+            Win32.KillTimer(_hwnd, TIMER_CARD_DRAG_HOLD);
+
+        _draggingCardSessionId = _pendingCardDragSessionId;
+        _draggingCardStartIndex = idx;
+        _draggingCardTargetIndex = idx;
+        _pendingCardDragSessionId = null;
+        _pressedHitId = null;
+        _hoverId = null;
+        _cardDragMouseX = mouseX;
+        _cardDragMouseY = mouseY;
+        _hoverIsHand = true;
+        Win32.SetCursor(_cursorHand != 0 ? _cursorHand : _cursorArrow);
+        CloseOpenDropdown();
+        if (_hwnd != 0)
+            Win32.SetCapture(_hwnd);
+        KickAnimations();
+    }
+
+    private void UpdateCardDragTargetSlot()
+    {
+        if (_draggingCardSessionId == null || _sessGridCount <= 0)
+            return;
+
+        float floatX = _cardDragMouseX - _cardDragGrabOffsetX;
+        float floatContentY = (_cardDragMouseY - _cardDragGrabOffsetY) + _scrollY;
+        float cx = floatX + _sessGridColW * 0.5f;
+        float cy = floatContentY + _sessGridCardH * 0.5f;
+
+        float normX = MathF.Max(1f, _sessGridColW * 0.5f);
+        float normY = MathF.Max(1f, _sessGridCardH * 0.5f);
+
+        int bestSlot = _draggingCardTargetIndex >= 0 ? _draggingCardTargetIndex : 0;
+        float bestDist = float.MaxValue;
+        float curDist = float.MaxValue;
+        bool insideBestCore = false;
+
+        for (int i = 0; i < _sessGridCount; i++)
+        {
+            var (sx, sy, sw) = GetSessionGridSlotPos(i);
+            float scx = sx + sw * 0.5f;
+            float scy = sy + _sessGridCardH * 0.5f;
+            float dx = (cx - scx) / normX;
+            float dy = (cy - scy) / normY;
+            float d = dx * dx + dy * dy;
+
+            if (i == _draggingCardTargetIndex)
+                curDist = d;
+
+            if (d < bestDist)
+            {
+                bestDist = d;
+                bestSlot = i;
+                insideBestCore = MathF.Abs(cx - scx) <= sw * 0.38f && MathF.Abs(cy - scy) <= _sessGridCardH * 0.38f;
+            }
+        }
+
+        if (bestSlot != _draggingCardTargetIndex)
+        {
+            if (insideBestCore || bestDist < curDist * 0.88f)
+            {
+                _draggingCardTargetIndex = bestSlot;
+                KickAnimations();
+            }
+        }
+    }
+
+    private void CommitSessionCardDrop()
+    {
+        if (_draggingCardSessionId == null)
+            return;
+
+        string draggedId = _draggingCardSessionId;
+        int startIdx = _draggingCardStartIndex;
+        int targetIdx = _draggingCardTargetIndex;
+
+        float dropX = Math.Clamp(_cardDragMouseX - _cardDragGrabOffsetX,
+            _sessGridX - S(14),
+            _sessGridX + (_sessGridTwoCol ? (_sessGridColW + _sessGridColGap + _sessGridLastColW) : _sessGridColW) - _sessGridColW + S(14));
+        float dropContentY = (_cardDragMouseY - _cardDragGrabOffsetY) + _scrollY;
+        _sessCardAnimPos[draggedId] = (dropX, dropContentY);
+
+        _draggingCardSessionId = null;
+        _draggingCardStartIndex = -1;
+        _draggingCardTargetIndex = -1;
+        _pressedHitId = null;
+        Win32.ReleaseCapture();
+
+        if (startIdx >= 0 && targetIdx >= 0 && startIdx != targetIdx &&
+            startIdx < _snapshot.Sessions.Count && targetIdx < _snapshot.Sessions.Count)
+        {
+            var dragged = _snapshot.Sessions[startIdx];
+            var anchor = _snapshot.Sessions[targetIdx];
+            bool movedEarlier = targetIdx < startIdx;
+            bool droppedAtTop = targetIdx == 0;
+
+            _engine.ApplySessionDropOrder(dragged, anchor, movedEarlier, droppedAtTop);
+            _snapshot = _engine.GetSnapshot();
+            _priorityApps = _stateStore.GetPriorityAppsSnapshot();
+
+            if (!string.Equals(dragged.AppKey, anchor.AppKey, StringComparison.OrdinalIgnoreCase))
+                TriggerPriorityMoveFeedback(dragged.AppKey, movedUp: movedEarlier);
+            if (droppedAtTop)
+                TriggerTargetChangeFeedback(_snapshot.ActiveTarget?.SessionId ?? dragged.SessionId);
+        }
+
+        KickAnimations();
+    }
+
+    private void CancelSessionCardDrag(bool releaseCapture = true)
+    {
+        if (_hwnd != 0)
+            Win32.KillTimer(_hwnd, TIMER_CARD_DRAG_HOLD);
+
+        _pendingCardDragSessionId = null;
+
+        if (_draggingCardSessionId != null)
+        {
+            string draggedId = _draggingCardSessionId;
+            float curX = Math.Clamp(_cardDragMouseX - _cardDragGrabOffsetX,
+                _sessGridX - S(14),
+                _sessGridX + (_sessGridTwoCol ? (_sessGridColW + _sessGridColGap + _sessGridLastColW) : _sessGridColW) - _sessGridColW + S(14));
+            float curContentY = (_cardDragMouseY - _cardDragGrabOffsetY) + _scrollY;
+            _sessCardAnimPos[draggedId] = (curX, curContentY);
+
+            _draggingCardSessionId = null;
+            _draggingCardStartIndex = -1;
+            _draggingCardTargetIndex = -1;
+            if (releaseCapture)
+                Win32.ReleaseCapture();
+            KickAnimations();
+        }
+    }
+
+    private void DrawSessionDropPlaceholder(int x, int y, int w, int h, int targetSlotIndex)
+    {
+        _d2d.FillAndStrokeRoundedRect(x, y, w, h, SF(14),
+            Theme.AccentSoft, Theme.IsLight ? 0.36f : 0.22f,
+            Theme.Accent, 0.56f, 1.35f);
+
+        _d2d.PushClip(x, y, w, h);
+        _d2d.FillRadialAura(x + w * 0.5f, y + h * 0.5f, w * 0.45f, h * 0.65f,
+            Theme.Accent, Theme.IsLight ? 0.08f : 0.14f);
+        _d2d.PopClip();
+
+        int inset = S(7);
+        _d2d.DrawRoundedRect(x + inset, y + inset, w - inset * 2, h - inset * 2, SF(9),
+            Theme.Accent, 1f, 0.22f);
+
+        string slotBadge = targetSlotIndex == 0
+            ? $"#1 • {Strings.BadgePriorityTarget}"
+            : $"#{targetSlotIndex + 1}";
+        int pillW = Math.Max(S(46), _d2d.MeasureTextWidth(slotBadge, 11, Win32.FW_BOLD, _dpi) + S(22));
+        int pillH = S(26);
+        int pillX = x + (w - pillW) / 2;
+        int pillY = y + (h - pillH) / 2;
+        _d2d.FillAndStrokeRoundedRect(pillX, pillY, pillW, pillH, pillH * 0.5f,
+            Theme.BgCardElevated, 0.92f, Theme.Accent, 0.70f, 1.1f);
+        _d2d.DrawText(slotBadge, pillX, pillY, pillX + pillW, pillY + pillH,
+            11, Win32.FW_BOLD, Theme.Accent, _dpi, centered: true);
+    }
+
+    private void DrawSessionMixerCard(int x, int y, int w, int h, MediaSessionInfo session, int headerH, double nowMs, float dragLift = 0f)
     {
         bool isTarget = _snapshot.ActiveTarget != null &&
                         string.Equals(_snapshot.ActiveTarget.SessionId, session.SessionId, StringComparison.Ordinal);
@@ -2921,7 +3495,7 @@ internal sealed unsafe class MainWindow : IDisposable
         string outBtnId = $"sess_out_{session.SessionId}";
         string ignBtnId = $"sess_ign_{session.SessionId}";
         string volPrefix = $"sess_vol_{session.SessionId}";
-        float focusHov = GetHoverT(focusId);
+        float focusHov = dragLift > 0.02f ? 0f : GetHoverT(focusId);
 
         string? assignedDevId = _engine.GetSessionOutputDeviceId(session.SessionId);
         uint devColor = GetEffectiveDeviceColor(assignedDevId);
@@ -2931,12 +3505,28 @@ internal sealed unsafe class MainWindow : IDisposable
             ? Theme.BlendRgb(Theme.BgCardElevated, priorityColor, Theme.IsLight ? 0.06f : 0.11f)
             : Theme.BgCard;
         uint bg = Theme.BlendRgb(baseBg, Theme.BgCardHover, focusHov * 0.65f);
+        if (dragLift > 0.01f)
+            bg = Theme.BlendRgb(bg, Theme.BgCardElevated, 0.85f * dragLift);
+
         uint border = isTarget
             ? priorityColor
             : Theme.BlendRgb(Theme.BorderSubtle, Theme.Accent, focusHov);
+        if (dragLift > 0.01f)
+            border = Theme.BlendRgb(border, Theme.Accent, 0.92f * dragLift);
+
+        float borderAlpha = isTarget ? 0.90f : (dragLift > 0.01f ? 0.95f : 1f);
+        float strokeW = isTarget || dragLift > 0.35f ? 1.5f : 1f;
 
         _d2d.FillAndStrokeRoundedRect(x, y, w, h, SF(14),
-            bg, 1f, border, isTarget ? 0.90f : 1f, isTarget ? 1.5f : 1f);
+            bg, 1f, border, borderAlpha, strokeW);
+
+        if (dragLift > 0.02f)
+        {
+            _d2d.PushClip(x, y, w, h);
+            _d2d.FillRadialAura(x + S(48), y + S(32), S(120), S(80), Theme.Accent,
+                (Theme.IsLight ? 0.09f : 0.15f) * dragLift);
+            _d2d.PopClip();
+        }
 
         float rowGlow = isTarget && string.Equals(_highlightTargetSessionId, session.SessionId, StringComparison.Ordinal)
             ? GetHighlightIntensity(_highlightTargetStartMs, nowMs)
@@ -3011,6 +3601,26 @@ internal sealed unsafe class MainWindow : IDisposable
 
         _d2d.DrawText(session.FormattedMediaTitle, textX, y + S(32), textRight, y + S(50), 11, Win32.FW_NORMAL, Theme.TextSecondary, _dpi);
 
+        // Bottom control row: [Thick C1 Volume Bar] [⇄ Device Color Button] [⊘ Ignore]
+        int botY = y + h - pad - S(28);
+        int smallSz = S(28);
+        int ignX = x + w - pad - smallSz;
+        bool showOutBtn = _engine.IsPerAppAudioRoutingSupported && session.ProcessIds.Length > 0;
+        int outX = showOutBtn ? ignX - S(6) - smallSz : ignX;
+        int volRight = (showOutBtn ? outX : ignX) - S(8);
+        int volX = x + pad;
+        int volW = Math.Max(S(80), volRight - volX);
+
+        // Register full card backdrop hit FIRST so buttons/sliders added after take priority in reverse hit-test order
+        if (y + h > headerH)
+        {
+            var captured = session;
+            RegisterScrollableHit(
+                new Win32.RECT { Left = x, Top = y, Right = x + w, Bottom = y + h },
+                focusId,
+                () => _ = _engine.FocusSessionAsync(captured.SessionId));
+        }
+
         // Status pill (clickable Play/Pause toggle!)
         float statusHovT = GetHoverT(playToggleId);
         _d2d.FillAndStrokeRoundedRect(statusX, statusY, statusW, lockH, lockH * 0.5f,
@@ -3028,24 +3638,9 @@ internal sealed unsafe class MainWindow : IDisposable
             () => _engine.ToggleManualLockOnActiveOrSelected(session.SessionId),
             ptSize: 10);
 
-        // Bottom control row: [Thick C1 Volume Bar] [⇄ Device Color Button] [⊘ Ignore]
-        int botY = y + h - pad - S(28);
-        int smallSz = S(28);
-        int ignX = x + w - pad - smallSz;
-        bool showOutBtn = _engine.IsPerAppAudioRoutingSupported && session.ProcessIds.Length > 0;
-        int outX = showOutBtn ? ignX - S(6) - smallSz : ignX;
-        int volRight = (showOutBtn ? outX : ignX) - S(8);
-        int volX = x + pad;
-        int volW = Math.Max(S(80), volRight - volX);
-
         if (y + h > headerH)
         {
             var captured = session;
-            RegisterScrollableHit(
-                new Win32.RECT { Left = x, Top = y, Right = statusX - S(4), Bottom = botY - S(4) },
-                focusId,
-                () => _ = _engine.FocusSessionAsync(captured.SessionId));
-
             RegisterScrollableHit(
                 new Win32.RECT { Left = statusX, Top = statusY, Right = statusX + statusW, Bottom = statusY + lockH },
                 playToggleId,
@@ -3198,7 +3793,7 @@ internal sealed unsafe class MainWindow : IDisposable
             int trackW = Math.Max(S(24), w - muteW);
             int hitTop = Math.Max(_bodyClipTop, y);
             int hitBottom = Math.Min(_bodyClipBottom, y + h);
-            if (hitBottom > hitTop)
+            if (!_suppressHitRegistration && hitBottom > hitTop)
             {
                 _sliderRegions.Add(new SliderRegion(
                     new Win32.RECT { Left = trackLeft, Top = hitTop, Right = x + w, Bottom = hitBottom },
@@ -3291,12 +3886,12 @@ internal sealed unsafe class MainWindow : IDisposable
         y = DrawStatusBannerIfActive(x, y, w);
 
         int clearW = Math.Clamp(_d2d.MeasureTextWidth(Strings.BtnResetHistory, 11, Win32.FW_SEMIBOLD, _dpi) + S(22), S(110), S(200));
-        _d2d.DrawText($"{Strings.SecPriorityList} ({_priorityApps.Count})", x, y, x + w - clearW - S(10), y + S(24),
+        _d2d.DrawText($"{Strings.SecPriorityList} ({_priorityApps.Count})", x, y, x + w - clearW - S(10), y + S(20),
             11, Win32.FW_BOLD, Theme.TextMuted, _dpi);
 
         if (_priorityApps.Count > 0 && y + S(24) > headerH)
         {
-            DrawActionButton("btn_clear_hist", Strings.BtnResetHistory, x + w - clearW, y - S(2), clearW, S(26),
+            DrawActionButton("btn_clear_hist", Strings.BtnResetHistory, x + w - clearW, y - S(3), clearW, S(26),
                 Theme.BgCard, Theme.RedSoft, Theme.Red, Theme.BorderSubtle,
                 () =>
                 {
@@ -3304,7 +3899,7 @@ internal sealed unsafe class MainWindow : IDisposable
                     _stateStore.ClearPriorityHistory();
                 }, ptSize: 11);
         }
-        y += S(28);
+        y += S(24);
 
         if (_priorityApps.Count == 0)
         {
@@ -3533,14 +4128,14 @@ internal sealed unsafe class MainWindow : IDisposable
                 if (hitY + rowH > headerH)
                 {
                     string capturedKey = app.AppKey;
-                    _hitRegions.Add(new HitRegion(
+                    RegisterScrollableHit(
                         new Win32.RECT { Left = pillX, Top = hitInfoPillY - S(2), Right = pillX + infoPillW, Bottom = hitInfoPillY + infoPillH + S(2) },
                         infoId,
                         () =>
                         {
                             _expandedAppInfoKeys.Add(capturedKey);
                             RequestRepaint();
-                        }));
+                        });
                 }
             }
         }
@@ -3563,14 +4158,14 @@ internal sealed unsafe class MainWindow : IDisposable
                 if (hitY + rowH > headerH)
                 {
                     string capturedKey = app.AppKey;
-                    _hitRegions.Add(new HitRegion(
+                    RegisterScrollableHit(
                         new Win32.RECT { Left = textX, Top = hitInfoPillY - S(2), Right = textX + infoPillW, Bottom = hitInfoPillY + infoPillH + S(2) },
                         infoId,
                         () =>
                         {
                             _expandedAppInfoKeys.Remove(capturedKey);
                             RequestRepaint();
-                        }));
+                        });
                 }
 
                 int pathX = textX + infoPillW + S(8);
@@ -3778,6 +4373,18 @@ internal sealed unsafe class MainWindow : IDisposable
             allowAnySingleKey: true);
         y += S(8);
 
+        y = DrawHotkeySettingRow(x, y, w, headerH, "global:next_track",
+            Strings.SetHkNextTrackTitle, Strings.SetHkNextTrackSub,
+            _settings.HotkeyNextTrack, hk => _stateStore.SetGlobalHotkey(GlobalHotkeySlot.NextTrack, hk),
+            allowAnySingleKey: true);
+        y += S(8);
+
+        y = DrawHotkeySettingRow(x, y, w, headerH, "global:prev_track",
+            Strings.SetHkPrevTrackTitle, Strings.SetHkPrevTrackSub,
+            _settings.HotkeyPreviousTrack, hk => _stateStore.SetGlobalHotkey(GlobalHotkeySlot.PreviousTrack, hk),
+            allowAnySingleKey: true);
+        y += S(8);
+
         y = DrawHotkeySettingRow(x, y, w, headerH, "global:promote_playing",
             Strings.SetHkPromotePlayingTitle, Strings.SetHkPromotePlayingSub,
             _settings.HotkeyPromotePlaying, hk => _stateStore.SetGlobalHotkey(GlobalHotkeySlot.PromotePlaying, hk),
@@ -3952,10 +4559,10 @@ internal sealed unsafe class MainWindow : IDisposable
             int cw = idx == 2 ? (x + w - pad - cx) : colW;
             bool hasOverride = Theme.TryParseHex(hexVal, out uint parsed);
             uint dispRgb = hasOverride ? parsed : defaultRgb;
-            bool hovered = string.Equals(_hoverId, id, StringComparison.Ordinal);
+            float hovT = GetHoverT(id);
 
             _d2d.FillAndStrokeRoundedRect(cx, colY, cw, colH, SF(8),
-                hovered ? Theme.BgControlHover : Theme.BgCardElevated, 1f,
+                Theme.BlendRgb(Theme.BgCardElevated, Theme.BgControlHover, hovT), 1f,
                 hasOverride ? Theme.Accent : Theme.BorderSubtle, 1f);
 
             int swSz = S(20);
@@ -3988,11 +4595,11 @@ internal sealed unsafe class MainWindow : IDisposable
                     int clrX = cx + cw - S(4) - clrSz;
                     int clrY = colY + (colH - clrSz) / 2;
                     string clrId = $"{id}_clr";
-                    bool clrHov = string.Equals(_hoverId, clrId, StringComparison.Ordinal);
-                    if (clrHov)
-                        _d2d.FillRoundedRect(clrX, clrY, clrSz, clrSz, SF(4), Theme.RedSoft);
+                    float clrHovT = GetHoverT(clrId);
+                    if (clrHovT > 0.01f)
+                        _d2d.FillRoundedRect(clrX, clrY, clrSz, clrSz, SF(4), Theme.RedSoft, clrHovT);
                     _d2d.DrawText("×", clrX, clrY, clrX + clrSz, clrY + clrSz, 11, Win32.FW_BOLD,
-                        clrHov ? Theme.Red : Theme.TextMuted, _dpi, centered: true);
+                        Theme.BlendRgb(Theme.TextMuted, Theme.Red, clrHovT), _dpi, centered: true);
                     RegisterScrollableHit(
                         new Win32.RECT { Left = clrX, Top = clrY, Right = clrX + clrSz, Bottom = clrY + clrSz },
                         clrId,
@@ -4306,11 +4913,11 @@ internal sealed unsafe class MainWindow : IDisposable
                     int actY = labelY + (labelH - actSz) / 2;
 
                     string editId = $"theme_edit_{pal.Id}";
-                    bool editHovered = string.Equals(_hoverId, editId, StringComparison.Ordinal);
-                    if (editHovered)
-                        _d2d.FillRoundedRect(editX, actY, actSz, actSz, SF(4), Theme.AccentSoft);
+                    float editHovT = GetHoverT(editId);
+                    if (editHovT > 0.01f)
+                        _d2d.FillRoundedRect(editX, actY, actSz, actSz, SF(4), Theme.AccentSoft, editHovT);
                     _d2d.DrawText("✎", editX, actY, editX + actSz, actY + actSz,
-                        10, Win32.FW_BOLD, editHovered ? Theme.Accent : Theme.TextMuted, _dpi, centered: true);
+                        10, Win32.FW_BOLD, Theme.BlendRgb(Theme.TextMuted, Theme.Accent, editHovT), _dpi, centered: true);
 
                     string editTargetId = pal.Id;
                     RegisterScrollableHit(
@@ -4325,12 +4932,12 @@ internal sealed unsafe class MainWindow : IDisposable
                         });
 
                     string delId = $"theme_del_{pal.Id}";
-                    bool delHovered = string.Equals(_hoverId, delId, StringComparison.Ordinal);
+                    float delHovT = GetHoverT(delId);
 
-                    if (delHovered)
-                        _d2d.FillRoundedRect(delX, actY, actSz, actSz, SF(4), Theme.RedSoft);
+                    if (delHovT > 0.01f)
+                        _d2d.FillRoundedRect(delX, actY, actSz, actSz, SF(4), Theme.RedSoft, delHovT);
                     _d2d.DrawText("×", delX, actY, delX + actSz, actY + actSz,
-                        11, Win32.FW_BOLD, delHovered ? Theme.Red : Theme.TextMuted, _dpi, centered: true);
+                        11, Win32.FW_BOLD, Theme.BlendRgb(Theme.TextMuted, Theme.Red, delHovT), _dpi, centered: true);
 
                     string removedName = pal.CustomName ?? pal.Id;
                     string removeId = pal.Id;
@@ -4534,7 +5141,7 @@ internal sealed unsafe class MainWindow : IDisposable
                 btnLabel = Strings.UpdateBtnDownload;
                 btnBg = Theme.AccentSoft;
                 btnBgHover = Theme.Accent;
-                btnFg = string.Equals(_hoverId, "set_upd_action", StringComparison.Ordinal) ? Theme.OnAccent : Theme.TextPrimary;
+                btnFg = GetHoverT("set_upd_action") > 0.5f ? Theme.OnAccent : Theme.TextPrimary;
                 btnBorder = Theme.Accent;
                 onBtnClick = () => _updateService.StartDownload();
                 break;
@@ -4552,7 +5159,7 @@ internal sealed unsafe class MainWindow : IDisposable
                 btnLabel = Strings.UpdateBtnInstall;
                 btnBg = Theme.GreenSoft;
                 btnBgHover = Theme.Green;
-                btnFg = string.Equals(_hoverId, "set_upd_action", StringComparison.Ordinal) ? Theme.OnAccent : Theme.Green;
+                btnFg = GetHoverT("set_upd_action") > 0.5f ? Theme.OnAccent : Theme.Green;
                 btnBorder = Theme.Green;
                 onBtnClick = LaunchDownloadedUpdate;
                 break;
@@ -4831,12 +5438,16 @@ internal sealed unsafe class MainWindow : IDisposable
 
             void DrawOutputOptionRow(string rowId, string label, bool selected, string? deviceId, uint rowColor)
             {
-                bool hovered = string.Equals(_hoverId, rowId, StringComparison.Ordinal);
-                if (selected || hovered)
+                float hovT = selected ? 0f : GetHoverT(rowId);
+                if (selected)
                 {
                     _d2d.FillRoundedRect(ix, curY + S(1), iw, itemH - S(2), SF(7),
-                        selected ? rowColor : Theme.BgControlHover,
-                        selected ? (Theme.IsLight ? 0.12f : 0.16f) : 1f);
+                        rowColor, Theme.IsLight ? 0.12f : 0.16f);
+                }
+                else if (hovT > 0.01f)
+                {
+                    _d2d.FillRoundedRect(ix, curY + S(1), iw, itemH - S(2), SF(7),
+                        Theme.BgControlHover, hovT);
                 }
 
                 int dotSz = S(7);
@@ -4891,10 +5502,10 @@ internal sealed unsafe class MainWindow : IDisposable
                 int dismissH = S(20);
                 int dismissX = ix + iw - S(8) - dismissW;
                 int dismissY = noticeY + sessNoticeH - S(5) - dismissH;
-                bool dismissHover = string.Equals(_hoverId, dismissId, StringComparison.Ordinal);
+                float dismissHovT = GetHoverT(dismissId);
 
                 _d2d.FillRoundedRect(dismissX, dismissY, dismissW, dismissH, SF(5),
-                    Theme.Amber, dismissHover ? 0.22f : 0.11f);
+                    Theme.Amber, 0.11f + 0.11f * dismissHovT);
                 _d2d.DrawText(dismissText, dismissX, dismissY, dismissX + dismissW, dismissY + dismissH,
                     10, Win32.FW_SEMIBOLD, Theme.Amber, _dpi, centered: true);
 
@@ -4918,12 +5529,15 @@ internal sealed unsafe class MainWindow : IDisposable
                 int iy = menuY + padV + row * itemH;
                 bool selected = Strings.Current == lang.Language;
                 string itemId = $"dd_item_lang_{lang.Code}";
-                bool hovered = string.Equals(_hoverId, itemId, StringComparison.Ordinal);
+                float hovT = selected ? 0f : GetHoverT(itemId);
 
-                if (selected || hovered)
+                if (selected)
                 {
-                    _d2d.FillRoundedRect(cx, iy + S(1), colW, itemH - S(2), SF(7),
-                        selected ? Theme.AccentSoft : Theme.BgControlHover);
+                    _d2d.FillRoundedRect(cx, iy + S(1), colW, itemH - S(2), SF(7), Theme.AccentSoft);
+                }
+                else if (hovT > 0.01f)
+                {
+                    _d2d.FillRoundedRect(cx, iy + S(1), colW, itemH - S(2), SF(7), Theme.BgControlHover, hovT);
                 }
 
                 _d2d.DrawText(lang.NativeName, cx + S(10), iy, cx + colW - S(20), iy + itemH,
@@ -4999,13 +5613,13 @@ internal sealed unsafe class MainWindow : IDisposable
         int ix, int iy, int iw, int itemH,
         string id, uint dotColor, string title, string subtitle, Action onClick)
     {
-        bool hovered = string.Equals(_hoverId, id, StringComparison.Ordinal);
-        if (hovered)
-            _d2d.FillRoundedRect(ix, iy + S(1), iw, itemH - S(2), SF(7), Theme.BgControlHover);
+        float hovT = GetHoverT(id);
+        if (hovT > 0.01f)
+            _d2d.FillRoundedRect(ix, iy + S(1), iw, itemH - S(2), SF(7), Theme.BgControlHover, hovT);
 
         _d2d.FillCircle(ix + S(10), iy + S(16), S(8), dotColor);
         _d2d.DrawText(title, ix + S(26), iy + S(7), ix + iw - S(10), iy + S(28),
-            12, Win32.FW_SEMIBOLD, hovered ? Theme.Accent : Theme.TextPrimary, _dpi);
+            12, Win32.FW_SEMIBOLD, Theme.BlendRgb(Theme.TextPrimary, Theme.Accent, hovT), _dpi);
         _d2d.DrawText(subtitle, ix + S(26), iy + S(29), ix + iw - S(10), iy + S(49),
             10, Win32.FW_NORMAL, Theme.TextSecondary, _dpi);
 
@@ -5027,13 +5641,14 @@ internal sealed unsafe class MainWindow : IDisposable
 
         int btnH = S(32);
         int btnY = y + (rowH - btnH) / 2;
-        int taskBtnW = S(138);
+        string taskBtnText = hasTask ? Strings.BtnTaskRemove : (_taskOpBusy ? Strings.BtnTaskBusy : Strings.BtnTaskInstall);
+        int taskBtnW = Math.Clamp(_d2d.MeasureTextWidth(taskBtnText, 12, Win32.FW_SEMIBOLD, _dpi) + S(32), S(138), S(186));
         int taskBtnX = x + w - pad - taskBtnW;
         int rightLimit = taskBtnX - S(12);
 
         if (!isElev)
         {
-            int elevBtnW = S(138);
+            int elevBtnW = Math.Clamp(_d2d.MeasureTextWidth(Strings.BtnRestartAdmin, 12, Win32.FW_SEMIBOLD, _dpi) + S(24), S(138), S(196));
             int elevBtnX = taskBtnX - S(8) - elevBtnW;
             rightLimit = elevBtnX - S(12);
 
@@ -5058,12 +5673,13 @@ internal sealed unsafe class MainWindow : IDisposable
         {
             if (hasTask || _taskOpBusy)
             {
+                float taskOpHovT = GetHoverT("set_sched_task");
                 DrawActionButton("set_sched_task",
                     _taskOpBusy ? Strings.BtnTaskBusy : Strings.BtnTaskRemove,
                     taskBtnX, btnY, taskBtnW, btnH,
                     hasTask ? Theme.RedSoft : Theme.AccentSoft,
                     hasTask ? Theme.BlendRgb(Theme.RedSoft, Theme.Red, 0.22f) : Theme.Accent,
-                    hasTask ? Theme.Red : Theme.TextPrimary,
+                    hasTask ? Theme.Red : (taskOpHovT > 0.5f ? Theme.OnAccent : Theme.TextPrimary),
                     hasTask ? Theme.Red : Theme.Accent,
                     () =>
                     {
@@ -5180,11 +5796,11 @@ internal sealed unsafe class MainWindow : IDisposable
 
             void DrawBridgeBrowserButton(string id, string label, int bx, int bw, bool isConnectedBrowser, Action onClick)
             {
-                bool hovered = string.Equals(_hoverId, id, StringComparison.Ordinal);
+                float hovT = GetHoverT(id);
                 DrawActionButton(id, label, bx, btnY, bw, btnH,
                     isConnectedBrowser ? Theme.GreenSoft : Theme.BgControl,
                     isConnectedBrowser ? Theme.Green : Theme.BgControlHover,
-                    isConnectedBrowser && hovered ? Theme.OnAccent : (isConnectedBrowser ? Theme.Green : Theme.TextPrimary),
+                    isConnectedBrowser && hovT > 0.5f ? Theme.OnAccent : (isConnectedBrowser ? Theme.Green : Theme.TextPrimary),
                     isConnectedBrowser ? Theme.Green : Theme.BorderStrong,
                     onClick);
             }
@@ -5225,6 +5841,7 @@ internal sealed unsafe class MainWindow : IDisposable
         int pad = S(16);
         int gap = S(10);
         int btnW = (w - pad * 2 - gap * 2) / 3;
+        int lastBtnW = w - pad * 2 - (btnW + gap) * 2;
         int btnH = S(34);
         int btnY = y + (rowH - btnH) / 2;
 
@@ -5242,7 +5859,7 @@ internal sealed unsafe class MainWindow : IDisposable
                 Theme.BgControl, Theme.BgControlHover, Theme.TextPrimary, Theme.BorderStrong,
                 () => StartupService.OpenConfigFolder(_stateStore.FilePath));
 
-            DrawActionButton("util_reset_set", Strings.BtnResetDefaults, x + pad + (btnW + gap) * 2, btnY, btnW, btnH,
+            DrawActionButton("util_reset_set", Strings.BtnResetDefaults, x + pad + (btnW + gap) * 2, btnY, lastBtnW, btnH,
                 Theme.BgControl, Theme.RedSoft, Theme.Red, Theme.BorderStrong,
                 () =>
                 {
@@ -5531,7 +6148,7 @@ internal sealed unsafe class MainWindow : IDisposable
                 break;
         }
 
-        if (enabled)
+        if (enabled && !_suppressHitRegistration)
         {
             int regY = hitY >= 0 ? hitY : y;
             var rect = new Win32.RECT { Left = x, Top = regY, Right = x + sz, Bottom = regY + sz };
@@ -5544,6 +6161,8 @@ internal sealed unsafe class MainWindow : IDisposable
 
     private void RegisterScrollableHit(Win32.RECT bounds, string id, Action onClick)
     {
+        if (_suppressHitRegistration)
+            return;
         if (_bodyClipTop > 0 && bounds.Top < _bodyClipTop)
             bounds.Top = _bodyClipTop;
         if (_bodyClipBottom > 0 && bounds.Bottom > _bodyClipBottom)
@@ -5562,6 +6181,8 @@ internal sealed unsafe class MainWindow : IDisposable
         uint bg = Theme.BlendRgb(bgNormal, bgHover, hovT);
         _d2d.FillAndStrokeRoundedRect(x, y, w, h, SF(8), bg, 1f, border, 1f);
         _d2d.DrawText(text, x + S(6), y, x + w - S(6), y + h, ptSize, Win32.FW_SEMIBOLD, fg, _dpi, centered: true);
+        if (_suppressHitRegistration)
+            return;
         var rect = new Win32.RECT { Left = x, Top = y, Right = x + w, Bottom = y + h };
         if (scrollable)
             RegisterScrollableHit(rect, id, onClick);
@@ -5829,6 +6450,7 @@ internal sealed unsafe class MainWindow : IDisposable
 
         if (_hwnd != 0)
         {
+            Win32.KillTimer(_hwnd, TIMER_CARD_DRAG_HOLD);
             StopUiAnimTimer();
             Win32.KillTimer(_hwnd, TIMER_IDLE_RELEASE);
             Win32.WTSUnRegisterSessionNotification(_hwnd);

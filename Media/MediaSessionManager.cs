@@ -10,7 +10,7 @@ namespace Cueway.Media;
 
 internal sealed class MediaSessionManager : IDisposable
 {
-    private const int PassiveRefreshDebounceMs = 65;
+    private const int PassiveRefreshDebounceMs = 25;
 
     private readonly StateStore _stateStore;
     private readonly CoreAudioService _audioService;
@@ -45,8 +45,10 @@ internal sealed class MediaSessionManager : IDisposable
     private readonly Dictionary<string, (MediaSessionInfo Info, long LastSeenTick)> _recentSmtcBrowserTabs = new(StringComparer.OrdinalIgnoreCase);
     private List<MediaSessionInfo> _currentSessions = [];
     private long _postCommandRefreshSeq;
+    private long _sessionsChangeVersion;
     private bool _disposed;
 
+    public long SessionsChangeVersion => Volatile.Read(ref _sessionsChangeVersion);
     public event Action? SessionsUpdated;
     public event Action<string, string>? SiteIconReceived;
 
@@ -391,13 +393,18 @@ internal sealed class MediaSessionManager : IDisposable
                 lock (_sessionsLock)
                     hasRetainedTabs = _recentSmtcBrowserTabs.Count > 0;
 
-                if (!hasRetainedTabs && !MpvIpcClient.IsPipeAvailable(settings.MpvPipeName))
+                bool mpvMayHavePipe = (ProcessResolver.IsAnyCachedProcessNamed("mpv", "mpvnet") ?? true) &&
+                                      MpvIpcClient.IsPipeAvailable(settings.MpvPipeName);
+
+                if (!hasRetainedTabs && !mpvMayHavePipe)
                 {
                     bool needNotify = false;
                     lock (_sessionsLock)
                     {
                         if (_currentSessions.Count > 0 || _smtcSessions.Count > 0 || _bridgeTargets.Count > 0)
                         {
+                            if (_currentSessions.Count > 0)
+                                Interlocked.Increment(ref _sessionsChangeVersion);
                             _smtcSessions.Clear();
                             _bridgeTargets.Clear();
                             _currentSessions = [];
@@ -412,8 +419,9 @@ internal sealed class MediaSessionManager : IDisposable
                 }
             }
 
-            var (procSnapshot, visibleWindows) = ProcessResolver.TakeSnapshotWithWindows();
-            var procsByName = ProcessResolver.BuildNameIndex(procSnapshot);
+            var (procSnapshot, procsByName, procFromCache) = ProcessResolver.TakeProcessSnapshotCached(750);
+            List<Win32.VisibleWindowInfo>? lazyVisibleWindows = null;
+            IReadOnlyList<Win32.VisibleWindowInfo> GetVisibleWindows() => lazyVisibleWindows ??= Win32.SnapshotVisibleWindows();
 
             var collected = new List<MediaSessionInfo>();
             var liveSmtcMap = new Dictionary<string, GlobalSystemMediaTransportControlsSession>(StringComparer.Ordinal);
@@ -533,7 +541,8 @@ internal sealed class MediaSessionManager : IDisposable
                         IsVideoLikely = isVideoLikely,
                         IsMuted = isMuted,
                         Volume = volume,
-                        Source = SessionSource.BrowserBridge
+                        Source = SessionSource.BrowserBridge,
+                        IsActiveTab = tab.IsActive
                     };
 
                     collected.Add(info);
@@ -585,7 +594,12 @@ internal sealed class MediaSessionManager : IDisposable
                             // Some apps throw transiently while switching tracks
                         }
 
-                        var resolved = ProcessResolver.ResolveSmtcAumid(aumid, title, procSnapshot);
+                        var resolved = ProcessResolver.ResolveSmtcAumid(aumid, title, procSnapshot, GetVisibleWindows);
+                        if (!resolved.IsAlive && procFromCache)
+                        {
+                            (procSnapshot, procsByName, procFromCache) = ProcessResolver.TakeProcessSnapshotCached(0);
+                            resolved = ProcessResolver.ResolveSmtcAumid(aumid, title, procSnapshot, GetVisibleWindows);
+                        }
                         // Ghost session filter: skip sessions whose process has exited
                         if (!resolved.IsAlive)
                             continue;
@@ -621,7 +635,7 @@ internal sealed class MediaSessionManager : IDisposable
                                 ? bProcsList
                                 : [];
                             var site = BrowserSiteScanner.ResolveBrowserSite(
-                                resolved.AppKey, aumid, title, artist, album, isPlaying, browserProcs, visibleWindows);
+                                resolved.AppKey, aumid, title, artist, album, isPlaying, browserProcs, GetVisibleWindows());
                             if (site.HasValue)
                             {
                                 siteKey = site.Value.SiteKey;
@@ -716,7 +730,7 @@ internal sealed class MediaSessionManager : IDisposable
             }
 
             // Retain recently played multi-site browser tabs when Companion Extension isn't connected for that browser
-            AppendRetainedSmtcBrowserTabs(collected, bridgeByBrowser, connectedBridgeBrowsers, procsByName, visibleWindows, audioByPid);
+            AppendRetainedSmtcBrowserTabs(collected, bridgeByBrowser, connectedBridgeBrowsers, procsByName, GetVisibleWindows, audioByPid);
 
             // Optional mpv Named Pipe IPC integration (only query pipe when an mpv/mpvnet process is running)
             if (!mpvSeenViaSmtc)
@@ -769,7 +783,7 @@ internal sealed class MediaSessionManager : IDisposable
             }
 
             // 4. Universal WASAPI Audio Session Discovery (catches apps without SMTC such as Stremio, VLC, etc.)
-            CollectAudioFallbackSessions(collected, connectedBridgeBrowsers, procSnapshot, visibleWindows, audioByPid);
+            CollectAudioFallbackSessions(collected, connectedBridgeBrowsers, procSnapshot, GetVisibleWindows, audioByPid);
 
             // 5. Filter out user-ignored apps/sites
             collected.RemoveAll(s => _stateStore.IsAppIgnored(s.AppKey));
@@ -802,6 +816,9 @@ internal sealed class MediaSessionManager : IDisposable
                 PruneExpiredOptimistic(_optimisticPlayback);
                 PruneExpiredOptimistic(_optimisticVolume);
 
+                if (!AreSessionListsEquivalent(_currentSessions, collected))
+                    Interlocked.Increment(ref _sessionsChangeVersion);
+
                 _currentSessions = collected;
             }
 
@@ -814,7 +831,7 @@ internal sealed class MediaSessionManager : IDisposable
         Dictionary<string, List<MediaSessionInfo>> bridgeByBrowser,
         HashSet<string> connectedBridgeBrowsers,
         Dictionary<string, List<RunningProcessInfo>> procsByName,
-        IReadOnlyList<Win32.VisibleWindowInfo> visibleWindows,
+        Func<IReadOnlyList<Win32.VisibleWindowInfo>> getVisibleWindows,
         Dictionary<uint, AudioProcessState> audioByPid)
     {
         long now = Environment.TickCount64;
@@ -878,7 +895,7 @@ internal sealed class MediaSessionManager : IDisposable
             }
 
             if (now - lastSeen > 3_000 &&
-                !BrowserSiteScanner.IsSiteTabStillOpen(browserKey, cached.SiteKey, browserProcs, visibleWindows))
+                !BrowserSiteScanner.IsSiteTabStillOpen(browserKey, cached.SiteKey, browserProcs, getVisibleWindows()))
             {
                 (toRemove ??= []).Add(key);
                 continue;
@@ -939,7 +956,7 @@ internal sealed class MediaSessionManager : IDisposable
         List<MediaSessionInfo> collected,
         HashSet<string> connectedBridgeBrowsers,
         IReadOnlyList<RunningProcessInfo> procSnapshot,
-        IReadOnlyList<Win32.VisibleWindowInfo> visibleWindows,
+        Func<IReadOnlyList<Win32.VisibleWindowInfo>> getVisibleWindows,
         Dictionary<uint, AudioProcessState> audioByPid)
     {
         bool hasStickyTracking;
@@ -1032,6 +1049,7 @@ internal sealed class MediaSessionManager : IDisposable
         }
 
         long now = Environment.TickCount64;
+        var visibleWindows = getVisibleWindows();
 
         foreach (var kv in groups)
         {
@@ -2131,6 +2149,41 @@ internal sealed class MediaSessionManager : IDisposable
         {
             return _bridgeTargets.TryGetValue(sessionId, out target);
         }
+    }
+
+    private static bool AreSessionListsEquivalent(List<MediaSessionInfo> a, List<MediaSessionInfo> b)
+    {
+        if (ReferenceEquals(a, b))
+            return true;
+        if (a.Count != b.Count)
+            return false;
+
+        for (int i = 0; i < a.Count; i++)
+        {
+            var x = a[i];
+            var y = b[i];
+            if (!string.Equals(x.SessionId, y.SessionId, StringComparison.Ordinal) ||
+                !string.Equals(x.AppKey, y.AppKey, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(x.SiteKey, y.SiteKey, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(x.DisplayName, y.DisplayName, StringComparison.Ordinal) ||
+                !string.Equals(x.ExePath, y.ExePath, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(x.Title, y.Title, StringComparison.Ordinal) ||
+                !string.Equals(x.Artist, y.Artist, StringComparison.Ordinal) ||
+                x.IsPlaying != y.IsPlaying ||
+                x.IsEffectivelyPlaying != y.IsEffectivelyPlaying ||
+                x.IsBrowser != y.IsBrowser ||
+                x.IsVideoLikely != y.IsVideoLikely ||
+                x.IsMuted != y.IsMuted ||
+                (int)MathF.Round(x.Volume * 100f) != (int)MathF.Round(y.Volume * 100f) ||
+                x.IsPassiveTab != y.IsPassiveTab ||
+                x.IsActiveTab != y.IsActiveTab ||
+                x.Source != y.Source ||
+                !x.ProcessIds.AsSpan().SequenceEqual(y.ProcessIds))
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     public void Dispose()

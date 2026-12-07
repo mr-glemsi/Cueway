@@ -19,6 +19,7 @@ internal sealed class StartupService
     private volatile bool _isScheduledTaskInstalled;
     private volatile bool _isScheduledTaskElevated;
     private volatile bool _isMsixStartupEnabled;
+    private int _initialTaskStatusQueried;
     private readonly bool _isElevated;
     private readonly bool _isMsixPackaged;
 
@@ -170,8 +171,50 @@ internal sealed class StartupService
         return space > 0 ? trimmed[..space] : trimmed;
     }
 
+    public void EnsureScheduledTaskStatusLoaded()
+    {
+        if (Interlocked.CompareExchange(ref _initialTaskStatusQueried, 1, 0) == 0)
+            _ = RefreshScheduledTaskStatusAsync();
+    }
+
+    public async Task SyncStartupRegistrationOnBootAsync()
+    {
+        if (_isMsixPackaged)
+        {
+            try
+            {
+                var task = await StartupTask.GetAsync(MsixStartupTaskId);
+                bool enabled = task.State is StartupTaskState.Enabled or StartupTaskState.EnabledByPolicy;
+                if (_isMsixStartupEnabled != enabled)
+                {
+                    _isMsixStartupEnabled = enabled;
+                    StatusChanged?.Invoke();
+                }
+            }
+            catch
+            {
+            }
+            return;
+        }
+
+        string? cmd = TryReadRegistryRunCommand();
+        string? currentExe = Environment.ProcessPath;
+        if (!string.IsNullOrWhiteSpace(cmd) &&
+            !string.IsNullOrWhiteSpace(currentExe) &&
+            File.Exists(currentExe) &&
+            IsRegistryStartupApproved())
+        {
+            string? registeredExe = ExtractExecutablePath(cmd);
+            if (!string.Equals(registeredExe, currentExe, StringComparison.OrdinalIgnoreCase))
+            {
+                SetRegistryRun(true, cmd.Contains("--minimized", StringComparison.OrdinalIgnoreCase));
+            }
+        }
+    }
+
     public async Task RefreshScheduledTaskStatusAsync()
     {
+        Interlocked.Exchange(ref _initialTaskStatusQueried, 1);
         var (installed, elevated) = await Task.Run(() =>
         {
             try

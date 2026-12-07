@@ -14,6 +14,8 @@ internal sealed unsafe class KeyboardHookService : IDisposable
         HotkeyBinding ToggleWindow,
         HotkeyBinding ManualLock,
         HotkeyBinding PlayPause,
+        HotkeyBinding NextTrack,
+        HotkeyBinding PreviousTrack,
         HotkeyBinding PromotePlaying,
         HotkeyBinding SeekForward,
         HotkeyBinding SeekBackward,
@@ -67,7 +69,7 @@ internal sealed unsafe class KeyboardHookService : IDisposable
     private volatile int _volumeStepPercent = 5;
     private long _lastVolHotkeyTick;
     private long _lastSeekHotkeyTick;
-    private volatile HotkeySnapshot _hotkeys = new(default, default, default, default, default, default, default, default, default, default, []);
+    private volatile HotkeySnapshot _hotkeys = new(default, default, default, default, default, default, default, default, default, default, default, default, []);
 
     public event Action? ToggleWindowRequested;
     public bool IsCapturingHotkey => _onCaptureResult != null;
@@ -95,6 +97,8 @@ internal sealed unsafe class KeyboardHookService : IDisposable
         HotkeyHelper.TryParse(s.HotkeyToggleWindow, out var toggleWin);
         HotkeyHelper.TryParse(s.HotkeyManualLock, out var manualLock);
         HotkeyHelper.TryParse(s.HotkeyPlayPause, out var playPause, allowAnySingleKey: true);
+        HotkeyHelper.TryParse(s.HotkeyNextTrack, out var nextTrack, allowAnySingleKey: true);
+        HotkeyHelper.TryParse(s.HotkeyPreviousTrack, out var prevTrack, allowAnySingleKey: true);
         HotkeyHelper.TryParse(s.HotkeyPromotePlaying, out var promotePlaying, allowAnySingleKey: true);
         HotkeyHelper.TryParse(s.HotkeySeekForward, out var seekForward, allowAnySingleKey: true);
         HotkeyHelper.TryParse(s.HotkeySeekBackward, out var seekBackward, allowAnySingleKey: true);
@@ -110,7 +114,7 @@ internal sealed unsafe class KeyboardHookService : IDisposable
                 appEntries.Add(new AppHotkeyEntry(appBinding, app.AppKey));
         }
 
-        _hotkeys = new HotkeySnapshot(toggleWin, manualLock, playPause, promotePlaying, seekForward, seekBackward, volUp, volDown, volMute, cycleAudioDevice, [.. appEntries]);
+        _hotkeys = new HotkeySnapshot(toggleWin, manualLock, playPause, nextTrack, prevTrack, promotePlaying, seekForward, seekBackward, volUp, volDown, volMute, cycleAudioDevice, [.. appEntries]);
     }
 
     public void BeginHotkeyCapture(
@@ -257,6 +261,8 @@ internal sealed unsafe class KeyboardHookService : IDisposable
                 bool allowInjected = isMediaKey ||
                                      inst.IsCapturingHotkey ||
                                      (!inst._hotkeys.PlayPause.IsEmpty && inst._hotkeys.PlayPause.VkCode == kb.vkCode) ||
+                                     (!inst._hotkeys.NextTrack.IsEmpty && inst._hotkeys.NextTrack.VkCode == kb.vkCode) ||
+                                     (!inst._hotkeys.PreviousTrack.IsEmpty && inst._hotkeys.PreviousTrack.VkCode == kb.vkCode) ||
                                      (!inst._hotkeys.PromotePlaying.IsEmpty && inst._hotkeys.PromotePlaying.VkCode == kb.vkCode);
 
                 if (!isInjected || allowInjected)
@@ -336,6 +342,20 @@ internal sealed unsafe class KeyboardHookService : IDisposable
                 {
                     if (TryMarkCustomKeyDown(vkCode, nowTick))
                         _ = Task.Run(() => _engine.DispatchMediaActionAsync(MediaActionKind.PlayPause, secondary: false));
+                    return true;
+                }
+
+                if (!snap.NextTrack.IsEmpty && snap.NextTrack.VkCode == vkCode && snap.NextTrack.Modifiers == mods)
+                {
+                    if (TryMarkCustomKeyDown(vkCode, nowTick))
+                        _ = Task.Run(() => _engine.DispatchMediaActionAsync(MediaActionKind.Next, secondary: false));
+                    return true;
+                }
+
+                if (!snap.PreviousTrack.IsEmpty && snap.PreviousTrack.VkCode == vkCode && snap.PreviousTrack.Modifiers == mods)
+                {
+                    if (TryMarkCustomKeyDown(vkCode, nowTick))
+                        _ = Task.Run(() => _engine.DispatchMediaActionAsync(MediaActionKind.Previous, secondary: false));
                     return true;
                 }
 

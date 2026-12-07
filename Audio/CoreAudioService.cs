@@ -34,6 +34,9 @@ internal sealed class CoreAudioService : IDisposable
     private volatile HashSet<uint> _lastKnownAudioPids = [];
     private volatile HashSet<uint> _lastKnownActiveAudioPids = [];
     private long _lastAudioStatesTick;
+    private readonly object _pidOutCacheLock = new();
+    private readonly Dictionary<int, string?> _cachedPidOutputDevices = new();
+    private long _cachedPidOutputDevicesTick;
     private bool _disposed;
 
     public event Action<string>? DefaultOutputDeviceChanged;
@@ -140,6 +143,7 @@ internal sealed class CoreAudioService : IDisposable
         long now = Environment.TickCount64;
         if (TryAtomicThrottle(ref _lastListEventTick, now, 300))
         {
+            InvalidateAppOutputDeviceCache();
             _ = Task.Run(() =>
             {
                 RefreshOutputDevicesCache();
@@ -236,6 +240,32 @@ internal sealed class CoreAudioService : IDisposable
 
         if (notifyIfChanged && changed && !_disposed)
             OutputDevicesChanged?.Invoke();
+    }
+
+    private void InvalidateAppOutputDeviceCache()
+    {
+        lock (_pidOutCacheLock)
+        {
+            _cachedPidOutputDevices.Clear();
+            _cachedPidOutputDevicesTick = 0;
+        }
+    }
+
+    public string? GetDefaultOutputDeviceIdCached()
+    {
+        lock (_devicesCacheLock)
+        {
+            if (_cachedOutputDevices != null &&
+                Environment.TickCount64 - _cachedOutputDevicesTick <= 30_000)
+            {
+                foreach (var d in _cachedOutputDevices)
+                {
+                    if (d.IsDefault && !string.IsNullOrWhiteSpace(d.Id))
+                        return d.Id;
+                }
+            }
+        }
+        return GetDefaultOutputDeviceId();
     }
 
     public string? GetDefaultOutputDeviceId()
@@ -490,9 +520,36 @@ internal sealed class CoreAudioService : IDisposable
         if (pids.Count == 0 || !IsPerAppAudioRoutingSupported())
             return result;
 
+        long now = Environment.TickCount64;
+        lock (_pidOutCacheLock)
+        {
+            if (_cachedPidOutputDevicesTick != 0 && now - _cachedPidOutputDevicesTick <= 15_000)
+            {
+                bool allCached = true;
+                foreach (int p in pids)
+                {
+                    if (p > 0 && !_cachedPidOutputDevices.ContainsKey(p))
+                    {
+                        allCached = false;
+                        break;
+                    }
+                }
+                if (allCached)
+                {
+                    foreach (int p in pids)
+                    {
+                        if (p > 0)
+                            result[p] = _cachedPidOutputDevices[p];
+                    }
+                    return result;
+                }
+            }
+        }
+
         int coHr = Win32.CoInitializeEx(0, Win32.COINIT_MULTITHREADED);
         bool mustUninit = coHr == 0 || coHr == 1;
         nint factory = 0;
+        bool queried = false;
         try
         {
             if (!CoreAudio.TryCreateAudioPolicyConfigFactory(out factory) || factory == 0)
@@ -504,6 +561,7 @@ internal sealed class CoreAudioService : IDisposable
                     continue;
                 result[p] = CoreAudio.AudioPolicyConfig_GetPersistedDefaultAudioEndpoint(factory, (uint)p);
             }
+            queried = true;
         }
         catch
         {
@@ -513,6 +571,19 @@ internal sealed class CoreAudioService : IDisposable
         {
             if (factory != 0) CoreAudio.Release(factory);
             if (mustUninit) Win32.CoUninitialize();
+        }
+
+        if (queried)
+        {
+            long cachedNow = Environment.TickCount64;
+            lock (_pidOutCacheLock)
+            {
+                if (_cachedPidOutputDevices.Count > 256 || cachedNow - _cachedPidOutputDevicesTick > 15_000)
+                    _cachedPidOutputDevices.Clear();
+                foreach (var kv in result)
+                    _cachedPidOutputDevices[kv.Key] = kv.Value;
+                _cachedPidOutputDevicesTick = cachedNow;
+            }
         }
 
         return result;
@@ -608,7 +679,9 @@ internal sealed class CoreAudioService : IDisposable
                     if (CoreAudio.AudioPolicyConfig_SetPersistedDefaultAudioEndpoint(factory, (uint)targetPids[i], deviceId))
                         anyOk = true;
                 }
-                if (!anyOk)
+                if (anyOk)
+                    InvalidateAppOutputDeviceCache();
+                else
                     Interlocked.Exchange(ref _suppressDeviceGuardUntilTick, 0);
                 return anyOk;
             }
@@ -658,6 +731,7 @@ internal sealed class CoreAudioService : IDisposable
                 {
                     CoreAudio.AudioPolicyConfig_SetPersistedDefaultAudioEndpoint(factory, (uint)uniquePids[i], null);
                 }
+                InvalidateAppOutputDeviceCache();
             }
             catch
             {

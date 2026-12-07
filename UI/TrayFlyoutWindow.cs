@@ -20,7 +20,10 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
     private const uint WM_APP_ANIM_FRAME = Win32.WM_APP + 217;
     private const nuint TIMER_UI_ANIM = 9002;
     private const nuint TIMER_IDLE_RELEASE = 9003;
-    private const uint IDLE_RELEASE_MS = 90_000;
+    private const nuint TIMER_CARD_DRAG_HOLD = 9004;
+    private const uint IDLE_RELEASE_MS = 15_000;
+    private const uint CARD_DRAG_HOLD_MS = 170;
+    private const int CARD_DRAG_THRESHOLD_PX = 6;
     private const uint UI_ANIM_FALLBACK_MS = 8;
 
     private const int FlyoutWidthPx = 392;
@@ -62,8 +65,12 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
 
     private readonly List<HitRegion> _hitRegions = [];
     private readonly List<SliderRegion> _sliderRegions = [];
+    private bool _suppressHitRegistration;
     private readonly Dictionary<string, float> _hoverAnim = new(StringComparer.Ordinal);
     private readonly Dictionary<string, float> _volAnim = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (float OffsetX, float ContentY)> _flyCardAnimPos = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, float> _flyCardTargetY = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, float> _flyCardLiftAnim = new(StringComparer.Ordinal);
     private readonly List<string> _animKeyScratch = new(32);
     private readonly List<string> _animPruneScratch = new(16);
 
@@ -90,6 +97,26 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
     private float _dragPreviewVolume;
     private long _lastSliderDispatchTick;
     private long _lastDeactivateTick;
+
+    // Animated session card drag-and-drop reordering state
+    private string? _pendingCardDragSessionId;
+    private int _cardDragDownX;
+    private int _cardDragDownY;
+    private float _cardDragGrabOffsetX;
+    private float _cardDragGrabOffsetY;
+    private string? _draggingCardSessionId;
+    private int _draggingCardStartIndex = -1;
+    private int _draggingCardTargetIndex = -1;
+    private int _cardDragMouseX;
+    private int _cardDragMouseY;
+    private int _flyGridX;
+    private int _flyGridW;
+    private int _flyGridContentTop;
+    private int _flyGridCardH;
+    private int _flyGridGap;
+    private int _flyGridCount;
+    private int _flyBodyTop;
+    private int _flyBodyBottom;
 
     private RouterStateSnapshot _snapshot;
     private AppSettings _settings;
@@ -135,6 +162,7 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
     public event Action? OpenDashboardRequested;
     public event Action? OpenSettingsRequested;
     public event Action? OpenAppsRequested;
+    public event Action? IdleResourcesReleased;
 
     public TrayFlyoutWindow(
         StateStore stateStore,
@@ -294,8 +322,12 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
         _hoverIsHand = false;
         _wheelAccum = 0;
         _pressedHitId = null;
+        CancelSessionCardDrag(releaseCapture: false);
         _hoverAnim.Clear();
         _volAnim.Clear();
+        _flyCardAnimPos.Clear();
+        _flyCardTargetY.Clear();
+        _flyCardLiftAnim.Clear();
         _anySpringAnimating = false;
 
         ApplyDwmStyle();
@@ -323,6 +355,8 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
     {
         if (_hwnd == 0 || !Win32.IsWindowVisible(_hwnd)) return;
 
+        CancelSessionCardDrag(releaseCapture: true);
+
         if (_draggingSliderId != null)
         {
             _draggingSliderId = null;
@@ -342,6 +376,9 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
         _pressedHitId = null;
         _hoverAnim.Clear();
         _volAnim.Clear();
+        _flyCardAnimPos.Clear();
+        _flyCardTargetY.Clear();
+        _flyCardLiftAnim.Clear();
 
         Win32.ShowWindow(_hwnd, Win32.SW_HIDE);
         _hitRegions.Clear();
@@ -582,7 +619,32 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
             _scrollYFloat = _scrollTargetY;
             _scrollY = _scrollTargetY;
             _hoverAnim.Clear();
+            _flyCardAnimPos.Clear();
+            _flyCardLiftAnim.Clear();
             return;
+        }
+
+        // Edge auto-scroll while dragging a session card
+        if (_draggingCardSessionId != null)
+        {
+            int topEdge = _flyBodyTop + S(26);
+            int botEdge = _flyBodyBottom - S(26);
+            int prevTargetY = _scrollTargetY;
+            if (_cardDragMouseY < topEdge && _scrollTargetY > 0)
+            {
+                _scrollTargetY = Math.Max(0, _scrollTargetY - Math.Max(2, (int)MathF.Round(S(300) * dt)));
+                ClampScroll();
+            }
+            else if (_cardDragMouseY > botEdge)
+            {
+                _scrollTargetY += Math.Max(2, (int)MathF.Round(S(300) * dt));
+                ClampScroll();
+            }
+            if (_scrollTargetY != prevTargetY)
+            {
+                UpdateCardDragTargetSlot();
+                _anySpringAnimating = true;
+            }
         }
 
         float scrollDiff = _scrollTargetY - _scrollYFloat;
@@ -631,6 +693,73 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
 
             for (int i = 0; i < _animPruneScratch.Count; i++)
                 _hoverAnim.Remove(_animPruneScratch[i]);
+        }
+
+        // Smooth session card reflow positions
+        if (_flyCardTargetY.Count > 0)
+        {
+            foreach (var kv in _flyCardTargetY)
+            {
+                if (string.Equals(kv.Key, _draggingCardSessionId, StringComparison.Ordinal))
+                    continue;
+
+                if (_flyCardAnimPos.TryGetValue(kv.Key, out var curPos))
+                {
+                    float dx = -curPos.OffsetX;
+                    float dy = kv.Value - curPos.ContentY;
+                    if (MathF.Abs(dx) > 0.35f || MathF.Abs(dy) > 0.35f)
+                    {
+                        float k = 1f - MathF.Exp(-20f * dt);
+                        _flyCardAnimPos[kv.Key] = (curPos.OffsetX + dx * k, curPos.ContentY + dy * k);
+                        _anySpringAnimating = true;
+                    }
+                    else
+                    {
+                        _flyCardAnimPos[kv.Key] = (0f, kv.Value);
+                    }
+                }
+                else
+                {
+                    _flyCardAnimPos[kv.Key] = (0f, kv.Value);
+                }
+            }
+        }
+
+        // Smooth card lift/elevation spring
+        if (_draggingCardSessionId != null && !_flyCardLiftAnim.ContainsKey(_draggingCardSessionId))
+            _flyCardLiftAnim[_draggingCardSessionId] = 0f;
+
+        if (_flyCardLiftAnim.Count > 0)
+        {
+            _animKeyScratch.Clear();
+            foreach (string k in _flyCardLiftAnim.Keys)
+                _animKeyScratch.Add(k);
+            _animPruneScratch.Clear();
+
+            for (int i = 0; i < _animKeyScratch.Count; i++)
+            {
+                string key = _animKeyScratch[i];
+                float prev = _flyCardLiftAnim[key];
+                bool isHeld = string.Equals(key, _draggingCardSessionId, StringComparison.Ordinal);
+                float target = isHeld ? 1f : 0f;
+                float speed = isHeld ? 22f : 18f;
+                float next = prev + (target - prev) * (1f - MathF.Exp(-speed * dt));
+                if (MathF.Abs(target - next) <= 0.004f)
+                {
+                    if (!isHeld)
+                        _animPruneScratch.Add(key);
+                    else
+                        _flyCardLiftAnim[key] = 1f;
+                }
+                else
+                {
+                    _flyCardLiftAnim[key] = next;
+                    _anySpringAnimating = true;
+                }
+            }
+
+            for (int i = 0; i < _animPruneScratch.Count; i++)
+                _flyCardLiftAnim.Remove(_animPruneScratch[i]);
         }
 
         if (_openAnimStartMs > 0)
@@ -772,11 +901,22 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
                         inst.HandleUiAnimTimer();
                         return 0;
                     }
+                    if (wParam == TIMER_CARD_DRAG_HOLD)
+                    {
+                        Win32.KillTimer(hwnd, TIMER_CARD_DRAG_HOLD);
+                        if (inst._pendingCardDragSessionId != null && inst._draggingCardSessionId == null)
+                            inst.BeginSessionCardDrag(inst._cardDragDownX, inst._cardDragDownY);
+                        return 0;
+                    }
                     if (wParam == TIMER_IDLE_RELEASE)
                     {
                         Win32.KillTimer(hwnd, TIMER_IDLE_RELEASE);
                         if (!Win32.IsWindowVisible(hwnd))
-                            inst._d2d.ReleaseDeviceResources();
+                        {
+                            inst._d2d.TrimIdleCaches();
+                            inst._iconRenderer.FlushRetiredIcons();
+                            inst.IdleResourcesReleased?.Invoke();
+                        }
                         return 0;
                     }
                     break;
@@ -818,8 +958,9 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
 
                 case Win32.WM_MOUSELEAVE:
                     inst._trackingMouse = false;
-                    inst._hoverIsHand = false;
-                    if (inst._hoverId != null && inst._draggingSliderId == null)
+                    if (inst._draggingCardSessionId == null)
+                        inst._hoverIsHand = false;
+                    if (inst._hoverId != null && inst._draggingSliderId == null && inst._draggingCardSessionId == null)
                     {
                         inst._hoverId = null;
                         inst.KickAnimations();
@@ -835,6 +976,7 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
 
                 case Win32.WM_CAPTURECHANGED:
                     inst._pressedHitId = null;
+                    inst.CancelSessionCardDrag(releaseCapture: false);
                     if (inst._draggingSliderId != null)
                     {
                         inst._draggingSliderId = null;
@@ -855,7 +997,10 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
                 case Win32.WM_KEYDOWN:
                     if (wParam == Win32.VK_ESCAPE)
                     {
-                        inst.Hide();
+                        if (inst._draggingCardSessionId != null)
+                            inst.CancelSessionCardDrag();
+                        else
+                            inst.Hide();
                         return 0;
                     }
                     break;
@@ -899,6 +1044,26 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
         int x = unchecked((short)(lParam & 0xFFFF));
         int y = unchecked((short)((lParam >> 16) & 0xFFFF));
 
+        if (_pendingCardDragSessionId != null && _draggingCardSessionId == null)
+        {
+            int dx = x - _cardDragDownX;
+            int dy = y - _cardDragDownY;
+            int thresh = S(CARD_DRAG_THRESHOLD_PX);
+            if (dx * dx + dy * dy >= thresh * thresh)
+                BeginSessionCardDrag(x, y);
+        }
+
+        if (_draggingCardSessionId != null)
+        {
+            _cardDragMouseX = x;
+            _cardDragMouseY = y;
+            UpdateCardDragTargetSlot();
+            _hoverIsHand = true;
+            Win32.SetCursor(_cursorHand != 0 ? _cursorHand : _cursorArrow);
+            KickAnimations();
+            return;
+        }
+
         if (_draggingSliderId != null && _draggingSessionId != null)
         {
             float vol = Math.Clamp((float)(x - _dragTrackLeft) / Math.Max(1, _dragTrackWidth), 0f, 1f);
@@ -931,7 +1096,7 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
         }
 
         var slider = FindSliderHit(x, y);
-        if (slider != null && (topHit == null || !topHit.IsButton))
+        if (slider != null && (topHit == null || !topHit.IsButton || topHit.Id.Contains("_focus", StringComparison.Ordinal)))
         {
             _hoverIsHand = true;
             Win32.SetCursor(_cursorHand != 0 ? _cursorHand : _cursorArrow);
@@ -967,7 +1132,7 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
         }
 
         var slider = FindSliderHit(x, y);
-        if (slider != null && (topHit == null || !topHit.IsButton))
+        if (slider != null && (topHit == null || !topHit.IsButton || topHit.Id.Contains("_focus", StringComparison.Ordinal)))
         {
             float vol = Math.Clamp((float)(x - slider.TrackLeft) / Math.Max(1, slider.TrackWidth), 0f, 1f);
             _draggingSliderId = slider.Id;
@@ -984,6 +1149,29 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
         }
 
         _pressedHitId = topHit?.Id;
+        if (_snapshot.Sessions.Count >= 2 &&
+            topHit != null &&
+            topHit.Id.StartsWith("fly_focus_", StringComparison.Ordinal))
+        {
+            string sessId = topHit.Id["fly_focus_".Length..];
+            int idx = _snapshot.Sessions.FindIndex(s => string.Equals(s.SessionId, sessId, StringComparison.Ordinal));
+            if (idx >= 0)
+            {
+                float curX = _flyGridX;
+                float curScreenY = GetFlyoutSlotContentY(idx) - _scrollY;
+                if (_flyCardAnimPos.TryGetValue(sessId, out var animPos))
+                {
+                    curX = _flyGridX + animPos.OffsetX;
+                    curScreenY = animPos.ContentY - _scrollY;
+                }
+                _pendingCardDragSessionId = sessId;
+                _cardDragDownX = x;
+                _cardDragDownY = y;
+                _cardDragGrabOffsetX = x - curX;
+                _cardDragGrabOffsetY = y - curScreenY;
+                Win32.SetTimer(_hwnd, TIMER_CARD_DRAG_HOLD, CARD_DRAG_HOLD_MS, 0);
+            }
+        }
         return false;
     }
 
@@ -991,6 +1179,21 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
     {
         int x = unchecked((short)(lParam & 0xFFFF));
         int y = unchecked((short)((lParam >> 16) & 0xFFFF));
+
+        if (_pendingCardDragSessionId != null)
+        {
+            Win32.KillTimer(_hwnd, TIMER_CARD_DRAG_HOLD);
+            _pendingCardDragSessionId = null;
+        }
+
+        if (_draggingCardSessionId != null)
+        {
+            _cardDragMouseX = x;
+            _cardDragMouseY = y;
+            UpdateCardDragTargetSlot();
+            CommitSessionCardDrop();
+            return;
+        }
 
         if (_draggingSliderId != null && _draggingSessionId != null)
         {
@@ -1252,21 +1455,168 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
 
         int cardH = S(CardHeightPx);
         int gap = S(CardGapPx);
-        for (int i = 0; i < sessions.Count; i++)
-        {
-            float staggerOffsetY = 0f;
-            if (!_settings.ReducedAnimations && _openAnimStartMs > 0 && i < MaxVisibleCards)
-            {
-                float cardEase = EaseOutCubic(_openAnimStartMs + i * CARD_STAGGER_STEP_MS, nowMs, OPEN_ANIM_MS);
-                staggerOffsetY = SF(8) * (1f - cardEase);
-            }
+        _flyBodyTop = headerH;
+        _flyBodyBottom = bodyBottom;
+        _flyGridX = padX;
+        _flyGridW = contentW;
+        _flyGridContentTop = headerH + padV;
+        _flyGridCardH = cardH;
+        _flyGridGap = gap;
+        _flyGridCount = sessions.Count;
 
-            y = DrawSessionCard(padX, y, contentW, cardH, sessions[i], headerH, bodyBottom, staggerOffsetY);
-            if (i < sessions.Count - 1)
-                y += gap;
+        if (_draggingCardSessionId != null)
+        {
+            int liveDragIdx = -1;
+            for (int i = 0; i < sessions.Count; i++)
+            {
+                if (string.Equals(sessions[i].SessionId, _draggingCardSessionId, StringComparison.Ordinal))
+                {
+                    liveDragIdx = i;
+                    break;
+                }
+            }
+            if (liveDragIdx < 0)
+            {
+                CancelSessionCardDrag();
+            }
+            else
+            {
+                _draggingCardStartIndex = liveDragIdx;
+                _draggingCardTargetIndex = Math.Clamp(_draggingCardTargetIndex, 0, sessions.Count - 1);
+            }
         }
 
-        _contentTotalH = (y - startY) + padV * 2;
+        if (_flyCardTargetY.Count > sessions.Count || _flyCardAnimPos.Count > sessions.Count)
+        {
+            var liveIds = new HashSet<string>(sessions.Count, StringComparer.Ordinal);
+            foreach (var s in sessions)
+                liveIds.Add(s.SessionId);
+            PruneFlyoutPosMap(_flyCardTargetY, liveIds);
+            PruneFlyoutPosMap(_flyCardAnimPos, liveIds);
+        }
+
+        // 1. Magnetic C1 Aura Deck drop-slot placeholder
+        if (_draggingCardSessionId != null && _draggingCardTargetIndex >= 0 && _draggingCardTargetIndex < sessions.Count)
+        {
+            int slotScreenY = GetFlyoutSlotContentY(_draggingCardTargetIndex) - _scrollY;
+            if (slotScreenY + cardH >= headerH - S(16) && slotScreenY <= bodyBottom + S(16))
+                DrawFlyoutDropPlaceholder(padX, slotScreenY, contentW, cardH, _draggingCardTargetIndex);
+        }
+
+        // 2. Assign target slot positions & pick elevated/topmost card to paint last
+        int elevatedIndex = -1;
+        float bestLift = 0.01f;
+        for (int i = 0; i < sessions.Count; i++)
+        {
+            var sess = sessions[i];
+            int visualSlot = i;
+            if (_draggingCardSessionId != null)
+            {
+                if (i == _draggingCardStartIndex)
+                    visualSlot = _draggingCardTargetIndex;
+                else if (_draggingCardStartIndex < _draggingCardTargetIndex && i > _draggingCardStartIndex && i <= _draggingCardTargetIndex)
+                    visualSlot = i - 1;
+                else if (_draggingCardStartIndex > _draggingCardTargetIndex && i >= _draggingCardTargetIndex && i < _draggingCardStartIndex)
+                    visualSlot = i + 1;
+            }
+
+            float targetContentY = GetFlyoutSlotContentY(visualSlot);
+            _flyCardTargetY[sess.SessionId] = targetContentY;
+            if (!_flyCardAnimPos.ContainsKey(sess.SessionId) || _settings.ReducedAnimations)
+                _flyCardAnimPos[sess.SessionId] = (0f, targetContentY);
+
+            bool isDragged = _draggingCardSessionId != null && i == _draggingCardStartIndex;
+            if (isDragged)
+            {
+                elevatedIndex = i;
+                bestLift = 2f;
+            }
+            else if (bestLift < 2f && _flyCardLiftAnim.TryGetValue(sess.SessionId, out float lv) && lv > bestLift)
+            {
+                bestLift = lv;
+                elevatedIndex = i;
+            }
+        }
+
+        _suppressHitRegistration = _draggingCardSessionId != null;
+        try
+        {
+            // 3. Draw sibling cards
+            for (int i = 0; i < sessions.Count; i++)
+            {
+                if (i == elevatedIndex)
+                    continue;
+
+                var sess = sessions[i];
+                float staggerOffsetY = 0f;
+                if (!_settings.ReducedAnimations && _openAnimStartMs > 0 && i < MaxVisibleCards)
+                {
+                    float cardEase = EaseOutCubic(_openAnimStartMs + i * CARD_STAGGER_STEP_MS, nowMs, OPEN_ANIM_MS);
+                    staggerOffsetY = SF(8) * (1f - cardEase);
+                }
+
+                var pos = _flyCardAnimPos[sess.SessionId];
+                int cx = padX + (int)MathF.Round(pos.OffsetX);
+                int cy = (int)MathF.Round(pos.ContentY - _scrollY);
+                if (cy + cardH < headerH - S(16) || cy > bodyBottom + S(16))
+                    continue;
+
+                DrawSessionCard(cx, cy, contentW, cardH, sess, headerH, bodyBottom, staggerOffsetY, dragLift: 0f);
+            }
+
+            // 4. Draw elevated/dragged card last (top z-order with scale, drop shadow & Aura glow)
+            if (elevatedIndex >= 0)
+            {
+                var sess = sessions[elevatedIndex];
+                bool isDragged = _draggingCardSessionId != null && elevatedIndex == _draggingCardStartIndex;
+                float lift = _settings.ReducedAnimations
+                    ? (isDragged ? 1f : 0f)
+                    : (_flyCardLiftAnim.TryGetValue(sess.SessionId, out float lv) ? lv : (isDragged ? 1f : 0f));
+
+                float drawX;
+                float drawY;
+                if (isDragged)
+                {
+                    float offsetX = Math.Clamp((_cardDragMouseX - _cardDragGrabOffsetX) - padX, -S(8), S(8));
+                    drawX = padX + offsetX;
+                    drawY = _cardDragMouseY - _cardDragGrabOffsetY;
+                }
+                else
+                {
+                    var pos = _flyCardAnimPos[sess.SessionId];
+                    drawX = padX + pos.OffsetX;
+                    drawY = pos.ContentY - _scrollY;
+                }
+
+                bool didDragTransform = false;
+                if (!_settings.ReducedAnimations && lift > 0.005f)
+                {
+                    float scale = 1f + 0.03f * lift;
+                    _d2d.PushTransform(Direct2D.D2D1_MATRIX_3X2_F.ScaleAt(scale, scale, drawX + contentW * 0.5f, drawY + cardH * 0.5f));
+                    didDragTransform = true;
+
+                    float shAlphaOuter = (Theme.IsLight ? 0.14f : 0.34f) * lift;
+                    float shAlphaInner = (Theme.IsLight ? 0.10f : 0.24f) * lift;
+                    _d2d.FillRoundedRect(drawX - S(2), drawY + S(8) * lift, contentW + S(4), cardH + S(3), SF(14), 0x000000, shAlphaOuter);
+                    _d2d.FillRoundedRect(drawX - S(1), drawY + S(4) * lift, contentW + S(2), cardH + S(1), SF(13), 0x000000, shAlphaInner);
+                }
+
+                DrawSessionCard((int)MathF.Round(drawX), (int)MathF.Round(drawY), contentW, cardH, sess, headerH, bodyBottom, 0f, dragLift: lift);
+
+                if (!_settings.ReducedAnimations && lift > 0.02f)
+                    _d2d.DrawCardGlow(drawX, drawY, contentW, cardH, SF(12), Theme.Accent, 0.78f * lift, Theme.IsLight, _dpi);
+
+                if (didDragTransform)
+                    _d2d.PopTransform();
+            }
+        }
+        finally
+        {
+            _suppressHitRegistration = false;
+        }
+
+        _contentTotalH = sessions.Count * cardH + Math.Max(0, sessions.Count - 1) * gap + padV * 2;
+        _ = startY;
         ClampScroll();
 
         if (_contentTotalH > viewH && viewH > 20)
@@ -1281,15 +1631,198 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
         _d2d.PopClip();
     }
 
+    private int GetFlyoutSlotContentY(int slotIndex)
+        => _flyGridContentTop + Math.Max(0, slotIndex) * (_flyGridCardH + _flyGridGap);
+
+    private static void PruneFlyoutPosMap<T>(Dictionary<string, T> map, HashSet<string> liveIds)
+    {
+        List<string>? stale = null;
+        foreach (string k in map.Keys)
+        {
+            if (!liveIds.Contains(k))
+                (stale ??= []).Add(k);
+        }
+        if (stale != null)
+        {
+            foreach (string k in stale)
+                map.Remove(k);
+        }
+    }
+
+    private void BeginSessionCardDrag(int mouseX, int mouseY)
+    {
+        if (_pendingCardDragSessionId == null || _snapshot.Sessions.Count < 2)
+        {
+            _pendingCardDragSessionId = null;
+            return;
+        }
+
+        int idx = -1;
+        for (int i = 0; i < _snapshot.Sessions.Count; i++)
+        {
+            if (string.Equals(_snapshot.Sessions[i].SessionId, _pendingCardDragSessionId, StringComparison.Ordinal))
+            {
+                idx = i;
+                break;
+            }
+        }
+        if (idx < 0)
+        {
+            _pendingCardDragSessionId = null;
+            return;
+        }
+
+        if (_hwnd != 0)
+            Win32.KillTimer(_hwnd, TIMER_CARD_DRAG_HOLD);
+
+        _draggingCardSessionId = _pendingCardDragSessionId;
+        _draggingCardStartIndex = idx;
+        _draggingCardTargetIndex = idx;
+        _pendingCardDragSessionId = null;
+        _pressedHitId = null;
+        _hoverId = null;
+        _cardDragMouseX = mouseX;
+        _cardDragMouseY = mouseY;
+        _hoverIsHand = true;
+        Win32.SetCursor(_cursorHand != 0 ? _cursorHand : _cursorArrow);
+        if (_hwnd != 0)
+            Win32.SetCapture(_hwnd);
+        KickAnimations();
+    }
+
+    private void UpdateCardDragTargetSlot()
+    {
+        if (_draggingCardSessionId == null || _flyGridCount <= 0)
+            return;
+
+        float floatContentY = (_cardDragMouseY - _cardDragGrabOffsetY) + _scrollY;
+        float cy = floatContentY + _flyGridCardH * 0.5f;
+
+        int bestSlot = _draggingCardTargetIndex >= 0 ? _draggingCardTargetIndex : 0;
+        float bestDist = float.MaxValue;
+        float curDist = float.MaxValue;
+        bool insideBestCore = false;
+
+        for (int i = 0; i < _flyGridCount; i++)
+        {
+            float slotCenterY = GetFlyoutSlotContentY(i) + _flyGridCardH * 0.5f;
+            float dist = MathF.Abs(cy - slotCenterY);
+            if (i == _draggingCardTargetIndex)
+                curDist = dist;
+
+            if (dist < bestDist)
+            {
+                bestDist = dist;
+                bestSlot = i;
+                insideBestCore = dist <= _flyGridCardH * 0.42f;
+            }
+        }
+
+        if (bestSlot != _draggingCardTargetIndex)
+        {
+            if (insideBestCore || bestDist < curDist * 0.85f)
+            {
+                _draggingCardTargetIndex = bestSlot;
+                KickAnimations();
+            }
+        }
+    }
+
+    private void CommitSessionCardDrop()
+    {
+        if (_draggingCardSessionId == null)
+            return;
+
+        string draggedId = _draggingCardSessionId;
+        int startIdx = _draggingCardStartIndex;
+        int targetIdx = _draggingCardTargetIndex;
+
+        float offsetX = Math.Clamp((_cardDragMouseX - _cardDragGrabOffsetX) - _flyGridX, -S(8), S(8));
+        float dropContentY = (_cardDragMouseY - _cardDragGrabOffsetY) + _scrollY;
+        _flyCardAnimPos[draggedId] = (offsetX, dropContentY);
+
+        _draggingCardSessionId = null;
+        _draggingCardStartIndex = -1;
+        _draggingCardTargetIndex = -1;
+        _pressedHitId = null;
+        Win32.ReleaseCapture();
+
+        if (startIdx >= 0 && targetIdx >= 0 && startIdx != targetIdx &&
+            startIdx < _snapshot.Sessions.Count && targetIdx < _snapshot.Sessions.Count)
+        {
+            var dragged = _snapshot.Sessions[startIdx];
+            var anchor = _snapshot.Sessions[targetIdx];
+            bool movedEarlier = targetIdx < startIdx;
+            bool droppedAtTop = targetIdx == 0;
+
+            _engine.ApplySessionDropOrder(dragged, anchor, movedEarlier, droppedAtTop);
+            _snapshot = _engine.GetSnapshot();
+            _priorityApps = _stateStore.GetPriorityAppsSnapshot();
+        }
+
+        KickAnimations();
+    }
+
+    private void CancelSessionCardDrag(bool releaseCapture = true)
+    {
+        if (_hwnd != 0)
+            Win32.KillTimer(_hwnd, TIMER_CARD_DRAG_HOLD);
+
+        _pendingCardDragSessionId = null;
+
+        if (_draggingCardSessionId != null)
+        {
+            string draggedId = _draggingCardSessionId;
+            float offsetX = Math.Clamp((_cardDragMouseX - _cardDragGrabOffsetX) - _flyGridX, -S(8), S(8));
+            float curContentY = (_cardDragMouseY - _cardDragGrabOffsetY) + _scrollY;
+            _flyCardAnimPos[draggedId] = (offsetX, curContentY);
+
+            _draggingCardSessionId = null;
+            _draggingCardStartIndex = -1;
+            _draggingCardTargetIndex = -1;
+            if (releaseCapture)
+                Win32.ReleaseCapture();
+            KickAnimations();
+        }
+    }
+
+    private void DrawFlyoutDropPlaceholder(int x, int y, int w, int h, int targetSlotIndex)
+    {
+        _d2d.FillAndStrokeRoundedRect(x, y, w, h, SF(12),
+            Theme.AccentSoft, Theme.IsLight ? 0.36f : 0.22f,
+            Theme.Accent, 0.56f, 1.35f);
+
+        _d2d.PushClip(x, y, w, h);
+        _d2d.FillRadialAura(x + w * 0.5f, y + h * 0.5f, w * 0.45f, h * 0.65f,
+            Theme.Accent, Theme.IsLight ? 0.08f : 0.14f);
+        _d2d.PopClip();
+
+        int inset = S(6);
+        _d2d.DrawRoundedRect(x + inset, y + inset, w - inset * 2, h - inset * 2, SF(8),
+            Theme.Accent, 1f, 0.22f);
+
+        string slotBadge = targetSlotIndex == 0
+            ? $"#1 • {Strings.BadgePriorityTarget}"
+            : $"#{targetSlotIndex + 1}";
+        int pillW = Math.Max(S(46), _d2d.MeasureTextWidth(slotBadge, 11, Win32.FW_BOLD, _dpi) + S(22));
+        int pillH = S(26);
+        int pillX = x + (w - pillW) / 2;
+        int pillY = y + (h - pillH) / 2;
+        _d2d.FillAndStrokeRoundedRect(pillX, pillY, pillW, pillH, pillH * 0.5f,
+            Theme.BgCardElevated, 0.92f, Theme.Accent, 0.70f, 1.1f);
+        _d2d.DrawText(slotBadge, pillX, pillY, pillX + pillW, pillY + pillH,
+            11, Win32.FW_BOLD, Theme.Accent, _dpi, centered: true);
+    }
+
     private int DrawSessionCard(
-        int x, int y, int w, int cardH, MediaSessionInfo s, int headerH, int bodyBottom, float staggerOffsetY)
+        int x, int y, int w, int cardH, MediaSessionInfo s, int headerH, int bodyBottom, float staggerOffsetY, float dragLift = 0f)
     {
         bool isTarget = _snapshot.ActiveTarget != null &&
                         string.Equals(_snapshot.ActiveTarget.SessionId, s.SessionId, StringComparison.Ordinal);
         bool isLocked = _snapshot.IsManualLock && isTarget;
 
         string focusId = $"fly_focus_{s.SessionId}";
-        float focusHov = GetHoverT(focusId);
+        float focusHov = dragLift > 0.02f ? 0f : GetHoverT(focusId);
 
         string? assignedOutId = _engine.GetSessionOutputDeviceId(s.SessionId);
         uint devColor = GetEffectiveDeviceColor(assignedOutId);
@@ -1300,20 +1833,31 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
         uint cardBg = isTarget
             ? Theme.BlendRgb(Theme.BgCardElevated, tint, (Theme.IsLight ? 0.06f : 0.11f) + 0.03f * focusHov)
             : Theme.BlendRgb(Theme.BgCard, Theme.BgCardElevated, focusHov * 0.65f);
+        if (dragLift > 0.01f)
+            cardBg = Theme.BlendRgb(cardBg, Theme.BgCardElevated, 0.85f * dragLift);
+
         uint border = isTarget
             ? Theme.BlendRgb(tint, Theme.Accent, isLocked ? 0f : focusHov * 0.2f)
             : Theme.BlendRgb(Theme.BorderSubtle, Theme.Accent, focusHov * 0.55f);
+        if (dragLift > 0.01f)
+            border = Theme.BlendRgb(border, Theme.Accent, 0.92f * dragLift);
 
         float drawY = y + staggerOffsetY;
+        float borderAlpha = isTarget || dragLift > 0.01f ? 0.92f : 1f;
+        float strokeW = isTarget || dragLift > 0.35f ? 1.35f : 1f;
         _d2d.FillAndStrokeRoundedRect(x, drawY, w, cardH, SF(12),
-            cardBg, 1f, border, isTarget ? 0.90f : 1f, isTarget ? 1.35f : 1f);
+            cardBg, 1f, border, borderAlpha, strokeW);
 
-        if (isTarget)
+        if (isTarget || dragLift > 0.02f)
         {
+            uint auraCol = dragLift > 0.35f ? Theme.Accent : tint;
+            float auraAlpha = MathF.Max(isTarget ? (Theme.IsLight ? 0.08f : 0.14f) : 0f,
+                (Theme.IsLight ? 0.09f : 0.15f) * dragLift);
             _d2d.PushClip(x + 1, drawY + 1, w - 2, cardH - 2);
-            _d2d.FillRadialAura(x + S(32), drawY + S(28), S(96), S(56), tint, Theme.IsLight ? 0.08f : 0.14f);
+            _d2d.FillRadialAura(x + S(32), drawY + S(28), S(96), S(56), auraCol, auraAlpha);
             _d2d.PopClip();
-            _d2d.FillRoundedRect(x + S(3), drawY + S(10), S(3), cardH - S(20), SF(1.5f), tint, 0.90f);
+            if (isTarget)
+                _d2d.FillRoundedRect(x + S(3), drawY + S(10), S(3), cardH - S(20), SF(1.5f), tint, 0.90f);
         }
 
         int pad = S(11);
@@ -1372,7 +1916,7 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
         {
             var captured = s;
             RegisterScrollableHit(
-                new Win32.RECT { Left = x, Top = y, Right = prevX - S(4), Bottom = y + S(52) },
+                new Win32.RECT { Left = x, Top = y, Right = x + w, Bottom = y + cardH },
                 focusId,
                 () =>
                 {
@@ -1588,7 +2132,7 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
         int trackW = Math.Max(S(24), barW - muteW);
         int hitTop = Math.Max(headerH, y);
         int hitBottom = Math.Min(bodyBottom, y + h);
-        if (hitBottom > hitTop)
+        if (!_suppressHitRegistration && hitBottom > hitTop)
         {
             _sliderRegions.Add(new SliderRegion(
                 new Win32.RECT { Left = trackLeft, Top = hitTop, Right = x + barW, Bottom = hitBottom },
@@ -1640,6 +2184,8 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
 
     private void RegisterScrollableHit(Win32.RECT bounds, string id, Action onClick, int headerH, int bodyBottom = int.MaxValue)
     {
+        if (_suppressHitRegistration)
+            return;
         if (bounds.Top < headerH)
             bounds.Top = headerH;
         if (bounds.Bottom > bodyBottom)
@@ -1975,7 +2521,7 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
             ? $"{(int)sleepRem.Value.TotalMinutes:D2}:{sleepRem.Value.Seconds:D2}"
             : Strings.FlyoutSleepLabel;
 
-        int sleepW = Math.Clamp(_d2d.MeasureTextWidth(sleepLabel, 10, Win32.FW_SEMIBOLD, _dpi) + S(34), S(82), S(116));
+        int sleepW = Math.Clamp(_d2d.MeasureTextWidth(sleepLabel, 10, Win32.FW_SEMIBOLD, _dpi) + S(38), S(82), S(134));
         int sleepX = w - padX - sleepW;
         int devX = padX;
         int devW = Math.Max(S(110), sleepX - S(8) - devX);
@@ -2035,7 +2581,7 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
 
         _d2d.FillAndStrokeRoundedRect(sleepX, btnY, sleepW, btnH, btnH * 0.5f, sleepBg, 1f, sleepBorder, 1f);
         _d2d.DrawClockGlyph(sleepX + S(10), btnY + (btnH - S(13)) * 0.5f, S(13), sleepFg, _dpi);
-        _d2d.DrawText(sleepLabel, sleepX + S(25), btnY, sleepX + sleepW - S(8), btnY + btnH,
+        _d2d.DrawText(sleepLabel, sleepX + S(27), btnY, sleepX + sleepW - S(10), btnY + btnH,
             10, Win32.FW_SEMIBOLD, sleepFg, _dpi, centered: true);
 
         _hitRegions.Add(new HitRegion(
@@ -2082,6 +2628,7 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
 
         if (_hwnd != 0)
         {
+            Win32.KillTimer(_hwnd, TIMER_CARD_DRAG_HOLD);
             StopUiAnimTimer();
             Win32.KillTimer(_hwnd, TIMER_IDLE_RELEASE);
             Win32.DestroyWindow(_hwnd);

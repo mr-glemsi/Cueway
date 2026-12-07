@@ -57,6 +57,12 @@ internal sealed class MediaRouterEngine : IDisposable
     private readonly Dictionary<string, (float OriginalVolume, long UntilTick)> _recentRestoredOriginal = new(StringComparer.Ordinal);
     private readonly Dictionary<string, long> _volumeRampVersion = new(StringComparer.Ordinal);
 
+    // Hybrid multi-tab tie-breaker tracking (active tab activation / manual card drag / last played)
+    private long _preferenceSeqCounter;
+    private readonly Dictionary<string, bool> _prevActiveTab = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, long> _sessionPreferenceSeq = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, long> _sessionLastPlayedSeq = new(StringComparer.Ordinal);
+
     // Per-site volume memory, voice call mic auto-ducking & sleep timer state
     private readonly HashSet<string> _volumeMemoryAppliedSessions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (float OriginalVolume, SessionSource Source, int[] ProcessIds)> _micDucked = new(StringComparer.Ordinal);
@@ -70,6 +76,7 @@ internal sealed class MediaRouterEngine : IDisposable
     private readonly Dictionary<string, long> _sessionOutputSwitchSeq = new(StringComparer.Ordinal);
     private long _evalGeneration;
     private long _lastCommittedEvalGen;
+    private long _lastEvaluatedSessionsVersion = -1;
 
     private long BumpRampVersionLocked(string sessionId)
     {
@@ -127,13 +134,32 @@ internal sealed class MediaRouterEngine : IDisposable
 
     public void Reevaluate() => Evaluate(forceNotify: true);
 
-    private void OnSessionsUpdated() => Evaluate(forceNotify: false);
+    private bool HasPendingOptimisticOutputDevices()
+    {
+        lock (_lock)
+            return _optimisticOutputDevices.Count > 0;
+    }
+
+    private void OnSessionsUpdated()
+    {
+        var settings = _stateStore.GetSettingsSnapshot();
+        long curVer = _sessionManager.SessionsChangeVersion;
+        if (curVer == Volatile.Read(ref _lastEvaluatedSessionsVersion) &&
+            !settings.GameFullscreenGuardEnabled &&
+            !settings.MicDuckingEnabled &&
+            !HasPendingOptimisticOutputDevices())
+        {
+            return;
+        }
+        Evaluate(forceNotify: false);
+    }
 
     private void OnStoreStateChanged() => Evaluate(forceNotify: true);
 
     private void Evaluate(bool forceNotify)
     {
         long myGen = Interlocked.Increment(ref _evalGeneration);
+        long sessVer = _sessionManager.SessionsChangeVersion;
         var sessions = _sessionManager.GetSessionsSnapshot();
         var settings = _stateStore.GetSettingsSnapshot();
         bool gameActive = settings.GameFullscreenGuardEnabled && FullscreenGameDetector.IsFullscreenGameActive(settings);
@@ -158,7 +184,7 @@ internal sealed class MediaRouterEngine : IDisposable
         }
         if (sessions.Count > 1 && (settings.AutoDuckingEnabled || settings.AutoPauseEnabled))
         {
-            defaultOutId = _audioService.GetDefaultOutputDeviceId();
+            defaultOutId = _audioService.GetDefaultOutputDeviceIdCached();
         }
 
         List<string> toAutoPause = [];
@@ -176,6 +202,9 @@ internal sealed class MediaRouterEngine : IDisposable
             if (myGen < _lastCommittedEvalGen)
                 return;
             _lastCommittedEvalGen = myGen;
+            Volatile.Write(ref _lastEvaluatedSessionsVersion, sessVer);
+
+            UpdateSessionPreferenceTrackingLocked(sessions);
 
             if (!string.IsNullOrEmpty(_lockedAppKey) && _stateStore.IsAppIgnored(_lockedAppKey))
             {
@@ -260,6 +289,9 @@ internal sealed class MediaRouterEngine : IDisposable
                 if (c != 0) return c;
 
                 c = b.IsPlaying.CompareTo(a.IsPlaying);
+                if (c != 0) return c;
+
+                c = CompareEqualPrioritySessionsLocked(b, a);
                 if (c != 0) return c;
 
                 return string.Compare(a.DisplayName, b.DisplayName, StringComparison.OrdinalIgnoreCase);
@@ -477,6 +509,7 @@ internal sealed class MediaRouterEngine : IDisposable
                x.IsMuted == y.IsMuted &&
                (int)MathF.Round(x.Volume * 100f) == (int)MathF.Round(y.Volume * 100f) &&
                x.IsPassiveTab == y.IsPassiveTab &&
+               x.IsActiveTab == y.IsActiveTab &&
                x.Source == y.Source;
     }
 
@@ -608,7 +641,17 @@ internal sealed class MediaRouterEngine : IDisposable
                 continue;
             }
 
-            if (!s.IsBrowser && best.IsBrowser)
+            if (s.IsBrowser != best.IsBrowser)
+            {
+                if (!s.IsBrowser)
+                {
+                    best = s;
+                    bestPrio = prio;
+                }
+                continue;
+            }
+
+            if (CompareEqualPrioritySessionsLocked(s, best) > 0)
             {
                 best = s;
                 bestPrio = prio;
@@ -634,10 +677,83 @@ internal sealed class MediaRouterEngine : IDisposable
         IsMuted = src.IsMuted,
         Volume = src.Volume,
         Source = src.Source,
-        IsPassiveTab = true
+        IsPassiveTab = true,
+        IsActiveTab = false
     };
 
-    private static bool IsBetterTarget(
+    private void UpdateSessionPreferenceTrackingLocked(List<MediaSessionInfo> sessions)
+    {
+        if (_prevActiveTab.Count > 0 || _sessionPreferenceSeq.Count > 0 || _sessionLastPlayedSeq.Count > 0)
+        {
+            var liveIds = new HashSet<string>(sessions.Count, StringComparer.Ordinal);
+            foreach (var s in sessions)
+                liveIds.Add(s.SessionId);
+
+            PruneDictionaryByLiveKeys(_prevActiveTab, liveIds);
+            PruneDictionaryByLiveKeys(_sessionPreferenceSeq, liveIds);
+            PruneDictionaryByLiveKeys(_sessionLastPlayedSeq, liveIds);
+        }
+
+        foreach (var s in sessions)
+        {
+            bool wasActiveTab = _prevActiveTab.TryGetValue(s.SessionId, out bool pat) && pat;
+            if (s.IsActiveTab && !wasActiveTab)
+            {
+                _sessionPreferenceSeq[s.SessionId] = ++_preferenceSeqCounter;
+            }
+            _prevActiveTab[s.SessionId] = s.IsActiveTab;
+
+            bool wasEffPlaying = _prevEffectivePlaying.TryGetValue(s.SessionId, out bool pep) && pep;
+            if (s.IsEffectivelyPlaying && !wasEffPlaying)
+            {
+                long seq = ++_preferenceSeqCounter;
+                _sessionLastPlayedSeq[s.SessionId] = seq;
+                _sessionPreferenceSeq[s.SessionId] = seq;
+            }
+            else if (s.IsEffectivelyPlaying && !_sessionLastPlayedSeq.ContainsKey(s.SessionId))
+            {
+                _sessionLastPlayedSeq[s.SessionId] = ++_preferenceSeqCounter;
+            }
+        }
+    }
+
+    private static void PruneDictionaryByLiveKeys<TValue>(Dictionary<string, TValue> dict, HashSet<string> liveIds)
+    {
+        if (dict.Count == 0)
+            return;
+        List<string>? stale = null;
+        foreach (string k in dict.Keys)
+        {
+            if (!liveIds.Contains(k))
+                (stale ??= []).Add(k);
+        }
+        if (stale != null)
+        {
+            foreach (string k in stale)
+                dict.Remove(k);
+        }
+    }
+
+    private int CompareEqualPrioritySessionsLocked(MediaSessionInfo cand, MediaSessionInfo curr)
+    {
+        _sessionPreferenceSeq.TryGetValue(cand.SessionId, out long candPref);
+        _sessionPreferenceSeq.TryGetValue(curr.SessionId, out long currPref);
+        if (candPref != currPref)
+            return candPref.CompareTo(currPref);
+
+        int c = cand.IsActiveTab.CompareTo(curr.IsActiveTab);
+        if (c != 0)
+            return c;
+
+        _sessionLastPlayedSeq.TryGetValue(cand.SessionId, out long candPlayed);
+        _sessionLastPlayedSeq.TryGetValue(curr.SessionId, out long currPlayed);
+        if (candPlayed != currPlayed)
+            return candPlayed.CompareTo(currPlayed);
+
+        return 0;
+    }
+
+    private bool IsBetterTarget(
         MediaSessionInfo cand,
         int candPrio,
         MediaSessionInfo curr,
@@ -667,7 +783,7 @@ internal sealed class MediaRouterEngine : IDisposable
             if (c != 0) return c < 0;
         }
 
-        return false;
+        return CompareEqualPrioritySessionsLocked(cand, curr) > 0;
     }
 
     private string? ResolveEffectiveOutputDeviceLocked(string sessionId, string? defaultOutId)
@@ -735,7 +851,10 @@ internal sealed class MediaRouterEngine : IDisposable
                     if (candidateOutranks)
                     {
                         toAutoPause.Add(other.SessionId);
-                        _autoPausedBy[other.SessionId] = candidate.SessionId;
+                        if (string.Equals(candidate.AppKey, other.AppKey, StringComparison.OrdinalIgnoreCase))
+                            _autoPausedBy.Remove(other.SessionId);
+                        else
+                            _autoPausedBy[other.SessionId] = candidate.SessionId;
                         _suppressNextTransition.Add(other.SessionId);
                         triggerId = candidate.SessionId;
                     }
@@ -1295,6 +1414,65 @@ internal sealed class MediaRouterEngine : IDisposable
         NotifyOsd(displayName, Strings.OsdPromotedTop, exePath, appKey: appKey);
     }
 
+    public void PromoteSessionTabPreference(string sessionId, bool clearLockIfTop)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId))
+            return;
+
+        lock (_lock)
+        {
+            _sessionPreferenceSeq[sessionId] = ++_preferenceSeqCounter;
+            if (clearLockIfTop &&
+                !string.IsNullOrEmpty(_lockedSessionId) &&
+                !string.Equals(_lockedSessionId, sessionId, StringComparison.Ordinal))
+            {
+                _lockedSessionId = null;
+                _lockedAppKey = null;
+            }
+        }
+
+        Evaluate(forceNotify: true);
+    }
+
+    public void ApplySessionDropOrder(
+        MediaSessionInfo dragged,
+        MediaSessionInfo anchor,
+        bool movedEarlier,
+        bool droppedAtTopSlot)
+    {
+        _stateStore.RecordDiscoveredApp(dragged.AppKey, dragged.DisplayName, dragged.ExePath);
+        _stateStore.RecordDiscoveredApp(anchor.AppKey, anchor.DisplayName, anchor.ExePath);
+
+        if (string.Equals(dragged.AppKey, anchor.AppKey, StringComparison.OrdinalIgnoreCase))
+        {
+            string winnerId = movedEarlier ? dragged.SessionId : anchor.SessionId;
+            PromoteSessionTabPreference(winnerId, clearLockIfTop: droppedAtTopSlot);
+            return;
+        }
+
+        lock (_lock)
+        {
+            _sessionPreferenceSeq[dragged.SessionId] = ++_preferenceSeqCounter;
+            if (droppedAtTopSlot)
+            {
+                _lockedSessionId = null;
+                _lockedAppKey = null;
+                _explicitPromoteAppKey = dragged.AppKey;
+            }
+            else if (!movedEarlier && string.Equals(_lockedSessionId, dragged.SessionId, StringComparison.Ordinal))
+            {
+                _lockedSessionId = null;
+                _lockedAppKey = null;
+            }
+        }
+
+        bool changed = droppedAtTopSlot
+            ? _stateStore.MovePriorityAppToTop(dragged.AppKey)
+            : _stateStore.MovePriorityAppRelativeTo(dragged.AppKey, anchor.AppKey, placeBefore: movedEarlier);
+        if (!changed)
+            Evaluate(forceNotify: true);
+    }
+
     public void PromoteNowPlayingToTop()
     {
         var snap = GetSnapshot();
@@ -1473,7 +1651,8 @@ internal sealed class MediaRouterEngine : IDisposable
                 IsMuted = cur.IsMuted,
                 Volume = cur.Volume,
                 Source = cur.Source,
-                IsPassiveTab = cur.IsPassiveTab
+                IsPassiveTab = cur.IsPassiveTab,
+                IsActiveTab = cur.IsActiveTab
             };
 
             var nextList = new List<MediaSessionInfo>(curList);

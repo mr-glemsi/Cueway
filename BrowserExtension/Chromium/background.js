@@ -7,9 +7,11 @@ const BUILTIN_ICON_HOSTS = /(^|\.)(youtube\.com|youtu\.be|x\.com|twitter\.com|tw
 const tabStates = new Map();
 const tabFrames = new Map();
 const tabMeta = new Map();
+const activeTabsByWindow = new Map();
 const hostIconCache = new Map();
 const hostIconPending = new Set();
 const hostIconAttempts = new Map();
+let lastFocusedWindowId = -1;
 let ws = null;
 let connected = false;
 let reconnectDelayMs = 350;
@@ -22,6 +24,37 @@ let probeEpoch = 0;
 let connectInFlight = false;
 let connectWaiters = [];
 let lastSentTabsSig = null;
+
+api.windows?.getLastFocused?.().then((w) => {
+  if (w && typeof w.id === "number" && w.id > 0) {
+    lastFocusedWindowId = w.id;
+  }
+}).catch(() => {});
+
+function isTabActiveForRouting(tabId, windowId) {
+  if (!windowId || activeTabsByWindow.get(windowId) !== tabId) {
+    return false;
+  }
+  if (lastFocusedWindowId <= 0 || windowId === lastFocusedWindowId) {
+    return true;
+  }
+  const focusedTabId = activeTabsByWindow.get(lastFocusedWindowId);
+  return !focusedTabId || !tabStates.has(focusedTabId);
+}
+
+function syncTrackedActiveFlags() {
+  let changed = false;
+  for (const [id, st] of tabStates.entries()) {
+    const nextActive = isTabActiveForRouting(id, st.windowId);
+    if (Boolean(st.isActive) !== nextActive) {
+      st.isActive = nextActive;
+      changed = true;
+    }
+  }
+  if (changed) {
+    scheduleFlush();
+  }
+}
 
 function ensureConnected() {
   if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
@@ -41,6 +74,7 @@ function serializeTabState(st) {
     isPlaying: Boolean(st.isPlaying),
     isPaused: Boolean(st.isPaused),
     isMuted: Boolean(st.isMuted),
+    isActive: Boolean(st.isActive),
     volume: Number.isFinite(Number(st.volume)) ? Number(st.volume) : 1,
     hasVideo: Boolean(st.hasVideo),
     hasAudio: st.hasAudio !== false,
@@ -76,7 +110,7 @@ function sendWs(payload) {
 }
 
 function tabStateSig(st) {
-  return `${st.tabId}|${st.windowId}|${st.url}|${st.title}|${st.artist}|${st.siteName || ""}|${(st.iconDataUrl || "").length}|${st.isPlaying ? 1 : 0}|${st.isPaused ? 1 : 0}|${st.isMuted ? 1 : 0}|${Math.round((Number.isFinite(Number(st.volume)) ? Number(st.volume) : 1) * 100)}|${st.hasVideo ? 1 : 0}|${st.hasAudio !== false ? 1 : 0}`;
+  return `${st.tabId}|${st.windowId}|${st.url}|${st.title}|${st.artist}|${st.siteName || ""}|${(st.iconDataUrl || "").length}|${st.isPlaying ? 1 : 0}|${st.isPaused ? 1 : 0}|${st.isMuted ? 1 : 0}|${st.isActive ? 1 : 0}|${Math.round((Number.isFinite(Number(st.volume)) ? Number(st.volume) : 1) * 100)}|${st.hasVideo ? 1 : 0}|${st.hasAudio !== false ? 1 : 0}`;
 }
 
 function sendTabsNow(force = false) {
@@ -117,9 +151,18 @@ async function injectContentScript(tabId) {
 }
 
 function removeTabTracking(tabId) {
+  const prev = tabStates.get(tabId);
   const had = tabStates.delete(tabId);
   tabFrames.delete(tabId);
   tabMeta.delete(tabId);
+  for (const [winId, activeTabId] of activeTabsByWindow.entries()) {
+    if (activeTabId === tabId) {
+      activeTabsByWindow.delete(winId);
+    }
+  }
+  if (had && prev && prev.windowId === lastFocusedWindowId && tabStates.size > 0) {
+    syncTrackedActiveFlags();
+  }
   return had;
 }
 
@@ -163,6 +206,9 @@ async function scanAndInjectTabs(forceInject = false) {
     .sort((a, b) => (b.audible ? 1 : 0) - (a.audible ? 1 : 0));
 
   await Promise.allSettled(candidateTabs.map(async (tab) => {
+    if (tab.active && typeof tab.windowId === "number") {
+      activeTabsByWindow.set(tab.windowId, tab.id);
+    }
     const meta = getEffectiveMeta(tab.id, tab);
     if (tab.audible === true) {
       meta.audible = true;
@@ -706,6 +752,9 @@ async function ensureFaviconForTab(tabId, tabUrl, rawFavIconUrl) {
 }
 
 function recomputeTabState(tabId, tabObj) {
+  if (tabObj && typeof tabObj.windowId === "number" && tabObj.active === true) {
+    activeTabsByWindow.set(tabObj.windowId, tabId);
+  }
   const meta = getEffectiveMeta(tabId, tabObj);
   const frames = tabFrames.get(tabId);
   const best = pickWinningFrame(frames);
@@ -716,9 +765,10 @@ function recomputeTabState(tabId, tabObj) {
     if (meta.audible && meta.url && !meta.inlinePreview) {
       const host = normHost(meta.url);
       const iconDataUrl = hostIconCache.get(host) || prev?.iconDataUrl || "";
+      const winId = tabObj?.windowId || prev?.windowId || 0;
       const nextState = {
         tabId,
-        windowId: tabObj?.windowId || prev?.windowId || 0,
+        windowId: winId,
         url: meta.url,
         title: tabObj?.title || meta.title || prev?.title || "",
         artist: prev?.artist || "",
@@ -727,6 +777,7 @@ function recomputeTabState(tabId, tabObj) {
         isPlaying: true,
         isPaused: false,
         isMuted: Boolean(tabObj?.mutedInfo?.muted ?? prev?.isMuted),
+        isActive: isTabActiveForRouting(tabId, winId),
         volume: prev?.volume ?? 1,
         hasVideo: true,
         hasAudio: true,
@@ -756,10 +807,11 @@ function recomputeTabState(tabId, tabObj) {
     ? (best.title || tabObj?.title || meta.title || "")
     : (tabObj?.title || meta.title || best.title || "");
   const iconDataUrl = hostIconCache.get(host) || prev?.iconDataUrl || "";
+  const winId = tabObj?.windowId || prev?.windowId || 0;
 
   const nextState = {
     tabId,
-    windowId: tabObj?.windowId || prev?.windowId || 0,
+    windowId: winId,
     url: finalUrl,
     title,
     artist: best.artist || "",
@@ -768,6 +820,7 @@ function recomputeTabState(tabId, tabObj) {
     isPlaying: Boolean(best.isPlaying),
     isPaused: Boolean(best.isPaused),
     isMuted: Boolean(best.isMuted),
+    isActive: isTabActiveForRouting(tabId, winId),
     volume: Number.isFinite(Number(best.volume)) ? Math.max(0, Math.min(1, Number(best.volume))) : 1,
     hasVideo: Boolean(best.hasVideo),
     hasAudio: best.hasAudio !== false,
@@ -894,13 +947,26 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 });
 
-api.tabs.onActivated?.addListener(() => {
+api.tabs.onActivated?.addListener((activeInfo) => {
   ensureConnected();
+  if (activeInfo && typeof activeInfo.tabId === "number") {
+    if (typeof activeInfo.windowId === "number") {
+      activeTabsByWindow.set(activeInfo.windowId, activeInfo.tabId);
+      if (activeInfo.windowId > 0) {
+        lastFocusedWindowId = activeInfo.windowId;
+      }
+    }
+    syncTrackedActiveFlags();
+  }
 });
 
 api.windows?.onFocusChanged?.addListener((winId) => {
-  if (winId !== -1) {
+  if (winId > 0) {
     ensureConnected();
+    if (winId !== lastFocusedWindowId) {
+      lastFocusedWindowId = winId;
+      syncTrackedActiveFlags();
+    }
   }
 });
 

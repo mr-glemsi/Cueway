@@ -123,6 +123,17 @@ internal static unsafe class Program
                 UpdatePollTimer();
             };
 
+            void TrimIfAllUiHidden()
+            {
+                if (!Win32.IsWindowVisible(mainWindow.Handle) && !flyout.IsVisible)
+                {
+                    GC.Collect(1, GCCollectionMode.Optimized, blocking: false);
+                    Win32.TrimWorkingSet();
+                }
+            }
+            mainWindow.IdleResourcesReleased += TrimIfAllUiHidden;
+            flyout.IdleResourcesReleased += TrimIfAllUiHidden;
+
             mainWindow.ConfigureHostHooks(
                 onTimer: timerId =>
                 {
@@ -256,7 +267,7 @@ internal static unsafe class Program
             isWindowVisible = showAtStart;
             UpdatePollTimer();
             _ = sessionManager.InitializeAsync();
-            _ = startupService.RefreshScheduledTaskStatusAsync();
+            _ = startupService.SyncStartupRegistrationOnBootAsync();
             if (!showAtStart)
             {
                 _ = Task.Delay(6000).ContinueWith(static _ => Win32.TrimWorkingSet());

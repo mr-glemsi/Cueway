@@ -16,7 +16,9 @@ internal enum GlobalHotkeySlot
     VolumeMute = 7,
     CycleAudioDevice = 8,
     SeekForward = 9,
-    SeekBackward = 10
+    SeekBackward = 10,
+    NextTrack = 11,
+    PreviousTrack = 12
 }
 
 internal sealed class StateStore : IDisposable
@@ -169,6 +171,8 @@ internal sealed class StateStore : IDisposable
         s.HotkeyToggleWindow = HotkeyHelper.Normalize(s.HotkeyToggleWindow);
         s.HotkeyManualLock = HotkeyHelper.Normalize(s.HotkeyManualLock);
         s.HotkeyPlayPause = HotkeyHelper.Normalize(s.HotkeyPlayPause, allowAnySingleKey: true);
+        s.HotkeyNextTrack = HotkeyHelper.Normalize(s.HotkeyNextTrack, allowAnySingleKey: true);
+        s.HotkeyPreviousTrack = HotkeyHelper.Normalize(s.HotkeyPreviousTrack, allowAnySingleKey: true);
         s.HotkeyPromotePlaying = HotkeyHelper.Normalize(s.HotkeyPromotePlaying, allowAnySingleKey: true);
         s.HotkeySeekForward = HotkeyHelper.Normalize(s.HotkeySeekForward, allowAnySingleKey: true);
         s.HotkeySeekBackward = HotkeyHelper.Normalize(s.HotkeySeekBackward, allowAnySingleKey: true);
@@ -307,6 +311,8 @@ internal sealed class StateStore : IDisposable
             HotkeyToggleWindow = s.HotkeyToggleWindow,
             HotkeyManualLock = s.HotkeyManualLock,
             HotkeyPlayPause = s.HotkeyPlayPause,
+            HotkeyNextTrack = s.HotkeyNextTrack,
+            HotkeyPreviousTrack = s.HotkeyPreviousTrack,
             HotkeyPromotePlaying = s.HotkeyPromotePlaying,
             HotkeySeekForward = s.HotkeySeekForward,
             HotkeySeekBackward = s.HotkeySeekBackward,
@@ -533,11 +539,53 @@ internal sealed class StateStore : IDisposable
         return moved;
     }
 
+    public bool MovePriorityAppRelativeTo(string appKey, string anchorAppKey, bool placeBefore)
+    {
+        if (string.IsNullOrWhiteSpace(appKey) ||
+            string.IsNullOrWhiteSpace(anchorAppKey) ||
+            string.Equals(appKey, anchorAppKey, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        bool moved = false;
+        lock (_lock)
+        {
+            int srcIdx = _state.PriorityApps.FindIndex(a =>
+                string.Equals(a.AppKey, appKey, StringComparison.OrdinalIgnoreCase));
+            int anchorIdx = _state.PriorityApps.FindIndex(a =>
+                string.Equals(a.AppKey, anchorAppKey, StringComparison.OrdinalIgnoreCase));
+            if (srcIdx >= 0 && anchorIdx >= 0)
+            {
+                var item = _state.PriorityApps[srcIdx];
+                _state.PriorityApps.RemoveAt(srcIdx);
+                int newAnchorIdx = _state.PriorityApps.FindIndex(a =>
+                    string.Equals(a.AppKey, anchorAppKey, StringComparison.OrdinalIgnoreCase));
+                int insertIdx = placeBefore ? newAnchorIdx : newAnchorIdx + 1;
+                insertIdx = Math.Clamp(insertIdx, 0, _state.PriorityApps.Count);
+                if (insertIdx == srcIdx)
+                {
+                    _state.PriorityApps.Insert(srcIdx, item);
+                }
+                else
+                {
+                    _state.PriorityApps.Insert(insertIdx, item);
+                    RebuildCachesLocked();
+                    SaveInternal(_state);
+                    moved = true;
+                }
+            }
+        }
+        if (moved)
+            StateChanged?.Invoke();
+        return moved;
+    }
+
     public bool SetGlobalHotkey(GlobalHotkeySlot slot, string hotkey)
     {
         string normalized = HotkeyHelper.Normalize(
             hotkey,
-            allowAnySingleKey: slot is GlobalHotkeySlot.PlayPause or GlobalHotkeySlot.PromotePlaying or GlobalHotkeySlot.SeekForward or GlobalHotkeySlot.SeekBackward);
+            allowAnySingleKey: slot is GlobalHotkeySlot.PlayPause or GlobalHotkeySlot.NextTrack or GlobalHotkeySlot.PreviousTrack or GlobalHotkeySlot.PromotePlaying or GlobalHotkeySlot.SeekForward or GlobalHotkeySlot.SeekBackward);
         lock (_lock)
         {
             ClearDuplicateHotkeyLocked(normalized, exceptGlobalSlot: slot);
@@ -551,6 +599,12 @@ internal sealed class StateStore : IDisposable
                     break;
                 case GlobalHotkeySlot.PlayPause:
                     _state.Settings.HotkeyPlayPause = normalized;
+                    break;
+                case GlobalHotkeySlot.NextTrack:
+                    _state.Settings.HotkeyNextTrack = normalized;
+                    break;
+                case GlobalHotkeySlot.PreviousTrack:
+                    _state.Settings.HotkeyPreviousTrack = normalized;
                     break;
                 case GlobalHotkeySlot.PromotePlaying:
                     _state.Settings.HotkeyPromotePlaying = normalized;
@@ -635,6 +689,14 @@ internal sealed class StateStore : IDisposable
         if (exceptGlobalSlot != GlobalHotkeySlot.PlayPause &&
             string.Equals(_state.Settings.HotkeyPlayPause, normalizedHotkey, StringComparison.OrdinalIgnoreCase))
             _state.Settings.HotkeyPlayPause = string.Empty;
+
+        if (exceptGlobalSlot != GlobalHotkeySlot.NextTrack &&
+            string.Equals(_state.Settings.HotkeyNextTrack, normalizedHotkey, StringComparison.OrdinalIgnoreCase))
+            _state.Settings.HotkeyNextTrack = string.Empty;
+
+        if (exceptGlobalSlot != GlobalHotkeySlot.PreviousTrack &&
+            string.Equals(_state.Settings.HotkeyPreviousTrack, normalizedHotkey, StringComparison.OrdinalIgnoreCase))
+            _state.Settings.HotkeyPreviousTrack = string.Empty;
 
         if (exceptGlobalSlot != GlobalHotkeySlot.PromotePlaying &&
             string.Equals(_state.Settings.HotkeyPromotePlaying, normalizedHotkey, StringComparison.OrdinalIgnoreCase))

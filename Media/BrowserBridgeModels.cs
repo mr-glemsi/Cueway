@@ -20,6 +20,7 @@ internal sealed class BridgeTabDto
     public bool IsPlaying { get; set; }
     public bool IsPaused { get; set; }
     public bool IsMuted { get; set; }
+    public bool IsActive { get; set; }
     public double Volume { get; set; } = 1.0;
     public bool HasVideo { get; set; }
     public bool HasAudio { get; set; } = true;

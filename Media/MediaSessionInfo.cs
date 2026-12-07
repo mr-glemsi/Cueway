@@ -28,6 +28,7 @@ internal sealed class MediaSessionInfo
     public required float Volume { get; init; }
     public required SessionSource Source { get; init; }
     public bool IsPassiveTab { get; init; }
+    public bool IsActiveTab { get; init; }
 
     public string FormattedMediaTitle
     {

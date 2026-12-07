@@ -33,6 +33,8 @@ public sealed class AppSettings
     public string HotkeyToggleWindow { get; set; } = string.Empty;
     public string HotkeyManualLock { get; set; } = string.Empty;
     public string HotkeyPlayPause { get; set; } = string.Empty;
+    public string HotkeyNextTrack { get; set; } = string.Empty;
+    public string HotkeyPreviousTrack { get; set; } = string.Empty;
     public string HotkeyPromotePlaying { get; set; } = string.Empty;
     public string HotkeySeekForward { get; set; } = string.Empty;
     public string HotkeySeekBackward { get; set; } = string.Empty;

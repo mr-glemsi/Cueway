@@ -1163,13 +1163,10 @@ internal sealed unsafe class D2DRenderer : IDisposable
         }
     }
 
-    public void Dispose()
+    public void TrimIdleCaches()
     {
-        if (_disposed) return;
-        _disposed = true;
-        ClearTextFormatCache();
         ReleaseDeviceResources();
-
+        ClearTextFormatCache();
         if (_speakerBodyGeo != 0)
         {
             Direct2D.Release(_speakerBodyGeo);
@@ -1180,6 +1177,13 @@ internal sealed unsafe class D2DRenderer : IDisposable
             if (g != 0) Direct2D.Release(g);
         }
         _arcGeoCache.Clear();
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        TrimIdleCaches();
         if (_roundStrokeStyle != 0)
         {
             Direct2D.Release(_roundStrokeStyle);

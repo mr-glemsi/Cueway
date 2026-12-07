@@ -47,6 +47,8 @@ internal sealed unsafe class ThemeEditorWindow : IDisposable
     private int _backH;
     private uint _dpi = 96;
     private int _clientW = 480;
+    private int _nameBoxY;
+    private int _nameBoxH;
 
     private string? _editingThemeId;
     private uint _bgRgb = 0x13161F;
@@ -410,7 +412,9 @@ internal sealed unsafe class ThemeEditorWindow : IDisposable
         if (_editHwnd == 0) return;
         int w = Math.Max(120, _clientW - S(64));
         int editH = S(20);
-        int editY = S(89) + Math.Max(0, (S(36) - editH) / 2);
+        int boxY = _nameBoxH > 0 ? _nameBoxY : S(89);
+        int boxH = _nameBoxH > 0 ? _nameBoxH : S(36);
+        int editY = boxY + Math.Max(0, (boxH - editH) / 2);
         Win32.SetWindowPos(_editHwnd, 0, S(32), editY, w, editH, Win32.SWP_NOZORDER | Win32.SWP_NOACTIVATE);
     }
 
@@ -607,6 +611,8 @@ internal sealed unsafe class ThemeEditorWindow : IDisposable
             int nameBoxH = S(36);
             GdiPlus.FillAndStrokeRoundedRect(gfx, pad, y, contentW, nameBoxH, SF(8),
                 GdiPlus.Argb(Theme.BgControl), GdiPlus.Argb(Theme.BorderStrong));
+            _nameBoxY = y;
+            _nameBoxH = nameBoxH;
             PositionEditControl();
             y += nameBoxH + S(14);
 
@@ -698,8 +704,8 @@ internal sealed unsafe class ThemeEditorWindow : IDisposable
             // Footer buttons pinned at bottom
             int btnH = S(36);
             int footY = h - pad - btnH;
-            int saveW = S(142);
-            int cancelW = S(92);
+            int saveW = Math.Clamp(MeasureTextWidth(dc, Strings.BtnSaveTheme, 12, Win32.FW_SEMIBOLD) + S(28), S(124), S(190));
+            int cancelW = Math.Clamp(MeasureTextWidth(dc, Strings.BtnCancel, 12, Win32.FW_SEMIBOLD) + S(26), S(86), S(130));
             int saveX = w - pad - saveW;
             int cancelX = saveX - S(8) - cancelW;
 
@@ -711,9 +717,9 @@ internal sealed unsafe class ThemeEditorWindow : IDisposable
 
             if (!string.IsNullOrWhiteSpace(_editingThemeId))
             {
-                int delW = S(78);
+                int delW = Math.Clamp(MeasureTextWidth(dc, Strings.BtnDeleteTheme, 12, Win32.FW_SEMIBOLD) + S(24), S(78), S(124));
                 DrawActionButton(dc, gfx, "studio_delete", Strings.BtnDeleteTheme, pad, footY, delW, btnH,
-                    Theme.RedSoft, Theme.RedSoft, Theme.Red, Theme.Red, DeleteAndClose);
+                    Theme.RedSoft, Theme.BlendRgb(Theme.RedSoft, Theme.Red, 0.22f), Theme.Red, Theme.Red, DeleteAndClose);
             }
         }
         finally
@@ -740,7 +746,7 @@ internal sealed unsafe class ThemeEditorWindow : IDisposable
         GdiPlus.FillAndStrokeRoundedRect(gfx, x + pad, swY, swSz, swSz, SF(7),
             GdiPlus.Argb(rgb), GdiPlus.Argb(Theme.BorderStrong), 1.4f);
 
-        int pickW = S(74);
+        int pickW = Math.Clamp(MeasureTextWidth(dc, Strings.BtnPickColor, 11, Win32.FW_SEMIBOLD) + S(24), S(74), S(116));
         int pickH = S(28);
         int pickX = x + w - pad - pickW;
         int pickY = y + S(13);
@@ -751,12 +757,12 @@ internal sealed unsafe class ThemeEditorWindow : IDisposable
         int rightBound = pickX - S(8);
         if (extraButton.HasValue)
         {
-            int autoW = S(76);
-            int autoX = rightBound - autoW;
             var extra = extraButton.Value;
+            int autoW = Math.Clamp(MeasureTextWidth(dc, extra.Label, 11, Win32.FW_SEMIBOLD) + S(22), S(76), S(132));
+            int autoX = rightBound - autoW;
             DrawActionButton(dc, gfx, $"{id}_auto", extra.Label, autoX, pickY, autoW, pickH,
                 extra.Active ? Theme.AccentSoft : Theme.BgControl,
-                extra.Active ? Theme.AccentSoft : Theme.BgControlHover,
+                extra.Active ? Theme.BlendRgb(Theme.AccentSoft, Theme.Accent, 0.16f) : Theme.BgControlHover,
                 extra.Active ? Theme.Accent : Theme.TextSecondary,
                 extra.Active ? Theme.Accent : Theme.BorderSubtle,
                 extra.OnClick);
@@ -812,7 +818,7 @@ internal sealed unsafe class ThemeEditorWindow : IDisposable
         bool hovered = string.Equals(_hoverId, "adv_toggle", StringComparison.Ordinal);
         uint hdrBg = hovered ? Theme.BgCardHover : Theme.BgCard;
         uint hdrBorder = _advancedExpanded ? Theme.Accent : Theme.BorderSubtle;
-        GdiPlus.FillAndStrokeRoundedRect(gfx, x, y, w, hdrH, SF(9),
+        GdiPlus.FillAndStrokeRoundedRect(gfx, x, y, w, hdrH, SF(10),
             GdiPlus.Argb(hdrBg), GdiPlus.Argb(hdrBorder));
 
         int overrideCount = (_borderRgb.HasValue ? 1 : 0) +
@@ -945,7 +951,7 @@ internal sealed unsafe class ThemeEditorWindow : IDisposable
         GdiPlus.FillRoundedRect(gfx, iconX, iconY, S(34), S(34), SF(8), GdiPlus.Argb(p.AccentSoft));
         GdiPlus.FillRoundedRect(gfx, iconX + S(10), iconY + S(10), S(14), S(14), SF(4), GdiPlus.Argb(p.Accent));
 
-        int pillW = S(84);
+        int pillW = Math.Clamp(MeasureTextWidth(dc, Strings.StatusPlaying, 10, Win32.FW_SEMIBOLD) + S(20), S(84), S(128));
         int pillH = S(22);
         int pillX = x + w - S(14) - pillW;
         GdiPlus.FillRoundedRect(gfx, pillX, y + S(14), pillW, pillH, pillH / 2f, GdiPlus.Argb(p.GreenSoft));
