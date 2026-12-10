@@ -1,5 +1,6 @@
 using Cueway.Audio;
 using Cueway.Config;
+using Cueway.Interop;
 using Cueway.Localization;
 using Cueway.Media;
 
@@ -77,6 +78,8 @@ internal sealed class MediaRouterEngine : IDisposable
     private long _evalGeneration;
     private long _lastCommittedEvalGen;
     private long _lastEvaluatedSessionsVersion = -1;
+    private string? _lastNavAppKey;
+    private long _lastNavTick;
 
     private long BumpRampVersionLocked(string sessionId)
     {
@@ -1592,9 +1595,12 @@ internal sealed class MediaRouterEngine : IDisposable
                 break;
 
             case MediaActionKind.Next:
-                target = ResolveTrackNavigationTarget(snap, secondary) ?? target;
+                target = ResolveLiveActionTarget(snap, secondary) ?? target;
+                if (!secondary && !snap.IsManualLock && ShouldSuppressNavSpilloverToBackground(snap, target))
+                    return;
+                RecordNavAttemptIfRealSession(target);
                 ok = await _sessionManager.NextAsync(target.SessionId);
-                if (!ok && !secondary && !snap.IsManualLock)
+                if (!ok && !secondary && !snap.IsManualLock && IsIdleTitlelessAudioSession(target))
                 {
                     foreach (var alt in snap.NowPlayingSessions)
                     {
@@ -1612,9 +1618,12 @@ internal sealed class MediaRouterEngine : IDisposable
                 break;
 
             case MediaActionKind.Previous:
-                target = ResolveTrackNavigationTarget(snap, secondary) ?? target;
+                target = ResolveLiveActionTarget(snap, secondary) ?? target;
+                if (!secondary && !snap.IsManualLock && ShouldSuppressNavSpilloverToBackground(snap, target))
+                    return;
+                RecordNavAttemptIfRealSession(target);
                 ok = await _sessionManager.PreviousAsync(target.SessionId);
-                if (!ok && !secondary && !snap.IsManualLock)
+                if (!ok && !secondary && !snap.IsManualLock && IsIdleTitlelessAudioSession(target))
                 {
                     foreach (var alt in snap.NowPlayingSessions)
                     {
@@ -1632,11 +1641,13 @@ internal sealed class MediaRouterEngine : IDisposable
                 break;
 
             case MediaActionKind.SeekForward:
+                target = ResolveLiveActionTarget(snap, secondary) ?? target;
                 ok = await _sessionManager.SeekAsync(target.SessionId, settings.SeekSeconds);
                 actionText = Strings.OsdSeekForward(settings.SeekSeconds);
                 break;
 
             case MediaActionKind.SeekBackward:
+                target = ResolveLiveActionTarget(snap, secondary) ?? target;
                 ok = await _sessionManager.SeekAsync(target.SessionId, -settings.SeekSeconds);
                 actionText = Strings.OsdSeekBackward(settings.SeekSeconds);
                 break;
@@ -1652,7 +1663,58 @@ internal sealed class MediaRouterEngine : IDisposable
         }
     }
 
-    private MediaSessionInfo? ResolveTrackNavigationTarget(RouterStateSnapshot snap, bool secondary)
+    private static bool IsIdleTitlelessAudioSession(MediaSessionInfo session)
+        => session.Source == SessionSource.AudioSession && string.IsNullOrWhiteSpace(session.Title);
+
+    private bool IsSessionForegroundActive(MediaSessionInfo session)
+    {
+        if (session.IsPassiveTab || IsIdleTitlelessAudioSession(session))
+            return false;
+
+        if (session.Source == SessionSource.BrowserBridge && !session.IsActiveTab)
+            return false;
+
+        return Win32.IsAnyPidForeground(session.ProcessIds);
+    }
+
+    private void RecordNavAttemptIfRealSession(MediaSessionInfo target)
+    {
+        if (IsIdleTitlelessAudioSession(target))
+            return;
+
+        lock (_lock)
+        {
+            _lastNavAppKey = target.AppKey;
+            _lastNavTick = Environment.TickCount64;
+        }
+    }
+
+    private bool ShouldSuppressNavSpilloverToBackground(RouterStateSnapshot snap, MediaSessionInfo candidate)
+    {
+        if (IsSessionForegroundActive(candidate))
+            return false;
+
+        string? lastAppKey;
+        long lastTick;
+        lock (_lock)
+        {
+            lastAppKey = _lastNavAppKey;
+            lastTick = _lastNavTick;
+        }
+
+        if (string.IsNullOrEmpty(lastAppKey) || Environment.TickCount64 - lastTick > 2500)
+            return false;
+
+        if (string.Equals(lastAppKey, candidate.AppKey, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        if (snap.Sessions.Any(s => string.Equals(s.AppKey, lastAppKey, StringComparison.OrdinalIgnoreCase)))
+            return false;
+
+        return _stateStore.GetPriorityIndex(lastAppKey) < _stateStore.GetPriorityIndex(candidate.AppKey);
+    }
+
+    private MediaSessionInfo? ResolveLiveActionTarget(RouterStateSnapshot snap, bool secondary = false)
     {
         if (secondary)
             return snap.SecondaryTarget;
@@ -1665,7 +1727,7 @@ internal sealed class MediaRouterEngine : IDisposable
         {
             bool activePlaying = _sessionManager.TryGetLiveIsPlaying(active.SessionId)
                                  ?? (active.IsEffectivelyPlaying || active.IsPlaying);
-            if (activePlaying)
+            if (activePlaying || IsSessionForegroundActive(active))
                 return active;
         }
 
@@ -1678,13 +1740,11 @@ internal sealed class MediaRouterEngine : IDisposable
         if (liveOther != null)
             return liveOther;
 
-        if (active != null &&
-            active.Source == SessionSource.AudioSession &&
-            string.IsNullOrWhiteSpace(active.Title))
+        if (active != null && IsIdleTitlelessAudioSession(active))
         {
             var realSession = snap.Sessions.Find(s =>
                 !s.IsPassiveTab &&
-                (s.Source != SessionSource.AudioSession || !string.IsNullOrWhiteSpace(s.Title)));
+                !IsIdleTitlelessAudioSession(s));
             if (realSession != null)
                 return realSession;
         }
@@ -1820,28 +1880,9 @@ internal sealed class MediaRouterEngine : IDisposable
     public async Task DispatchSeekHotkeyAsync(bool forward)
     {
         var snap = GetSnapshot();
-        MediaSessionInfo? target = null;
-
-        if (snap.IsManualLock &&
-            snap.ActiveTarget != null &&
-            !snap.ActiveTarget.IsPassiveTab &&
-            snap.ActiveTarget.IsEffectivelyPlaying)
-        {
-            target = snap.ActiveTarget;
-        }
-        else if (snap.NowPlayingSessions.Count > 0)
-        {
-            target = snap.NowPlayingSessions[0];
-        }
-        else
-        {
-            target = snap.Sessions.Find(s => !s.IsPassiveTab && s.IsPlaying);
-        }
-
+        var target = ResolveLiveActionTarget(snap, secondary: false);
         if (target == null && snap.NowPlayingTarget != null && !snap.IsNowPlayingClosed)
             target = snap.NowPlayingTarget;
-
-        target ??= snap.ActiveTarget;
         if (target == null)
             return;
 
@@ -1862,7 +1903,7 @@ internal sealed class MediaRouterEngine : IDisposable
 
     public void AdjustActiveTargetVolume(float delta)
     {
-        var target = GetSnapshot().ActiveTarget;
+        var target = ResolveLiveActionTarget(GetSnapshot(), secondary: false);
         if (target == null)
             return;
 
@@ -1878,7 +1919,7 @@ internal sealed class MediaRouterEngine : IDisposable
 
     public void ToggleActiveTargetMute()
     {
-        var target = GetSnapshot().ActiveTarget;
+        var target = ResolveLiveActionTarget(GetSnapshot(), secondary: false);
         if (target == null)
             return;
 

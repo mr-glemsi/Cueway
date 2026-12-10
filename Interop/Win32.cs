@@ -1242,6 +1242,27 @@ internal static unsafe partial class Win32
         public int BestScore = int.MinValue;
     }
 
+    public static bool IsAnyPidForeground(IReadOnlyCollection<int> pids)
+    {
+        if (pids.Count == 0)
+            return false;
+
+        nint fg = GetForegroundWindow();
+        if (fg == 0)
+            return false;
+
+        GetWindowThreadProcessId(fg, out uint fgPid);
+        if (fgPid == 0)
+            return false;
+
+        foreach (int p in pids)
+        {
+            if (p > 0 && (uint)p == fgPid)
+                return true;
+        }
+        return false;
+    }
+
     public static nint TryFindMainWindowForPids(IReadOnlyCollection<int> pids, string? preferredTitle = null)
     {
         if (pids.Count == 0)
