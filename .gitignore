@@ -20,5 +20,10 @@ ehthumbs.db
 Desktop.ini
 .DS_Store
 
+# Local AI tooling & store submission workspace
+.agents/
+.gemini/
+StoreSubmission/
+
 # Signed local XPI cache (if added locally)
 # BrowserExtension/Firefox/*.xpi
