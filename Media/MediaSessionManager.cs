@@ -1721,6 +1721,22 @@ internal sealed class MediaSessionManager : IDisposable
         });
     }
 
+    private static bool TryDesktopNextOrPrevFallback(MediaSessionInfo info, bool next)
+    {
+        nint hwnd = Win32.TryFindMainWindowForPids(info.ProcessIds, info.Title);
+        if (hwnd == 0)
+            return false;
+
+        if (Win32.IsChromiumWindowClass(hwnd))
+            return UiAutomation.TryInvokeMediaNavButton(hwnd, next, isChromiumWindow: true, info.Title);
+
+        int appCmd = next ? Win32.APPCOMMAND_MEDIA_NEXTTRACK : Win32.APPCOMMAND_MEDIA_PREVIOUSTRACK;
+        if (Win32.TrySendAppCommand(hwnd, appCmd))
+            return true;
+
+        return UiAutomation.TryInvokeMediaNavButton(hwnd, next, isChromiumWindow: false, info.Title);
+    }
+
     public async Task<bool> NextAsync(string sessionId)
     {
         var info = FindSessionInfo(sessionId);
@@ -1742,8 +1758,7 @@ internal sealed class MediaSessionManager : IDisposable
 
         if (info.Source == SessionSource.AudioSession)
         {
-            nint hwnd = Win32.TryFindMainWindowForPids(info.ProcessIds, info.Title);
-            bool ok = hwnd != 0 && Win32.TrySendAppCommand(hwnd, Win32.APPCOMMAND_MEDIA_NEXTTRACK);
+            bool ok = TryDesktopNextOrPrevFallback(info, next: true);
             if (ok) SchedulePostCommandRefresh();
             return ok;
         }
@@ -1752,13 +1767,23 @@ internal sealed class MediaSessionManager : IDisposable
         {
             try
             {
-                bool ok = await smtc.TrySkipNextAsync().AsTask();
-                if (ok) _ = RefreshAsync();
-                return ok;
+                var controls = smtc.GetPlaybackInfo()?.Controls;
+                if (controls == null || controls.IsNextEnabled)
+                {
+                    bool ok = await smtc.TrySkipNextAsync().AsTask();
+                    if (ok)
+                    {
+                        _ = RefreshAsync();
+                        return true;
+                    }
+                }
             }
             catch { }
         }
-        return false;
+
+        bool fallbackOk = TryDesktopNextOrPrevFallback(info, next: true);
+        if (fallbackOk) SchedulePostCommandRefresh();
+        return fallbackOk;
     }
 
     public async Task<bool> PreviousAsync(string sessionId)
@@ -1782,8 +1807,7 @@ internal sealed class MediaSessionManager : IDisposable
 
         if (info.Source == SessionSource.AudioSession)
         {
-            nint hwnd = Win32.TryFindMainWindowForPids(info.ProcessIds, info.Title);
-            bool ok = hwnd != 0 && Win32.TrySendAppCommand(hwnd, Win32.APPCOMMAND_MEDIA_PREVIOUSTRACK);
+            bool ok = TryDesktopNextOrPrevFallback(info, next: false);
             if (ok) SchedulePostCommandRefresh();
             return ok;
         }
@@ -1792,13 +1816,23 @@ internal sealed class MediaSessionManager : IDisposable
         {
             try
             {
-                bool ok = await smtc.TrySkipPreviousAsync().AsTask();
-                if (ok) _ = RefreshAsync();
-                return ok;
+                var controls = smtc.GetPlaybackInfo()?.Controls;
+                if (controls == null || controls.IsPreviousEnabled)
+                {
+                    bool ok = await smtc.TrySkipPreviousAsync().AsTask();
+                    if (ok)
+                    {
+                        _ = RefreshAsync();
+                        return true;
+                    }
+                }
             }
             catch { }
         }
-        return false;
+
+        bool fallbackOk = TryDesktopNextOrPrevFallback(info, next: false);
+        if (fallbackOk) SchedulePostCommandRefresh();
+        return fallbackOk;
     }
 
     public async Task<bool> SeekAsync(string sessionId, int deltaSeconds)

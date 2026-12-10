@@ -1080,6 +1080,14 @@ internal static unsafe partial class Win32
                new ReadOnlySpan<char>(buf, len).SequenceEqual(expectedClass);
     }
 
+    public static bool IsChromiumWindowClass(nint hWnd)
+    {
+        char* buf = stackalloc char[64];
+        int len = GetClassNameW(hWnd, buf, 64);
+        return len >= 16 &&
+               new ReadOnlySpan<char>(buf, len).StartsWith("Chrome_WidgetWin", StringComparison.OrdinalIgnoreCase);
+    }
+
     public static bool IsDesktopShellWindowClass(nint hWnd)
     {
         char* buf = stackalloc char[64];

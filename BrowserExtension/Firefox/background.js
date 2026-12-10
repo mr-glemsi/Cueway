@@ -282,11 +282,28 @@ async function focusTab(tabId) {
   } catch {}
 }
 
+async function sendCmdToFrame(tabId, payload, targetFrameId) {
+  const sendOpts = Number.isInteger(targetFrameId) && targetFrameId >= 0 ? { frameId: targetFrameId } : undefined;
+  try {
+    return sendOpts
+      ? await api.tabs.sendMessage(tabId, payload, sendOpts)
+      : await api.tabs.sendMessage(tabId, payload);
+  } catch {
+    try {
+      await injectContentScript(tabId);
+      return sendOpts
+        ? await api.tabs.sendMessage(tabId, payload, sendOpts)
+        : await api.tabs.sendMessage(tabId, payload);
+    } catch {
+      return null;
+    }
+  }
+}
+
 async function forwardCommand(tabId, action, delta) {
   if (!tabId) return;
   const payload = { type: "wmr_cmd", action, delta: delta || 0 };
   const frameId = tabStates.get(tabId)?._frameId;
-  const sendOpts = Number.isInteger(frameId) && frameId >= 0 ? { frameId } : undefined;
 
   if (frameId === -1 && action === "toggle_mute") {
     try {
@@ -296,22 +313,30 @@ async function forwardCommand(tabId, action, delta) {
     return;
   }
 
-  try {
-    if (sendOpts) await api.tabs.sendMessage(tabId, payload, sendOpts);
-    else await api.tabs.sendMessage(tabId, payload);
-  } catch {
-    try {
-      await injectContentScript(tabId);
-      if (sendOpts) await api.tabs.sendMessage(tabId, payload, sendOpts);
-      else await api.tabs.sendMessage(tabId, payload);
-    } catch {
-      if (action === "toggle_mute") {
-        try {
-          const t = await api.tabs.get(tabId);
-          await api.tabs.update(tabId, { muted: !t?.mutedInfo?.muted });
-        } catch {}
+  if (action === "next" || action === "previous") {
+    if (Number.isInteger(frameId) && frameId > 0) {
+      const iframeResp = await sendCmdToFrame(tabId, { ...payload, skipRewindFallback: true }, frameId);
+      if (iframeResp?.handled) return;
+
+      const topResp = await sendCmdToFrame(tabId, { ...payload, skipRewindFallback: true }, 0);
+      if (topResp?.handled) return;
+
+      if (action === "previous") {
+        await sendCmdToFrame(tabId, { type: "wmr_cmd", action: "rewind_zero", delta: 0 }, frameId);
       }
+      return;
     }
+
+    await sendCmdToFrame(tabId, payload, 0);
+    return;
+  }
+
+  const resp = await sendCmdToFrame(tabId, payload, frameId);
+  if (resp == null && action === "toggle_mute") {
+    try {
+      const t = await api.tabs.get(tabId);
+      await api.tabs.update(tabId, { muted: !t?.mutedInfo?.muted });
+    } catch {}
   }
 }
 

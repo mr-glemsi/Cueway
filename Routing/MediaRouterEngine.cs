@@ -1592,12 +1592,42 @@ internal sealed class MediaRouterEngine : IDisposable
                 break;
 
             case MediaActionKind.Next:
+                target = ResolveTrackNavigationTarget(snap, secondary) ?? target;
                 ok = await _sessionManager.NextAsync(target.SessionId);
+                if (!ok && !secondary && !snap.IsManualLock)
+                {
+                    foreach (var alt in snap.NowPlayingSessions)
+                    {
+                        if (string.Equals(alt.SessionId, target.SessionId, StringComparison.Ordinal))
+                            continue;
+                        if (await _sessionManager.NextAsync(alt.SessionId))
+                        {
+                            target = alt;
+                            ok = true;
+                            break;
+                        }
+                    }
+                }
                 actionText = Strings.OsdActionNext;
                 break;
 
             case MediaActionKind.Previous:
+                target = ResolveTrackNavigationTarget(snap, secondary) ?? target;
                 ok = await _sessionManager.PreviousAsync(target.SessionId);
+                if (!ok && !secondary && !snap.IsManualLock)
+                {
+                    foreach (var alt in snap.NowPlayingSessions)
+                    {
+                        if (string.Equals(alt.SessionId, target.SessionId, StringComparison.Ordinal))
+                            continue;
+                        if (await _sessionManager.PreviousAsync(alt.SessionId))
+                        {
+                            target = alt;
+                            ok = true;
+                            break;
+                        }
+                    }
+                }
                 actionText = Strings.OsdActionPrev;
                 break;
 
@@ -1620,6 +1650,46 @@ internal sealed class MediaRouterEngine : IDisposable
                 : $"{actionText} • {target.FormattedMediaTitle}";
             NotifyOsd(prefix + target.DisplayName, mediaLine, target.ExePath, appKey: target.AppKey);
         }
+    }
+
+    private MediaSessionInfo? ResolveTrackNavigationTarget(RouterStateSnapshot snap, bool secondary)
+    {
+        if (secondary)
+            return snap.SecondaryTarget;
+
+        var active = snap.ActiveTarget;
+        if (snap.IsManualLock && active != null)
+            return active;
+
+        if (active != null)
+        {
+            bool activePlaying = _sessionManager.TryGetLiveIsPlaying(active.SessionId)
+                                 ?? (active.IsEffectivelyPlaying || active.IsPlaying);
+            if (activePlaying)
+                return active;
+        }
+
+        if (snap.NowPlayingSessions.Count > 0)
+            return snap.NowPlayingSessions[0];
+
+        var liveOther = snap.Sessions.Find(s =>
+            !s.IsPassiveTab &&
+            (_sessionManager.TryGetLiveIsPlaying(s.SessionId) ?? (s.IsEffectivelyPlaying || s.IsPlaying)));
+        if (liveOther != null)
+            return liveOther;
+
+        if (active != null &&
+            active.Source == SessionSource.AudioSession &&
+            string.IsNullOrWhiteSpace(active.Title))
+        {
+            var realSession = snap.Sessions.Find(s =>
+                !s.IsPassiveTab &&
+                (s.Source != SessionSource.AudioSession || !string.IsNullOrWhiteSpace(s.Title)));
+            if (realSession != null)
+                return realSession;
+        }
+
+        return active;
     }
 
     private void ApplyOptimisticPlaybackToSnapshot(string sessionId, bool isPlaying)

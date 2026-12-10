@@ -1,5 +1,5 @@
 (() => {
-  const WMR_VERSION = 7;
+  const WMR_VERSION = 8;
   if (window.__wmrVersion === WMR_VERSION) return;
   try { window.__wmrCleanup?.(); } catch {}
   window.__wmrVersion = WMR_VERSION;
@@ -28,7 +28,13 @@
     "ytmusic-player-bar tp-yt-paper-icon-button.next-button",
     ".ytp-next-button",
     "[data-testid='control-button-skip-forward']",
-    ".skipControl__next"
+    ".skipControl__next",
+    "[data-uia='control-next']",
+    "[data-uia='next-episode-seamless-button']",
+    "[data-testid='vilos-next_episode_button']",
+    ".vjs-next-button",
+    ".jw-icon-next",
+    "a[rel='next']"
   ];
 
   const PREV_SELECTORS = [
@@ -36,7 +42,12 @@
     "ytmusic-player-bar tp-yt-paper-icon-button.previous-button",
     ".ytp-prev-button",
     "[data-testid='control-button-skip-back']",
-    ".skipControl__previous"
+    ".skipControl__previous",
+    "[data-uia='control-prev']",
+    "[data-testid='vilos-prev_episode_button']",
+    ".vjs-previous-button",
+    ".jw-icon-prev",
+    "a[rel='prev']"
   ];
 
   let lastActiveEl = null;
@@ -659,18 +670,265 @@
     watcherId = setInterval(() => reportState(false), desiredMs);
   }
 
+  function isSelectorButtonUsable(btn) {
+    if (!btn || btn.disabled || btn.getAttribute?.("aria-disabled") === "true") return false;
+    try {
+      if (getComputedStyle(btn).display === "none") return false;
+    } catch {}
+    return true;
+  }
+
+  function isClickableVisible(btn) {
+    if (!isSelectorButtonUsable(btn)) return false;
+    try {
+      const st = getComputedStyle(btn);
+      if (st.visibility === "hidden") return false;
+    } catch {}
+    return true;
+  }
+
   function clickFirst(selectors) {
     for (const sel of selectors) {
-      const btn = document.querySelector(sel);
-      if (btn && !btn.disabled) {
-        btn.click();
-        return true;
+      let matches;
+      try { matches = document.querySelectorAll(sel); } catch { continue; }
+      for (const btn of matches) {
+        if (isSelectorButtonUsable(btn)) {
+          btn.click();
+          return true;
+        }
       }
     }
     return false;
   }
 
-  async function executeCommand(action, delta) {
+  function normalizeNavText(raw) {
+    return String(raw || "")
+      .replace(/İ/g, "i").replace(/I/g, "i").replace(/ı/g, "i")
+      .replace(/[Öö]/g, "o").replace(/[Üü]/g, "u")
+      .replace(/[Şş]/g, "s").replace(/[Çç]/g, "c").replace(/[Ğğ]/g, "g")
+      .toLowerCase()
+      .replace(/\u0307/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function stripNavDecorations(norm) {
+    if (!norm) return "";
+    return norm
+      .replace(/\s*(?:\([^)]{1,12}\)|\[[^\]]{1,12}\])$/, "")
+      .replace(/^[\s><›‹»«→←|•\-–—]+|[\s><›‹»«→←|•\-–—]+$/g, "")
+      .trim();
+  }
+
+  function extractCurrentEpisodeNumber() {
+    const t = normalizeNavText(document.title || "");
+    let m;
+    const sbRe = /(?:^|[^a-z0-9])s(\d{1,3})[\s._-]*[be](\d{1,4})(?=$|[^a-z0-9])/g;
+    let found = 0;
+    while ((m = sbRe.exec(t)) !== null) {
+      const n = parseInt(m[2], 10);
+      if (n > 0) found = n;
+    }
+    if (found > 0) return found;
+
+    const bolumRe = /(?:(?:^|[^a-z0-9])(\d{1,4})\s*\.\s*bolum(?=$|[^a-z0-9])|(?:^|[^a-z0-9])(?:bolum|episode|ep\.?)\s*[:#-]?\s*(\d{1,4})(?=$|[^a-z0-9]))/g;
+    while ((m = bolumRe.exec(t)) !== null) {
+      const n = parseInt(m[1] || m[2], 10);
+      if (n > 0) found = n;
+    }
+    if (found > 0) return found;
+
+    const p = normalizeNavText(location.pathname || "");
+    const urlRe = /(?:\/|-)(?:s\d{1,3}[be](\d{1,4})|(\d{1,4})-bolum|bolum-(\d{1,4})|episode-(\d{1,4})|ep-(\d{1,4}))(?=$|\/|-)/g;
+    while ((m = urlRe.exec(p)) !== null) {
+      const n = parseInt(m[1] || m[2] || m[3] || m[4] || m[5], 10);
+      if (n > 0) found = n;
+    }
+    return found;
+  }
+
+  function classifyEpisodeItemText(normText, ep) {
+    if (!normText || ep <= 0) return 0;
+    const s = String(ep);
+    if (normText === s) return 1;
+    if (
+      normText.startsWith(`${s}. bolum`) ||
+      normText.startsWith(`${s}.bolum`) ||
+      new RegExp(`^(?:bolum|episode|ep\\.?)\\s*${s}(?:$|[^0-9])`).test(normText)
+    ) {
+      return 3;
+    }
+    if (new RegExp(`^${s}\\s*[-–—:]\\s+\\S`).test(normText)) {
+      return 2;
+    }
+    return 0;
+  }
+
+  function findEpisodeListControl(direction) {
+    if (!IS_TOP_FRAME) return null;
+    const curEp = extractCurrentEpisodeNumber();
+    if (curEp <= 0) return null;
+    const targetEp = direction === "next" ? curEp + 1 : curEp - 1;
+    if (targetEp <= 0) return null;
+
+    let candidates;
+    try { candidates = document.querySelectorAll("button, a[href], [role='button']"); } catch { return null; }
+
+    let bestEl = null;
+    let bestKind = 0;
+    let sawCurrentRow = false;
+    let sawCurrentBare = false;
+    let scanned = 0;
+
+    const targetUrlTokenRe = new RegExp(`(?:^|[/_-])(?:s\\d{1,3}[be]0*${targetEp}|${targetEp}-bolum|bolum-0*${targetEp}|episode-0*${targetEp}|ep-0*${targetEp})(?:$|[/_?#-])`, "i");
+
+    for (const node of candidates) {
+      if (++scanned > 1200) break;
+      if (!isSelectorButtonUsable(node)) continue;
+
+      const href = node.getAttribute?.("href") || "";
+      if (href && targetUrlTokenRe.test(href)) {
+        bestEl = node;
+        bestKind = 4;
+        break;
+      }
+
+      const norm = normalizeNavText(
+        node.getAttribute?.("aria-label") ||
+        node.innerText ||
+        node.textContent || ""
+      );
+      if (!norm || norm.length > 220) continue;
+
+      const curKind = classifyEpisodeItemText(norm, curEp);
+      if (curKind >= 2) sawCurrentRow = true;
+      else if (curKind === 1) sawCurrentBare = true;
+
+      const tgtKind = classifyEpisodeItemText(norm, targetEp);
+      if (tgtKind > bestKind) {
+        bestKind = tgtKind;
+        bestEl = node;
+      }
+    }
+
+    if (bestEl && (bestKind >= 3 || (bestKind === 2 && sawCurrentRow) || (bestKind === 1 && sawCurrentBare))) {
+      return bestEl;
+    }
+    return null;
+  }
+
+  function findGenericMediaNavControl(direction) {
+    const isNext = direction === "next";
+    const blocked = [
+      "logo", "next-gen", "next gen", "next generation",
+      "skip ad", "reklam", "skip intro", "intro", "skip recap", "recap", "skip outro", "outro",
+      "ileri sar", "geri sar", "seek", "rewind", "fast forward", "forward 10", "forward 5", "forward 15",
+      "back 10", "back 5", "back 15", "10 sn", "5 sn", "15 sn", "10 saniye", "5 saniye", "15 saniye",
+      "10s", "5s", "15s", "30s", "sayfa", "page ", "yorum", "comment", "carousel", "slider",
+      "banner", "kapat", "close", "ana sayfa", "anasayfa", "homepage", "indir", "download"
+    ];
+    const strongTerms = isNext
+      ? ["sonraki bolum", "sonraki video", "sonraki parca", "sonraki sarki", "next episode", "next video", "next track", "next song", "next chapter", "skip next", "skip forward", "play next"]
+      : ["onceki bolum", "onceki video", "onceki parca", "onceki sarki", "previous episode", "prev episode", "previous video", "prev video", "previous track", "prev track", "previous song", "prev song", "previous chapter", "skip previous", "skip back", "play previous"];
+    const exactLabels = isNext
+      ? new Set(["sonraki", "next", "siguiente", "nachster", "nachstes", "suivant", "следующий", "次へ", "次の", "다음"])
+      : new Set(["onceki", "previous", "prev", "anterior", "vorheriger", "vorheriges", "precedent", "предыдущий", "前へ", "前の", "이전"]);
+    const idTokens = isNext
+      ? ["next-episode", "nextepisode", "next_episode", "next-track", "nexttrack", "next_track", "next-video", "nextvideo", "btn-next", "next-btn", "skip-next", "skip-forward"]
+      : ["prev-episode", "prevepisode", "prev_episode", "previous-episode", "prev-track", "prevtrack", "prev_track", "previous-track", "prev-video", "prevvideo", "btn-prev", "prev-btn", "skip-prev", "skip-back"];
+
+    const roots = [document];
+    try {
+      for (const host of document.querySelectorAll("shreddit-player, shreddit-player-2, reddit-pdp-media, ytmusic-player")) {
+        if (host?.shadowRoot) roots.push(host.shadowRoot);
+      }
+    } catch {}
+
+    let bestEl = null;
+    let bestScore = 0;
+    let scanned = 0;
+
+    for (const root of roots) {
+      let candidates;
+      try { candidates = root.querySelectorAll("button, a[href], [role='button']"); } catch { continue; }
+      for (const node of candidates) {
+        if (++scanned > 800) break;
+        if (!isClickableVisible(node)) continue;
+
+        const rawText = (node.innerText || node.textContent || "").trim();
+        if (rawText.length > 48) continue;
+
+        const label = normalizeNavText(
+          node.getAttribute("aria-label") ||
+          node.getAttribute("title") ||
+          node.getAttribute("data-tooltip") ||
+          node.getAttribute("data-original-title") || ""
+        );
+        const text = normalizeNavText(rawText);
+        const cleanLabel = stripNavDecorations(label);
+        const cleanText = stripNavDecorations(text);
+        const textMeta = `${cleanLabel} ${cleanText}`.trim();
+        const metaId = normalizeNavText(
+          `${node.getAttribute("data-testid") || ""} ${node.id || ""} ${typeof node.className === "string" ? node.className : ""}`
+        );
+        const rel = normalizeNavText(node.getAttribute("rel") || "");
+        const combined = `${label} ${text} ${metaId}`.trim();
+        if (!combined) continue;
+
+        let isBlocked = false;
+        for (const b of blocked) {
+          if (combined.includes(b)) { isBlocked = true; break; }
+        }
+        if (isBlocked) continue;
+
+        let score = 0;
+        if ((isNext && rel === "next") || (!isNext && (rel === "prev" || rel === "previous"))) {
+          score = 95;
+        } else if (textMeta.length <= 48 && strongTerms.some((t) => textMeta.includes(t))) {
+          score = 100;
+        } else if (exactLabels.has(cleanLabel) || exactLabels.has(cleanText)) {
+          score = 85;
+        } else if (idTokens.some((t) => metaId.includes(t))) {
+          score = 78;
+        }
+
+        if (score === 0) continue;
+
+        try {
+          if (node.closest?.("[class*='player'], [id*='player'], [class*='video'], [class*='episode'], [class*='bolum'], [class*='controls']")) {
+            score += 10;
+          }
+          const href = node.getAttribute?.("href") || "";
+          if (href && /(?:bolum|episode|ep|watch|izle)[\/_-]?\d+/i.test(href)) {
+            score += 8;
+          }
+        } catch {}
+
+        if (score > bestScore) {
+          bestScore = score;
+          bestEl = node;
+        }
+      }
+      if (scanned > 800) break;
+    }
+
+    if (bestScore >= 75 && bestEl) return bestEl;
+    return findEpisodeListControl(direction);
+  }
+
+  function clickMediaNavControl(direction) {
+    if (clickFirst(direction === "next" ? NEXT_SELECTORS : PREV_SELECTORS)) {
+      return true;
+    }
+    const el = findGenericMediaNavControl(direction);
+    if (el) {
+      el.click();
+      return true;
+    }
+    return false;
+  }
+
+  async function executeCommand(action, delta, opts = null) {
     const el = pickPrimaryMediaElement(true) || lastActiveEl || collectMediaElements(true)[0] || null;
     if (el) lastActiveEl = el;
 
@@ -682,15 +940,17 @@
       if (postCmdReportTimer) { clearTimeout(postCmdReportTimer); postCmdReportTimer = 0; }
     }
 
+    let handled = true;
+
     switch (action) {
       case "play":
         if (el) {
           try {
             await el.play();
-            if (playbackSeq !== playbackCmdSeq) return;
+            if (playbackSeq !== playbackCmdSeq) return true;
             if (el.paused) clickFirst(PLAY_PAUSE_SELECTORS);
           } catch {
-            if (playbackSeq !== playbackCmdSeq) return;
+            if (playbackSeq !== playbackCmdSeq) return true;
             clickFirst(PLAY_PAUSE_SELECTORS);
           }
         } else {
@@ -712,20 +972,29 @@
 
       case "toggle":
         if (el && !el.paused && !el.ended) {
-          await executeCommand("pause", 0);
-          return;
+          return await executeCommand("pause", 0, opts);
         } else {
-          await executeCommand("play", 0);
-          return;
+          return await executeCommand("play", 0, opts);
         }
 
       case "next":
-        clickFirst(NEXT_SELECTORS);
+        handled = clickMediaNavControl("next");
         break;
 
       case "previous":
-        if (!clickFirst(PREV_SELECTORS) && el) {
+        handled = clickMediaNavControl("previous");
+        if (!handled && !opts?.skipRewindFallback && el) {
           el.currentTime = 0;
+          handled = true;
+        }
+        break;
+
+      case "rewind_zero":
+        if (el) {
+          el.currentTime = 0;
+          handled = true;
+        } else {
+          handled = false;
         }
         break;
 
@@ -760,7 +1029,7 @@
         break;
     }
 
-    if (isPlaybackCmd && playbackSeq !== playbackCmdSeq) return;
+    if (isPlaybackCmd && playbackSeq !== playbackCmdSeq) return true;
     reportState(true);
     if (isPlaybackCmd) {
       postCmdReportTimer = setTimeout(() => {
@@ -770,6 +1039,7 @@
     } else {
       setTimeout(() => reportState(true), 150);
     }
+    return handled;
   }
 
   function handleMediaEvent(ev) {
@@ -853,7 +1123,7 @@
       return true;
     }
     if (msg.type === "wmr_cmd") {
-      executeCommand(msg.action, msg.delta).then(() => sendResponse({ ok: true }));
+      executeCommand(msg.action, msg.delta, msg).then((handled) => sendResponse({ ok: true, handled: Boolean(handled) }));
       return true;
     }
   }

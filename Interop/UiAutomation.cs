@@ -8,9 +8,12 @@ internal static unsafe partial class UiAutomation
     private const uint CLSCTX_INPROC_SERVER = 1;
     private const uint COINIT_MULTITHREADED = 0x0;
     private const int UIA_ControlTypePropertyId = 30003;
+    private const int UIA_ButtonControlTypeId = 50000;
+    private const int UIA_HyperlinkControlTypeId = 50005;
     private const int UIA_TabItemControlTypeId = 50019;
     private const int UIA_InvokePatternId = 10000;
     private const int UIA_SelectionItemPatternId = 10010;
+    private const int UIA_LegacyIAccessiblePatternId = 10018;
     private const int TreeScope_Descendants = 4;
     private const ushort VT_I4 = 3;
 
@@ -18,6 +21,7 @@ internal static unsafe partial class UiAutomation
     private static readonly Guid IID_IUIAutomation = new("30cbe57d-d9d0-452a-ab13-7ac5ac4825ee");
     private static readonly Guid IID_IUIAutomationInvokePattern = new("fb377fbe-8ea6-46d5-9c73-6499642d3059");
     private static readonly Guid IID_IUIAutomationSelectionItemPattern = new("a8efa66a-0fda-421a-9194-38021f3578ea");
+    private static readonly Guid IID_IUIAutomationLegacyIAccessiblePattern = new("828055ad-355b-4435-86d5-3b51c14a9b1b");
 
     [StructLayout(LayoutKind.Sequential)]
     private struct VARIANT
@@ -382,5 +386,561 @@ internal static unsafe partial class UiAutomation
         }
 
         return score;
+    }
+
+    private static string? ReadElementBstr(nint el, int vtblSlot)
+    {
+        nint* vtbl = *(nint**)el;
+        nint bstr = 0;
+        if (((delegate* unmanaged[Stdcall]<nint, nint*, int>)vtbl[vtblSlot])(el, &bstr) != 0 || bstr == 0)
+            return null;
+        try
+        {
+            return Marshal.PtrToStringUni(bstr);
+        }
+        finally
+        {
+            SysFreeString(bstr);
+        }
+    }
+
+    private static string NormalizeNavToken(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return string.Empty;
+
+        return raw.Trim()
+            .Replace('İ', 'i')
+            .Replace('I', 'i')
+            .Replace('ı', 'i')
+            .Replace('Ö', 'o')
+            .Replace('ö', 'o')
+            .Replace('Ü', 'u')
+            .Replace('ü', 'u')
+            .Replace('Ş', 's')
+            .Replace('ş', 's')
+            .Replace('Ç', 'c')
+            .Replace('ç', 'c')
+            .Replace('Ğ', 'g')
+            .Replace('ğ', 'g')
+            .ToLowerInvariant()
+            .Replace("\u0307", "");
+    }
+
+    private static bool ContainsAny(string text, ReadOnlySpan<string> terms)
+    {
+        foreach (string t in terms)
+        {
+            if (text.Contains(t, StringComparison.Ordinal))
+                return true;
+        }
+        return false;
+    }
+
+    private static string StripNavDecorations(string norm)
+    {
+        if (norm.Length == 0)
+            return norm;
+
+        int parenIdx = norm.IndexOf('(');
+        if (parenIdx > 0 && norm.EndsWith(')') && norm.Length - parenIdx <= 12)
+            norm = norm[..parenIdx].TrimEnd();
+
+        int bracketIdx = norm.IndexOf('[');
+        if (bracketIdx > 0 && norm.EndsWith(']') && norm.Length - bracketIdx <= 12)
+            norm = norm[..bracketIdx].TrimEnd();
+
+        ReadOnlySpan<char> trimChars = [' ', '\t', '\r', '\n', '>', '<', '›', '‹', '»', '«', '→', '←', '|', '•', '-', '–', '—'];
+        return norm.AsSpan().Trim(trimChars).ToString();
+    }
+
+    private static int ScoreMediaNavCandidate(string? rawName, string? rawHelp, string? rawAutoId, bool isOffscreen, bool next)
+    {
+        string name = NormalizeNavToken(rawName);
+        string help = NormalizeNavToken(rawHelp);
+        string autoId = NormalizeNavToken(rawAutoId);
+
+        if (name.Length == 0 && help.Length == 0 && autoId.Length == 0)
+            return 0;
+        if (name.Length > 60)
+            return 0;
+
+        string combined = $"{name} {help} {autoId}".Trim();
+        ReadOnlySpan<string> blocked =
+        [
+            "logo", "next-gen", "next gen", "next generation",
+            "skip ad", "reklam", "skip intro", "intro", "skip recap", "recap", "skip outro", "outro",
+            "ileri sar", "geri sar", "seek", "rewind", "fast forward", "forward 10", "forward 5", "forward 15",
+            "back 10", "back 5", "back 15", "10 sn", "5 sn", "15 sn", "10 saniye", "5 saniye", "15 saniye",
+            "10s", "5s", "15s", "30s", "sayfa", "page ", "yorum", "comment", "carousel", "slider",
+            "banner", "kapat", "close", "minimize", "maximize", "restore", "simge", "buyut", "kucult",
+            "geri don", "go back", "ana sayfa", "anasayfa", "homepage", "download", "indir"
+        ];
+        if (ContainsAny(combined, blocked))
+            return 0;
+
+        string cleanName = StripNavDecorations(name);
+        string cleanHelp = StripNavDecorations(help);
+        string textMeta = $"{cleanName} {cleanHelp}".Trim();
+
+        int score = 0;
+
+        if (next)
+        {
+            ReadOnlySpan<string> strongNext =
+            [
+                "sonraki bolum", "sonraki video", "sonraki parca", "sonraki sarki",
+                "next episode", "next video", "next track", "next song", "next chapter",
+                "skip next", "skip forward", "play next"
+            ];
+            ReadOnlySpan<string> idNext =
+            [
+                "next-episode", "nextepisode", "next_episode", "next-track", "nexttrack",
+                "next_track", "next-video", "nextvideo", "btn-next", "next-btn", "skip-next", "skip-forward"
+            ];
+
+            if (textMeta.Length <= 48 && ContainsAny(textMeta, strongNext))
+                score = 100;
+            else if (cleanName is "sonraki" or "next" or "siguiente" or "nachster" or "nachstes" or "suivant" or "следующий" or "次へ" or "次の" or "다음" ||
+                     cleanHelp is "sonraki" or "next" or "siguiente" or "nachster" or "nachstes" or "suivant" or "следующий" or "次へ" or "次の" or "다음")
+                score = 85;
+            else if (ContainsAny(autoId, idNext))
+                score = 78;
+        }
+        else
+        {
+            ReadOnlySpan<string> strongPrev =
+            [
+                "onceki bolum", "onceki video", "onceki parca", "onceki sarki",
+                "previous episode", "prev episode", "previous video", "prev video",
+                "previous track", "prev track", "previous song", "prev song",
+                "previous chapter", "skip previous", "skip back", "play previous"
+            ];
+            ReadOnlySpan<string> idPrev =
+            [
+                "prev-episode", "prevepisode", "prev_episode", "previous-episode",
+                "prev-track", "prevtrack", "prev_track", "previous-track",
+                "prev-video", "prevvideo", "btn-prev", "prev-btn", "skip-prev", "skip-back"
+            ];
+
+            if (textMeta.Length <= 48 && ContainsAny(textMeta, strongPrev))
+                score = 100;
+            else if (cleanName is "onceki" or "previous" or "prev" or "anterior" or "vorheriger" or "vorheriges" or "precedent" or "предыдущий" or "前へ" or "前の" or "이전" ||
+                     cleanHelp is "onceki" or "previous" or "prev" or "anterior" or "vorheriger" or "vorheriges" or "precedent" or "предыдущий" or "前へ" or "前の" or "이전")
+                score = 85;
+            else if (ContainsAny(autoId, idPrev))
+                score = 78;
+        }
+
+        if (score == 0)
+            return 0;
+
+        score += isOffscreen ? -5 : 10;
+        if (cleanName.Length > 0 && cleanName.Length <= 24)
+            score += 5;
+
+        return score;
+    }
+
+    private static int TryParsePositiveIntAt(ReadOnlySpan<char> s, int pos, int maxDigits, out int endPos)
+    {
+        endPos = pos;
+        if (pos >= s.Length || !char.IsAsciiDigit(s[pos]))
+            return 0;
+
+        int val = 0;
+        int digits = 0;
+        while (pos < s.Length && char.IsAsciiDigit(s[pos]) && digits < maxDigits)
+        {
+            val = (val * 10) + (s[pos] - '0');
+            pos++;
+            digits++;
+        }
+
+        if (pos < s.Length && char.IsAsciiDigit(s[pos]))
+            return 0; // Exceeded maxDigits
+
+        endPos = pos;
+        return val;
+    }
+
+    internal static int TryExtractEpisodeNumber(string? rawTitle)
+    {
+        string t = NormalizeNavToken(rawTitle);
+        if (t.Length < 3)
+            return 0;
+
+        ReadOnlySpan<char> s = t.AsSpan();
+        int foundEp = 0;
+
+        // 1) S01B02 / S1B2 / S01E02 / S1E2 (take last occurrence in title)
+        for (int i = 0; i < s.Length - 3; i++)
+        {
+            if (s[i] != 's' || (i > 0 && char.IsLetterOrDigit(s[i - 1])))
+                continue;
+
+            int season = TryParsePositiveIntAt(s, i + 1, 3, out int p);
+            if (season <= 0 || p >= s.Length)
+                continue;
+
+            if (s[p] is ' ' or '.' or '-' or '_')
+                p++;
+
+            if (p >= s.Length || (s[p] != 'b' && s[p] != 'e'))
+                continue;
+
+            int ep = TryParsePositiveIntAt(s, p + 1, 4, out int epEnd);
+            if (ep > 0 && (epEnd == s.Length || !char.IsLetterOrDigit(s[epEnd])))
+                foundEp = ep;
+        }
+
+        if (foundEp > 0)
+            return foundEp;
+
+        // 2) "<N>. bolum" (e.g. "2. bolum" / "12.bolum")
+        int idx = 0;
+        while (idx < s.Length)
+        {
+            int bIdx = s[idx..].IndexOf("bolum", StringComparison.Ordinal);
+            if (bIdx < 0)
+                break;
+            int abs = idx + bIdx;
+
+            // Check preceding "<N>."
+            int back = abs - 1;
+            while (back >= 0 && s[back] == ' ')
+                back--;
+            if (back > 0 && s[back] == '.')
+            {
+                int dEnd = back;
+                int dStart = dEnd - 1;
+                while (dStart >= 0 && char.IsAsciiDigit(s[dStart]))
+                    dStart--;
+                dStart++;
+                if (dEnd - dStart is >= 1 and <= 4 && (dStart == 0 || !char.IsLetterOrDigit(s[dStart - 1])))
+                {
+                    int ep = TryParsePositiveIntAt(s[..dEnd], dStart, 4, out _);
+                    if (ep > 0)
+                        foundEp = ep;
+                }
+            }
+
+            // Check following "bolum <N>" / "bolum: <N>"
+            int fwd = abs + 5;
+            while (fwd < s.Length && s[fwd] is ' ' or ':' or '-' or '#')
+                fwd++;
+            if (fwd > abs + 5 && fwd < s.Length && char.IsAsciiDigit(s[fwd]))
+            {
+                int ep = TryParsePositiveIntAt(s, fwd, 4, out int epEnd);
+                if (ep > 0 && (epEnd == s.Length || !char.IsLetterOrDigit(s[epEnd])))
+                    foundEp = ep;
+            }
+
+            idx = abs + 5;
+        }
+
+        if (foundEp > 0)
+            return foundEp;
+
+        // 3) "episode <N>" / "ep. <N>" / "ep <N>"
+        ReadOnlySpan<string> epPrefixes = ["episode", "ep.", "ep"];
+        foreach (string pref in epPrefixes)
+        {
+            int pIdx = 0;
+            while (pIdx < s.Length)
+            {
+                int rel = s[pIdx..].IndexOf(pref, StringComparison.Ordinal);
+                if (rel < 0)
+                    break;
+                int abs = pIdx + rel;
+                if (abs == 0 || !char.IsLetterOrDigit(s[abs - 1]))
+                {
+                    int fwd = abs + pref.Length;
+                    if (fwd < s.Length && !char.IsLetterOrDigit(s[fwd]))
+                    {
+                        while (fwd < s.Length && s[fwd] is ' ' or ':' or '-' or '#')
+                            fwd++;
+                        int ep = TryParsePositiveIntAt(s, fwd, 4, out int epEnd);
+                        if (ep > 0 && (epEnd == s.Length || !char.IsLetterOrDigit(s[epEnd])))
+                            foundEp = ep;
+                    }
+                }
+                pIdx = abs + pref.Length;
+            }
+        }
+
+        return foundEp;
+    }
+
+    private static bool StartsWithNumberPrefix(ReadOnlySpan<char> text, ReadOnlySpan<char> prefixWithNum)
+    {
+        if (!text.StartsWith(prefixWithNum, StringComparison.Ordinal))
+            return false;
+        int end = prefixWithNum.Length;
+        return end == text.Length || !char.IsAsciiDigit(text[end]);
+    }
+
+    // Returns: 0 = no match, 1 = bare "<ep>", 2 = "<ep> - <title>" / "<ep>: <title>", 3 = explicit "<ep>. bolum" / "episode <ep>"
+    private static int ClassifyEpisodeListItem(string normName, int ep)
+    {
+        if (ep <= 0 || normName.Length == 0)
+            return 0;
+
+        string epStr = ep.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        ReadOnlySpan<char> s = normName.AsSpan();
+
+        if (s.SequenceEqual(epStr))
+            return 1;
+
+        if (s.StartsWith($"{epStr}. bolum", StringComparison.Ordinal) ||
+            s.StartsWith($"{epStr}.bolum", StringComparison.Ordinal) ||
+            StartsWithNumberPrefix(s, $"bolum {epStr}") ||
+            StartsWithNumberPrefix(s, $"episode {epStr}") ||
+            StartsWithNumberPrefix(s, $"ep. {epStr}") ||
+            StartsWithNumberPrefix(s, $"ep {epStr}"))
+        {
+            return 3;
+        }
+
+        if (s.StartsWith(epStr, StringComparison.Ordinal) && s.Length > epStr.Length + 2)
+        {
+            int p = epStr.Length;
+            if (!char.IsAsciiDigit(s[p]))
+            {
+                while (p < s.Length && s[p] == ' ')
+                    p++;
+                if (p < s.Length && s[p] is '-' or '–' or '—' or ':')
+                {
+                    p++;
+                    if (p < s.Length && s[p] == ' ')
+                        return 2;
+                }
+            }
+        }
+
+        return 0;
+    }
+
+    private static bool InvokeOrDoDefaultAction(nint targetEl)
+    {
+        nint invPat = 0;
+        nint legPat = 0;
+        try
+        {
+            nint* vtbl = *(nint**)targetEl;
+            Guid iidInv = IID_IUIAutomationInvokePattern;
+            // IUIAutomationElement::GetCurrentPatternAs (slot 14)
+            if (((delegate* unmanaged[Stdcall]<nint, int, Guid*, nint*, int>)vtbl[14])(
+                    targetEl, UIA_InvokePatternId, &iidInv, &invPat) == 0 && invPat != 0)
+            {
+                nint* invVtbl = *(nint**)invPat;
+                // IUIAutomationInvokePattern::Invoke (slot 3)
+                if (((delegate* unmanaged[Stdcall]<nint, int>)invVtbl[3])(invPat) == 0)
+                    return true;
+            }
+
+            Guid iidLeg = IID_IUIAutomationLegacyIAccessiblePattern;
+            if (((delegate* unmanaged[Stdcall]<nint, int, Guid*, nint*, int>)vtbl[14])(
+                    targetEl, UIA_LegacyIAccessiblePatternId, &iidLeg, &legPat) == 0 && legPat != 0)
+            {
+                nint* legVtbl = *(nint**)legPat;
+                // IUIAutomationLegacyIAccessiblePattern::DoDefaultAction (slot 4)
+                if (((delegate* unmanaged[Stdcall]<nint, int>)legVtbl[4])(legPat) == 0)
+                    return true;
+            }
+        }
+        finally
+        {
+            if (legPat != 0) Release(legPat);
+            if (invPat != 0) Release(invPat);
+        }
+
+        return false;
+    }
+
+    public static bool TryInvokeMediaNavButton(nint hwnd, bool next, bool isChromiumWindow = false, string? mediaTitle = null)
+    {
+        if (hwnd == 0 || !Win32.IsWindow(hwnd))
+            return false;
+
+        int currentEp = TryExtractEpisodeNumber(mediaTitle);
+        if (currentEp <= 0)
+            currentEp = TryExtractEpisodeNumber(Win32.GetWindowText(hwnd));
+        int targetEp = currentEp > 0 ? (next ? currentEp + 1 : currentEp - 1) : 0;
+
+        int coHr = Win32.CoInitializeEx(0, COINIT_MULTITHREADED);
+        bool mustUninit = coHr == 0 || coHr == 1;
+
+        nint uia = 0;
+        nint btnCond = 0;
+        nint lnkCond = 0;
+        nint orCond = 0;
+        nint rootEl = 0;
+        nint bestEl = 0;
+        nint targetEpEl = 0;
+
+        try
+        {
+            Guid clsid = CLSID_CUIAutomation;
+            Guid iid = IID_IUIAutomation;
+            if (Win32.CoCreateInstance(&clsid, 0, CLSCTX_INPROC_SERVER, &iid, out uia) != 0 || uia == 0)
+                return false;
+
+            nint* uiaVtbl = *(nint**)uia;
+            var btnVar = new VARIANT { vt = VT_I4, lVal = UIA_ButtonControlTypeId };
+            var lnkVar = new VARIANT { vt = VT_I4, lVal = UIA_HyperlinkControlTypeId };
+
+            // IUIAutomation::CreatePropertyCondition (slot 23)
+            if (((delegate* unmanaged[Stdcall]<nint, int, VARIANT, nint*, int>)uiaVtbl[23])(
+                    uia, UIA_ControlTypePropertyId, btnVar, &btnCond) != 0 || btnCond == 0)
+                return false;
+            if (((delegate* unmanaged[Stdcall]<nint, int, VARIANT, nint*, int>)uiaVtbl[23])(
+                    uia, UIA_ControlTypePropertyId, lnkVar, &lnkCond) != 0 || lnkCond == 0)
+                return false;
+
+            // IUIAutomation::CreateOrCondition (slot 28)
+            if (((delegate* unmanaged[Stdcall]<nint, nint, nint, nint*, int>)uiaVtbl[28])(
+                    uia, btnCond, lnkCond, &orCond) != 0 || orCond == 0)
+                return false;
+
+            // IUIAutomation::ElementFromHandle (slot 6)
+            if (((delegate* unmanaged[Stdcall]<nint, nint, nint*, int>)uiaVtbl[6])(uia, hwnd, &rootEl) != 0 || rootEl == 0)
+                return false;
+
+            int bestScore = 0;
+            int bestEpKind = 0;
+            bool sawCurrentRow = false;
+            bool sawCurrentBare = false;
+            int maxAttempts = isChromiumWindow ? 3 : 1;
+
+            for (int attempt = 0; attempt < maxAttempts; attempt++)
+            {
+                if (targetEpEl != 0)
+                {
+                    Release(targetEpEl);
+                    targetEpEl = 0;
+                }
+                bestEpKind = 0;
+                sawCurrentRow = false;
+                sawCurrentBare = false;
+
+                nint elArray = 0;
+                int len = 0;
+                try
+                {
+                    nint* rootVtbl = *(nint**)rootEl;
+                    // IUIAutomationElement::FindAll (slot 6)
+                    if (((delegate* unmanaged[Stdcall]<nint, int, nint, nint*, int>)rootVtbl[6])(
+                            rootEl, TreeScope_Descendants, orCond, &elArray) != 0 || elArray == 0)
+                        break;
+
+                    nint* arrVtbl = *(nint**)elArray;
+                    // IUIAutomationElementArray::get_Length (slot 3)
+                    if (((delegate* unmanaged[Stdcall]<nint, int*, int>)arrVtbl[3])(elArray, &len) != 0)
+                        break;
+
+                    int cap = Math.Min(len, 1200);
+                    for (int i = 0; i < cap; i++)
+                    {
+                        nint itemEl = 0;
+                        try
+                        {
+                            // IUIAutomationElementArray::GetElement (slot 4)
+                            if (((delegate* unmanaged[Stdcall]<nint, int, nint*, int>)arrVtbl[4])(elArray, i, &itemEl) != 0 || itemEl == 0)
+                                continue;
+
+                            nint* itemVtbl = *(nint**)itemEl;
+                            int isEnabled = 1;
+                            // IUIAutomationElement::get_CurrentIsEnabled (slot 28)
+                            if (((delegate* unmanaged[Stdcall]<nint, int*, int>)itemVtbl[28])(itemEl, &isEnabled) == 0 && isEnabled == 0)
+                                continue;
+
+                            int isOffscreen = 0;
+                            // IUIAutomationElement::get_CurrentIsOffscreen (slot 38)
+                            ((delegate* unmanaged[Stdcall]<nint, int*, int>)itemVtbl[38])(itemEl, &isOffscreen);
+
+                            string? name = ReadElementBstr(itemEl, 23);
+                            string? autoId = ReadElementBstr(itemEl, 29);
+                            string? help = ReadElementBstr(itemEl, 31);
+
+                            int score = ScoreMediaNavCandidate(name, help, autoId, isOffscreen != 0, next);
+                            if (score > bestScore && score >= 75)
+                            {
+                                if (bestEl != 0) Release(bestEl);
+                                bestEl = itemEl;
+                                bestScore = score;
+                                itemEl = 0;
+                                continue;
+                            }
+
+                            if (currentEp > 0 && !string.IsNullOrWhiteSpace(name))
+                            {
+                                string normName = NormalizeNavToken(name);
+                                int curKind = ClassifyEpisodeListItem(normName, currentEp);
+                                if (curKind >= 2) sawCurrentRow = true;
+                                else if (curKind == 1) sawCurrentBare = true;
+
+                                if (targetEp > 0)
+                                {
+                                    int tgtKind = ClassifyEpisodeListItem(normName, targetEp);
+                                    if (tgtKind > bestEpKind)
+                                    {
+                                        if (targetEpEl != 0) Release(targetEpEl);
+                                        targetEpEl = itemEl;
+                                        bestEpKind = tgtKind;
+                                        itemEl = 0;
+                                    }
+                                }
+                            }
+                        }
+                        finally
+                        {
+                            if (itemEl != 0) Release(itemEl);
+                        }
+                    }
+                }
+                finally
+                {
+                    if (elArray != 0) Release(elArray);
+                }
+
+                if (bestEl != 0)
+                    break;
+
+                if (targetEpEl != 0 && (bestEpKind == 3 || (bestEpKind == 2 && sawCurrentRow) || (bestEpKind == 1 && sawCurrentBare)))
+                    break;
+
+                // Electron/Chromium lazily activates its DOM accessibility tree on first UIA request
+                if (isChromiumWindow && attempt < maxAttempts - 1 && len <= 12)
+                {
+                    Thread.Sleep(attempt == 0 ? 260 : 420);
+                    continue;
+                }
+                break;
+            }
+
+            if (bestEl != 0)
+                return InvokeOrDoDefaultAction(bestEl);
+
+            if (targetEpEl != 0 && (bestEpKind == 3 || (bestEpKind == 2 && sawCurrentRow) || (bestEpKind == 1 && sawCurrentBare)))
+                return InvokeOrDoDefaultAction(targetEpEl);
+
+            return false;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            if (targetEpEl != 0) Release(targetEpEl);
+            if (bestEl != 0) Release(bestEl);
+            if (rootEl != 0) Release(rootEl);
+            if (orCond != 0) Release(orCond);
+            if (lnkCond != 0) Release(lnkCond);
+            if (btnCond != 0) Release(btnCond);
+            if (uia != 0) Release(uia);
+            if (mustUninit) Win32.CoUninitialize();
+        }
     }
 }
