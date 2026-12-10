@@ -454,27 +454,94 @@ internal static unsafe partial class UiAutomation
         return norm.AsSpan().Trim(trimChars).ToString();
     }
 
-    private static int ScoreMediaNavCandidate(string? rawName, string? rawHelp, string? rawAutoId, bool isOffscreen, bool next)
+    private static bool MatchesMediaNavClassName(string normClassName, bool next)
+    {
+        if (normClassName.Length == 0)
+            return false;
+
+        ReadOnlySpan<string> compactNext =
+        [
+            "nexticon", "iconnext", "nextbtn", "btnnext", "nextbutton", "buttonnext",
+            "skipnext", "nextepisode", "nexttrack", "nextvideo", "nextchapter", "nextsong"
+        ];
+        ReadOnlySpan<string> compactPrev =
+        [
+            "previcon", "previousicon", "iconprev", "iconprevious",
+            "prevbtn", "previousbtn", "btnprev", "btnprevious",
+            "prevbutton", "previousbutton", "buttonprev", "buttonprevious",
+            "skipprev", "skipprevious", "prevepisode", "previousepisode",
+            "prevtrack", "previoustrack", "prevvideo", "previousvideo",
+            "prevchapter", "previouschapter", "prevsong", "previoussong"
+        ];
+
+        string[] tokens = normClassName.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        foreach (string tok in tokens)
+        {
+            string[] parts = tok.Split(['-', '_'], StringSplitOptions.RemoveEmptyEntries);
+            bool hasNext = false;
+            bool hasPrev = false;
+            bool hasCompanion = false;
+
+            foreach (string part in parts)
+            {
+                if (part == "next")
+                    hasNext = true;
+                else if (part is "prev" or "previous")
+                    hasPrev = true;
+                else if (part is "icon" or "btn" or "button" or "control" or "ctrl" or "skip"
+                    or "episode" or "ep" or "track" or "song" or "video" or "chapter"
+                    or "media" or "player" or "bolum" or "parca" or "sarki")
+                    hasCompanion = true;
+            }
+
+            if (next)
+            {
+                if (hasNext && !hasPrev && hasCompanion)
+                    return true;
+                if (ContainsAny(tok, compactNext) && !ContainsAny(tok, compactPrev))
+                    return true;
+            }
+            else
+            {
+                if (hasPrev && !hasNext && hasCompanion)
+                    return true;
+                if (ContainsAny(tok, compactPrev) && !ContainsAny(tok, compactNext))
+                    return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static int ScoreMediaNavCandidate(string? rawName, string? rawHelp, string? rawAutoId, string? rawClassName, bool isOffscreen, bool next)
     {
         string name = NormalizeNavToken(rawName);
         string help = NormalizeNavToken(rawHelp);
         string autoId = NormalizeNavToken(rawAutoId);
+        string className = NormalizeNavToken(rawClassName);
 
-        if (name.Length == 0 && help.Length == 0 && autoId.Length == 0)
+        if (name.Length == 0 && help.Length == 0 && autoId.Length == 0 && className.Length == 0)
             return 0;
         if (name.Length > 60)
             return 0;
 
-        string combined = $"{name} {help} {autoId}".Trim();
+        string combined = $"{name} {help} {autoId} {className}".Trim();
         ReadOnlySpan<string> blocked =
         [
             "logo", "next-gen", "next gen", "next generation",
-            "skip ad", "reklam", "skip intro", "intro", "skip recap", "recap", "skip outro", "outro",
-            "ileri sar", "geri sar", "seek", "rewind", "fast forward", "forward 10", "forward 5", "forward 15",
+            "skip ad", "skip-ad", "ad-skip", "reklam", "skip intro", "skip-intro", "intro",
+            "skip recap", "skip-recap", "recap", "skip outro", "skip-outro", "outro",
+            "ileri sar", "geri sar", "seek", "seek-forward", "seek-back", "seek-backward",
+            "rewind", "fast forward", "fast-forward", "forward 10", "forward 5", "forward 15",
             "back 10", "back 5", "back 15", "10 sn", "5 sn", "15 sn", "10 saniye", "5 saniye", "15 saniye",
-            "10s", "5s", "15s", "30s", "sayfa", "page ", "yorum", "comment", "carousel", "slider",
+            "10s", "5s", "15s", "30s", "sayfa", "page ", "next page", "prev page", "previous page",
+            "next-page", "prev-page", "previous-page", "page-next", "page-prev", "page-previous",
+            "next_page", "prev_page", "previous_page", "nextpage", "prevpage", "previouspage",
+            "pagination", "pager", "breadcrumb", "calendar", "datepicker", "stepper", "wizard",
+            "yorum", "comment", "carousel", "slider", "swiper", "slick", "splide", "glide",
+            "next-slide", "prev-slide", "slide-next", "slide-prev", "gallery", "lightbox",
             "banner", "kapat", "close", "minimize", "maximize", "restore", "simge", "buyut", "kucult",
-            "geri don", "go back", "ana sayfa", "anasayfa", "homepage", "download", "indir"
+            "geri don", "go back", "go-back", "go_back", "ana sayfa", "anasayfa", "homepage", "download", "indir"
         ];
         if (ContainsAny(combined, blocked))
             return 0;
@@ -482,6 +549,10 @@ internal static unsafe partial class UiAutomation
         string cleanName = StripNavDecorations(name);
         string cleanHelp = StripNavDecorations(help);
         string textMeta = $"{cleanName} {cleanHelp}".Trim();
+
+        bool hasOppositeLabel = next
+            ? (cleanName is "onceki" or "previous" or "prev" || cleanHelp is "onceki" or "previous" or "prev")
+            : (cleanName is "sonraki" or "next" || cleanHelp is "sonraki" or "next");
 
         int score = 0;
 
@@ -506,6 +577,8 @@ internal static unsafe partial class UiAutomation
                 score = 85;
             else if (ContainsAny(autoId, idNext))
                 score = 78;
+            else if (!hasOppositeLabel && MatchesMediaNavClassName(className, next: true))
+                score = 80;
         }
         else
         {
@@ -530,6 +603,8 @@ internal static unsafe partial class UiAutomation
                 score = 85;
             else if (ContainsAny(autoId, idPrev))
                 score = 78;
+            else if (!hasOppositeLabel && MatchesMediaNavClassName(className, next: false))
+                score = 80;
         }
 
         if (score == 0)
@@ -861,9 +936,10 @@ internal static unsafe partial class UiAutomation
 
                             string? name = ReadElementBstr(itemEl, 23);
                             string? autoId = ReadElementBstr(itemEl, 29);
+                            string? className = ReadElementBstr(itemEl, 30);
                             string? help = ReadElementBstr(itemEl, 31);
 
-                            int score = ScoreMediaNavCandidate(name, help, autoId, isOffscreen != 0, next);
+                            int score = ScoreMediaNavCandidate(name, help, autoId, className, isOffscreen != 0, next);
                             if (score > bestScore && score >= 75)
                             {
                                 if (bestEl != 0) Release(bestEl);
