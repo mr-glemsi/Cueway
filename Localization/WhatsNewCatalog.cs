@@ -20,7 +20,7 @@ internal sealed record WhatsNewRelease(
 
 internal static class WhatsNewCatalog
 {
-    public const string CatalogVersion = "1.7.3";
+    public const string CatalogVersion = "1.7.4";
     private const int MaxDisplayItems = 8;
 
     public static WhatsNewRelease? ParseFromGitHubMarkdown(string version, string markdownBody, string? htmlUrl = null)
@@ -78,35 +78,35 @@ internal static class WhatsNewCatalog
                 new WhatsNewItem(
                     WhatsNewCategory.Fixed,
                     Strings.Tr(
-                        "Masaüstü medya uygulamalarında tam ekran oynatma sırasında sonraki ve önceki kısayollarının çalışmaması düzeltildi.",
-                        "Fixed next and previous shortcuts not working during fullscreen playback in desktop media apps.",
-                        "修复了桌面媒体应用在全屏播放时下一项和上一项快捷键无法生效的问题。",
-                        "Se corrigió un problema por el que los atajos de siguiente y anterior no funcionaban durante la reproducción en pantalla completa en aplicaciones multimedia de escritorio.",
-                        "Исправлена ошибка, из-за которой горячие клавиши перехода к следующему и предыдущему не работали в полноэкранном режиме настольных медиаприложений.",
-                        "Behoben: Weiter- und Zurück-Kürzel funktionierten bei der Vollbildwiedergabe in Desktop-Medien-Apps nicht.",
-                        "Correction d'un problème empêchant les raccourcis suivant et précédent de fonctionner en plein écran dans les applications multimédias de bureau.",
-                        "デスクトップメディアアプリの全画面再生中に、次へ・前へショートカットが機能しない問題を修正しました。",
-                        "데스크톱 미디어 앱의 전체 화면 재생 중 다음 및 이전 단축키가 작동하지 않던 문제를 수정했습니다.",
-                        "Corrigido um problema em que os atalhos de próximo e anterior não funcionavam durante a reprodução em tela cheia em aplicativos de mídia para desktop.",
-                        "Risolto un problema per cui le scorciatoie successivo e precedente non funzionavano durante la riproduzione a schermo intero nelle app multimediali desktop.",
-                        "Naprawiono błąd, przez który skróty następny i poprzedni nie działały podczas odtwarzania pełnoekranowego w aplikacjach multimedialnych na komputerze.",
-                        "Korjattiin ongelma, jossa seuraava- ja edellinen-pikanäppäimet eivät toimineet työpöydän mediasovellusten koko näytön toistossa.")),
+                        "Microsoft Store uygulama içi güncellemelerinin bazen eski sürümü yeniden açıp ikinci kez kurulum istemesi düzeltildi.",
+                        "Fixed Microsoft Store in-app updates occasionally reopening the previous version and requiring a second install attempt.",
+                        "修复了 Microsoft Store 应用内更新偶尔重新打开旧版本并需要再次安装的问题。",
+                        "Se corrigió un problema por el que las actualizaciones integradas de Microsoft Store a veces volvían a abrir la versión anterior y requerían un segundo intento de instalación.",
+                        "Исправлена ошибка, из-за которой встроенные обновления Microsoft Store иногда снова открывали предыдущую версию и требовали повторной установки.",
+                        "Behoben: In-App-Updates aus dem Microsoft Store öffneten gelegentlich wieder die vorherige Version und erforderten einen zweiten Installationsversuch.",
+                        "Correction d'un problème où les mises à jour intégrées du Microsoft Store rouvraient parfois la version précédente et nécessitaient une seconde installation.",
+                        "Microsoft Store 版のアプリ内アップデートで、まれに以前のバージョンが再び開き再インストールが必要になる問題を修正しました。",
+                        "Microsoft Store 인앱 업데이트 시 간헐적으로 이전 버전이 다시 열려 재설치가 필요하던 문제를 수정했습니다.",
+                        "Corrigido um problema em que as atualizações no aplicativo pela Microsoft Store às vezes reabriam a versão anterior e exigiam uma segunda tentativa de instalação.",
+                        "Risolto un problema per cui gli aggiornamenti in-app di Microsoft Store a volte riaprivano la versione precedente richiedendo un secondo tentativo di installazione.",
+                        "Naprawiono błąd, przez który aktualizacje w aplikacji z Microsoft Store czasami ponownie otwierały poprzednią wersję i wymagały drugiej próby instalacji.",
+                        "Korjattiin ongelma, jossa Microsoft Storen sovelluksen sisäiset päivitykset avasivat joskus edellisen version uudelleen ja vaativat toisen asennusyrityksen.")),
                 new WhatsNewItem(
                     WhatsNewCategory.Improved,
                     Strings.Tr(
-                        "Masaüstü medya oynatıcılarındaki yalnızca simgeli sonraki ve önceki düğmelerinin algılanması iyileştirildi ve ilgisiz sayfa kontrollerinden kaçınıldı.",
-                        "Improved recognition of icon-only next and previous buttons in desktop media players while avoiding unrelated page controls.",
-                        "优化了桌面媒体播放器中纯图标下一项和上一项按钮的识别，同时避免误触无关页面控件。",
-                        "Se mejoró el reconocimiento de los botones de siguiente y anterior que solo muestran iconos en reproductores multimedia de escritorio, evitando controles de página no relacionados.",
-                        "Улучшено распознавание кнопок перехода только со значками в настольных медиаплеерах с защитой от нажатия посторонних элементов страницы.",
-                        "Die Erkennung reiner Symbol-Schaltflächen für Weiter und Zurück in Desktop-Mediaplayern wurde verbessert, ohne fremde Seitensteuerelemente auszulösen.",
-                        "Reconnaissance améliorée des boutons suivant et précédent à icône seule dans les lecteurs multimédias de bureau, tout en évitant les commandes de page sans rapport.",
-                        "デスクトップメディアプレーヤーのアイコンのみの次へ・前へボタンの認識を改善し、関係のないページ操作への誤作動を防ぎました。",
-                        "데스크톱 미디어 플레이어의 아이콘 전용 다음 및 이전 버튼 인식을 개선하고 관련 없는 페이지 컨트롤이 눌리지 않도록 했습니다.",
-                        "Melhorado o reconhecimento de botões de próximo e anterior apenas com ícones em reprodutores de mídia para desktop, evitando controles de página não relacionados.",
-                        "Migliorato il riconoscimento dei pulsanti successivo e precedente con sola icona nei lettori multimediali desktop, evitando controlli di pagina non correlati.",
-                        "Ulepszono rozpoznawanie przycisków następny i poprzedni z samymi ikonami w odtwarzaczach multimedialnych, unikając niezwiązanych kontrolek strony.",
-                        "Parannettiin pelkällä kuvakkeella varustettujen seuraava- ja edellinen-painikkeiden tunnistusta työpöydän mediasoittimissa välttäen asiaankuulumattomia sivun ohjaimia."))
+                        "Güncellemeler hazırlanırken ve kurulurken yumuşak yükleme animasyonuyla uygulama içi güncelleme geri bildirimi iyileştirildi.",
+                        "Improved in-app update progress feedback with a smooth loading animation while updates prepare and install.",
+                        "优化了应用内更新进度提示，在准备和安装更新时显示流畅的加载动画。",
+                        "Se mejoró el indicador de progreso de actualizaciones en la aplicación con una animación fluida mientras se preparan e instalan.",
+                        "Улучшено отображение хода обновления в приложении с плавной анимацией загрузки во время подготовки и установки.",
+                        "Die Fortschrittsanzeige für In-App-Updates wurde mit einer flüssigen Ladeanimation während der Vorbereitung und Installation verbessert.",
+                        "Amélioration du retour de progression des mises à jour intégrées avec une animation fluide pendant la préparation et l'installation.",
+                        "アップデートの準備中およびインストール中に滑らかな読み込みアニメーションを表示するようアプリ内の進捗表示を改善しました。",
+                        "업데이트 준비 및 설치 중 부드러운 로딩 애니메이션을 표시하도록 인앱 업데이트 진행 표시를 개선했습니다.",
+                        "Melhorado o indicador de progresso das atualizações no aplicativo com uma animação suave durante a preparação e a instalação.",
+                        "Migliorato il feedback di avanzamento degli aggiornamenti in-app con un'animazione fluida durante la preparazione e l'installazione.",
+                        "Ulepszono wyświetlanie postępu aktualizacji w aplikacji dzięki płynnej animacji ładowania podczas przygotowywania i instalacji.",
+                        "Parannettiin sovelluksen sisäisen päivityksen edistymisen näyttöä sulavalla latausanimaatiolla valmistelun ja asennuksen aikana."))
             ],
             $"https://github.com/mr-glemsi/Cueway/releases/tag/v{ver}",
             IsFromGitHub: false);

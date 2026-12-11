@@ -651,6 +651,8 @@ internal sealed class AppUpdateService : IDisposable
         {
             cts = _downloadCts;
             _downloadCts = null;
+            if (cts == null && _snapshot.IsStoreUpdate && _snapshot.Phase == UpdatePhase.Downloading)
+                return;
             if (_snapshot.Phase == UpdatePhase.Downloading)
             {
                 _snapshot = _snapshot with
@@ -969,7 +971,7 @@ internal sealed class AppUpdateService : IDisposable
                 false,
                 UpdateErrorKind.None,
                 IsStoreUpdate: true,
-                ProgressRatio: 0.0);
+                ProgressRatio: -1.0);
         }
 
         NotifyStateChanged();
@@ -990,9 +992,9 @@ internal sealed class AppUpdateService : IDisposable
             long dlBytes = status.PackageBytesDownloaded <= long.MaxValue ? (long)status.PackageBytesDownloaded : 0;
             long totBytes = status.PackageDownloadSizeInBytes <= long.MaxValue ? (long)status.PackageDownloadSizeInBytes : 0;
             double ratio = status.TotalDownloadProgress > 0 ? status.TotalDownloadProgress : status.PackageDownloadProgress;
-            if (totBytes > 0 && ratio <= 0)
+            if (totBytes > 0 && ratio <= 0 && dlBytes > 0)
                 ratio = (double)dlBytes / totBytes;
-            ratio = Math.Clamp(ratio, 0.0, 1.0);
+            double effectiveRatio = ratio > 0.0 ? Math.Clamp(ratio, 0.0, 1.0) : -1.0;
 
             lock (_syncLock)
             {
@@ -1003,7 +1005,7 @@ internal sealed class AppUpdateService : IDisposable
                     Phase = UpdatePhase.Downloading,
                     BytesDownloaded = dlBytes,
                     TotalBytes = totBytes,
-                    ProgressRatio = ratio,
+                    ProgressRatio = effectiveRatio,
                     IsStoreUpdate = true
                 };
             }
@@ -1163,11 +1165,34 @@ internal sealed class AppUpdateService : IDisposable
             return new StoreInstallResult(false, false, Strings.UpdateFailedBanner);
 
         IReadOnlyList<StorePackageUpdate>? updates;
+        UpdateSnapshot prevReadySnap;
         lock (_syncLock)
         {
             if (_disposed || _snapshot.Phase != UpdatePhase.ReadyToInstall || _pendingStoreUpdates == null || _pendingStoreUpdates.Count == 0)
                 return new StoreInstallResult(false, false, Strings.UpdateFailedBanner);
             updates = _pendingStoreUpdates;
+            prevReadySnap = _snapshot;
+            _snapshot = _snapshot with
+            {
+                Phase = UpdatePhase.Downloading,
+                BytesDownloaded = 0,
+                TotalBytes = 0,
+                ProgressRatio = -1.0,
+                ErrorMessage = null,
+                ErrorKind = UpdateErrorKind.None,
+                IsStoreUpdate = true
+            };
+        }
+        NotifyStateChanged();
+
+        void RestoreReadyState()
+        {
+            lock (_syncLock)
+            {
+                if (!_disposed && _snapshot.Phase == UpdatePhase.Downloading && _downloadCts == null)
+                    _snapshot = prevReadySnap;
+            }
+            NotifyStateChanged();
         }
 
         try
@@ -1206,16 +1231,20 @@ internal sealed class AppUpdateService : IDisposable
 
             if (result.OverallState == StorePackageUpdateState.Completed)
                 return new StoreInstallResult(true, false, null);
+
+            RestoreReadyState();
             if (result.OverallState == StorePackageUpdateState.Canceled)
                 return new StoreInstallResult(false, true, Strings.MsgUpdateLaunchCancelled);
             return new StoreInstallResult(false, false, Strings.UpdateFailedBanner);
         }
         catch (OperationCanceledException)
         {
+            RestoreReadyState();
             return new StoreInstallResult(false, true, Strings.MsgUpdateLaunchCancelled);
         }
         catch
         {
+            RestoreReadyState();
             return new StoreInstallResult(false, false, Strings.UpdateFailedBanner);
         }
     }
@@ -1227,31 +1256,41 @@ internal sealed class AppUpdateService : IDisposable
 
         try
         {
+            int currentPid = Environment.ProcessId;
             string aliasPath = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
                 "AppData", "Local", "Microsoft", "WindowsApps", "cueway.exe");
+
+            string? launchCmd = null;
             if (File.Exists(aliasPath))
             {
-                using var _ = Process.Start(new ProcessStartInfo
+                string escapedAlias = aliasPath.Replace("'", "''");
+                launchCmd = $"Start-Process -FilePath '{escapedAlias}' -ArgumentList '--show'";
+            }
+            else
+            {
+                string familyName = Package.Current.Id.FamilyName;
+                if (!string.IsNullOrWhiteSpace(familyName))
                 {
-                    FileName = aliasPath,
-                    Arguments = "--show",
-                    UseShellExecute = true
-                });
-                return true;
+                    string escapedTarget = $"shell:AppsFolder\\{familyName}!Cueway".Replace("'", "''");
+                    launchCmd = $"Start-Process -FilePath 'explorer.exe' -ArgumentList '{escapedTarget}'";
+                }
             }
 
-            string familyName = Package.Current.Id.FamilyName;
-            if (!string.IsNullOrWhiteSpace(familyName))
+            if (string.IsNullOrEmpty(launchCmd))
+                return false;
+
+            // Wait for this process to exit and release MSIX package locks before relaunching,
+            // so Windows AppXSVC finalizes the new package version instead of spawning the old one.
+            string script = $"$p = Get-Process -Id {currentPid} -ErrorAction SilentlyContinue; if ($p) {{ try {{ $p.WaitForExit(15000) | Out-Null }} catch {{}} }}; Start-Sleep -Milliseconds 2000; {launchCmd}";
+            using var _ = Process.Start(new ProcessStartInfo
             {
-                using var _ = Process.Start(new ProcessStartInfo
-                {
-                    FileName = "explorer.exe",
-                    Arguments = $"shell:AppsFolder\\{familyName}!Cueway",
-                    UseShellExecute = true
-                });
-                return true;
-            }
+                FileName = "powershell.exe",
+                Arguments = $"-NoProfile -NonInteractive -WindowStyle Hidden -Command \"{script}\"",
+                UseShellExecute = false,
+                CreateNoWindow = true
+            });
+            return true;
         }
         catch
         {

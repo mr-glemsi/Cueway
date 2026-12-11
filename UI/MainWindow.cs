@@ -1166,7 +1166,8 @@ internal sealed unsafe class MainWindow : IDisposable
             _tabAnimStartMs < 0 || (_tabAnimStartMs > 0 && (nowMs - _tabAnimStartMs) < UI_SLIDE_DURATION_MS) ||
             _navAnimStartMs < 0 || (_navAnimStartMs > 0 && (nowMs - _navAnimStartMs) < UI_SLIDE_DURATION_MS) ||
             _dropdownOpenMs < 0 || (_dropdownOpenMs > 0 && (nowMs - _dropdownOpenMs) < UI_POPOVER_DURATION_MS) ||
-            _whatsNewOpenMs < 0 || (_whatsNewOpenMs > 0 && (nowMs - _whatsNewOpenMs) < UI_MODAL_DURATION_MS));
+            _whatsNewOpenMs < 0 || (_whatsNewOpenMs > 0 && (nowMs - _whatsNewOpenMs) < UI_MODAL_DURATION_MS) ||
+            (ShouldShowUpdateBar() && _updateSnapshot.Phase == UpdatePhase.Downloading && _updateSnapshot.ProgressRatio <= 0.005));
 
     private void EnsureUiAnimTimerState()
     {
@@ -1320,6 +1321,7 @@ internal sealed unsafe class MainWindow : IDisposable
                 return;
             }
             ClampScroll();
+            EnsureUiAnimTimerState();
             RequestRepaint();
         });
     }
@@ -2478,9 +2480,11 @@ internal sealed unsafe class MainWindow : IDisposable
             }
             else
             {
-                float segW = progW * 0.28f;
-                float phase = (float)((Environment.TickCount64 % 1400) / 1400.0);
-                float segX = progX + (progW - segW) * phase;
+                float segW = progW * 0.30f;
+                float t = (float)((Environment.TickCount64 % 1600) / 1600.0);
+                float tri = t < 0.5f ? t * 2f : (1f - t) * 2f;
+                float eased = tri * tri * (3f - 2f * tri);
+                float segX = progX + (progW - segW) * eased;
                 _d2d.FillRoundedRect(segX, progY, segW, progH, progH * 0.5f, Theme.Accent);
             }
 
