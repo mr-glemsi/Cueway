@@ -8,7 +8,9 @@
 
 Choose which Windows app or browser tab responds when you press Play/Pause.
 
-[**Download for Windows x64**](https://github.com/mr-glemsi/Cueway/releases/latest/download/Cueway-Setup-x64.exe) · [**Microsoft Store**](https://apps.microsoft.com/detail/9P6C20S6SF2Z) · [Release notes](https://github.com/mr-glemsi/Cueway/releases/latest)
+<a href="https://apps.microsoft.com/detail/9P6C20S6SF2Z"><img src="https://get.microsoft.com/images/en-us%20dark.svg" alt="Download Cueway from the Microsoft Store" width="200" /></a>
+
+[**Download for Windows x64**](https://github.com/mr-glemsi/Cueway/releases/latest/download/Cueway-Setup-x64.exe) · [Release notes](https://github.com/mr-glemsi/Cueway/releases/latest)
 
 </div>
 
@@ -44,14 +46,33 @@ The extension talks to Cueway on your PC over `127.0.0.1:47621`. It makes no ext
 
 ## What you can control
 
-| Where | What you can do |
+### Playback and media keys
+
+| Feature | What you can do |
 | --- | --- |
-| **System tray** | Play, pause, skip tracks, adjust volume, switch outputs and set a sleep timer with a 10-second fade-out. |
-| **Control** | See live sessions, adjust each tab separately and lock a target. Cueway also detects desktop audio sources without native Windows media controls. |
-| **Apps** | Rank apps and websites, assign priority shortcuts and ignore players you never want to control. |
-| **Audio & Rules** | Lower media volume during calls or when new media starts. Enable fullscreen game guard. |
-| **Shortcuts** | Set global hotkeys for playback, mute, target volume and output switching. |
-| **Themes** | Choose a preset or build your own palette in Theme Studio. |
+| **App and site priorities** | Drag a player to the top of the tray list for quick access. Open **Apps** to reorder the full list or ignore a site. |
+| **Session lock** | Keep your media keys on a specific player or tab even when another app starts playing. Unlock it to return to your priority order. |
+| **Browser tabs** | With Cueway Companion, pause one video and adjust another’s volume, even when both tabs are on the same site. |
+| **Video seeking** | Hold or double-tap Next or Previous to jump through supported videos. Choose how many seconds to skip. |
+| **Fullscreen Game Guard** | Let media keys skip browsers and favor music players while a fullscreen game is active. |
+
+### Volume and audio output
+
+| Feature | What you can do |
+| --- | --- |
+| **Tray controls** | Play, pause or skip tracks from the system tray. Scroll over the tray icon to change only the active player’s volume. |
+| **Per-site volume** | Turn down a loud website once. Cueway remembers the level for your next visit. |
+| **Audio ducking** | Lower background audio when another player starts or your microphone becomes active during a call. Choose how quiet it gets. |
+| **Auto-Pause & Resume** | Pause a lower-priority player when a higher-priority one starts, then resume it when the other stops. |
+| **Output switching** | Switch between headphones and speakers from the tray, or choose a different output for a specific app. |
+| **Headphone Disconnect Guard** | Pause playing sessions when the default output disconnects or changes, so audio doesn’t spill through your speakers. |
+| **Sleep timer** | Set a timer from the tray and let playback fade out over the final 10 seconds. |
+
+### Shortcuts and appearance
+
+- **Global hotkeys** — Bind keys to lock the current player, move it to the top of the list, seek, mute or cycle through audio outputs.
+- **On-screen feedback** — Show a compact notification when you change tracks or adjust volume.
+- **Themes and accessibility** — Pick a preset, create a palette in Theme Studio, reduce animations or switch between 13 interface languages.
 
 <details>
 <summary><strong>See the priority list and ignored apps</strong></summary>
