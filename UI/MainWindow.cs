@@ -140,6 +140,8 @@ internal sealed unsafe class MainWindow : IDisposable
     private string? _capturingHitId;
     private string? _capturingPreview;
     private bool _showWhatsNew;
+    internal bool GuideInvitePending { get; private set; } = FirstRunGuide.ShouldOffer;
+    private bool ModalOpen => GuideInvitePending || _showWhatsNew;
     private double _whatsNewOpenMs;
     private WhatsNewRelease? _whatsNewRemoteRelease;
     private bool _whatsNewFetchInFlight;
@@ -691,7 +693,7 @@ internal sealed unsafe class MainWindow : IDisposable
         string curVer = !string.IsNullOrEmpty(_updateSnapshot.CurrentVersion)
             ? _updateSnapshot.CurrentVersion
             : AppUpdateService.GetCurrentAppVersion();
-        if (!_showWhatsNew &&
+        if (!ModalOpen &&
             !string.IsNullOrEmpty(curVer) &&
             !string.Equals(_settings.LastSeenVersion, curVer, StringComparison.OrdinalIgnoreCase))
         {
@@ -1652,6 +1654,14 @@ internal sealed unsafe class MainWindow : IDisposable
                     break;
 
                 case 0x0100: // WM_KEYDOWN
+                    if (inst.GuideInvitePending)
+                    {
+                        if (wParam == 0x1B)
+                            inst.AnswerGuideInvite(false);
+                        else if (wParam == 0x0D && (lParam & (1 << 30)) == 0)
+                            inst.AnswerGuideInvite(true);
+                        return 0;
+                    }
                     if (wParam == 0x1B && inst._draggingCardSessionId != null)
                     {
                         inst.CancelSessionCardDrag();
@@ -1778,7 +1788,7 @@ internal sealed unsafe class MainWindow : IDisposable
             return;
         }
 
-        var slider = !_showWhatsNew && _openDropdown == DropdownKind.None ? FindSliderHit(x, y) : null;
+        var slider = !ModalOpen && _openDropdown == DropdownKind.None ? FindSliderHit(x, y) : null;
         if (slider != null && (topHit == null || !topHit.IsButton || topHit.Id.Contains("_focus", StringComparison.Ordinal)))
         {
             _hoverIsHand = true;
@@ -1814,12 +1824,12 @@ internal sealed unsafe class MainWindow : IDisposable
             return false;
         }
 
-        var slider = !_showWhatsNew && _openDropdown == DropdownKind.None ? FindSliderHit(x, y) : null;
+        var slider = !ModalOpen && _openDropdown == DropdownKind.None ? FindSliderHit(x, y) : null;
         if (slider == null || (topHit != null && topHit.IsButton && !topHit.Id.Contains("_focus", StringComparison.Ordinal)))
         {
             _pressedHitId = topHit?.Id;
             if (_activeTab == TabKind.Control &&
-                !_showWhatsNew &&
+                !ModalOpen &&
                 _openDropdown == DropdownKind.None &&
                 _snapshot.Sessions.Count >= 2 &&
                 topHit != null &&
@@ -1918,7 +1928,7 @@ internal sealed unsafe class MainWindow : IDisposable
 
     private void HandleMouseWheel(short delta)
     {
-        if (_showWhatsNew)
+        if (ModalOpen)
             return;
         if (_openDropdown != DropdownKind.None)
         {
@@ -2072,7 +2082,9 @@ internal sealed unsafe class MainWindow : IDisposable
             if (showDropdown)
                 DrawOpenDropdownOverlay(w, h, topChromeH, nowMs);
 
-            if (_showWhatsNew)
+            if (GuideInvitePending)
+                DrawGuideInvite(w, h);
+            else if (_showWhatsNew)
                 DrawWhatsNewOverlay(w, h, nowMs);
 
             _d2d.EndFrame(out bool deviceLost);
@@ -4820,6 +4832,12 @@ internal sealed unsafe class MainWindow : IDisposable
 
         y = DrawUtilityActionsRow(x, y, w, headerH);
         y += S(8);
+        if (FirstRunGuide.Available)
+        {
+            DrawActionButton("guide_replay", Strings.GuideVideos, x, y, w, S(36),
+                Theme.BgCard, Theme.BgCardHover, Theme.TextPrimary, Theme.BorderStrong, FirstRunGuide.TryLaunch);
+            y += S(44);
+        }
 
         int pathH = S(42);
         _d2d.FillAndStrokeRoundedRect(x, y, w, pathH, SF(10), Theme.BgCard, 1f, Theme.BorderSubtle, 1f);
@@ -6286,6 +6304,42 @@ internal sealed unsafe class MainWindow : IDisposable
             "waterfox" or "floorp" or "librewolf" or "helium" or "thorium" or "chromium" => true,
             _ => false
         };
+    }
+
+    private void AnswerGuideInvite(bool watch)
+    {
+        if (!GuideInvitePending) return;
+        GuideInvitePending = false;
+        FirstRunGuide.RememberChoice(watch);
+        // Don't immediately follow the welcome prompt with another startup modal.
+        DismissWhatsNew();
+        if (watch) FirstRunGuide.TryLaunch();
+    }
+
+    private void DrawGuideInvite(int w, int h)
+    {
+        _hitRegions.Clear();
+        _d2d.FillRect(0, 0, w, h, 0x000000, Theme.IsLight ? 0.36f : 0.58f);
+        int width = Math.Min(S(468), w - S(32));
+        int pad = S(24), inner = width - 2 * pad;
+        int bodyH = _d2d.MeasureWrappedTextHeight(Strings.GuideBody, inner, 13, Win32.FW_NORMAL, _dpi) + S(5);
+        int height = S(146) + bodyH;
+        int x = (w - width) / 2, y = (h - height) / 2, left = x + pad;
+        _d2d.FillRoundedRect(x - S(4), y + S(6), width + S(8), height + S(8), SF(16), 0x000000, 0.22f);
+        _d2d.FillAndStrokeRoundedRect(x, y, width, height, SF(14), Theme.BgCard, 1f, Theme.BorderStrong, 1f);
+        nint icon = _iconRenderer.GetBrandIcon(S(28));
+        if (icon != 0) _d2d.DrawIcon(icon, left, y + pad, S(28));
+        _d2d.DrawText(Strings.GuideTitle, left + S(40), y + S(20), left + inner, y + S(56),
+            16, Win32.FW_BOLD, Theme.TextPrimary, _dpi);
+        _d2d.DrawWrappedText(Strings.GuideBody, left, y + S(66), left + inner, y + S(66) + bodyH,
+            13, Win32.FW_NORMAL, Theme.TextSecondary, _dpi);
+        int buttonY = y + height - S(60), buttonW = (inner - S(12)) / 2;
+        DrawActionButton("guide_skip", Strings.GuideSkip, left, buttonY, buttonW, S(36),
+            Theme.BgCardElevated, Theme.BgCardHover, Theme.TextPrimary, Theme.BorderStrong,
+            () => AnswerGuideInvite(false), scrollable: false);
+        DrawActionButton("guide_start", Strings.GuideStart, left + inner - buttonW, buttonY, buttonW, S(36),
+            Theme.Accent, Theme.AccentHover, Theme.OnAccent, Theme.Accent,
+            () => AnswerGuideInvite(true), scrollable: false);
     }
 
     private void DismissWhatsNew()

@@ -2,7 +2,7 @@
 
 #define MyAppName "Cueway"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.7.5"
+  #define MyAppVersion "1.7.6"
 #endif
 #define MyAppPublisher "Cueway"
 #define MyAppExeName "Cueway.exe"
@@ -69,6 +69,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "{#PublishDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#PublishDir}\Guide\*"; DestDir: "{app}\Guide"; Flags: ignoreversion
 Source: "Register-TaskScheduler.ps1"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]

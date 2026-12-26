@@ -8,7 +8,9 @@
 ## English
 
 ### 1. Zero Personal Data Collection
-Cueway and Cueway Companion **do not collect, store, sell, share, or transmit** any personal data, browsing history, analytics, crash telemetry, cookies, or tracking identifiers to the developer or any third-party server.
+Cueway and Cueway Companion do not send browsing history, media titles, analytics, crash telemetry, cookies, or tracking identifiers to the developer or third parties.
+
+If you open a video tutorial, the desktop player downloads the selected lesson from GitHub and caches it locally. GitHub receives the requested file path and your IP address. Skipping the tour makes no video request. Your choice is saved on your device.
 
 ### 2. Local-Only Communication (`127.0.0.1`)
 Cueway Companion communicates **exclusively on your own computer** over a loopback-only WebSocket connection (`ws://127.0.0.1:47621`) directly with the local Cueway desktop application:
@@ -34,7 +36,9 @@ All scripts in Cueway Companion are static and bundled inside the extension pack
 ## Türkçe
 
 ### 1. Kişisel Veri Toplanmaz
-Cueway ve Cueway Companion tarayıcı eklentisi geliştiriciye veya herhangi bir üçüncü taraf sunucuya **hiçbir kişisel veri, tarama geçmişi, analiz, telemetri, çerez veya takip kimliği toplamaz, iletmez ve satmaz**.
+Cueway ve Cueway Companion tarama geçmişini, medya başlıklarını, analiz verilerini, çökme raporlarını, çerezleri veya takip kimliklerini geliştiriciye ya da üçüncü taraflara göndermez.
+
+Bir tanıtım videosu açtığınızda masaüstü oynatıcısı seçtiğiniz bölümü GitHub’dan indirir ve bilgisayarınızda saklar. GitHub istenen dosyanın yolunu ve IP adresinizi görür. Turu atlarsanız video isteği gönderilmez. Tercihiniz cihazınızda saklanır.
 
 ### 2. Yalnızca Yerel Bilgisayar İçi İletişim (`127.0.0.1`)
 Cueway Companion yalnızca kendi bilgisayarınızdaki yerel WebSocket köprüsü (`ws://127.0.0.1:47621`) üzerinden yerel Cueway masaüstü uygulamasıyla konuşur:

@@ -20,7 +20,7 @@ internal sealed record WhatsNewRelease(
 
 internal static class WhatsNewCatalog
 {
-    public const string CatalogVersion = "1.7.5";
+    public const string CatalogVersion = "1.7.6";
     private const int MaxDisplayItems = 8;
 
     public static WhatsNewRelease? ParseFromGitHubMarkdown(string version, string markdownBody, string? htmlUrl = null)
@@ -78,35 +78,19 @@ internal static class WhatsNewCatalog
                 new WhatsNewItem(
                     WhatsNewCategory.Added,
                     Strings.Tr(
-                        "Sistem tepsisi açılır penceresindeki oynayan kartlara canlı hareketli ses dalgası göstergesi eklendi.",
-                        "Added animated live audio wave indicators to playing cards in the system tray flyout.",
-                        "在系统托盘弹出窗口中正在播放的卡片上新增了动态音频波形指示器。",
-                        "Se agregaron indicadores animados de onda de audio en vivo a las tarjetas en reproducción del panel de la bandeja del sistema.",
-                        "На карточки воспроизводимых медиа в окне системного трея добавлены анимированные индикаторы звуковой волны.",
-                        "Animierte Live-Audiowellen-Indikatoren wurden zu aktiven Karten im System-Tray-Flyout hinzugefügt.",
-                        "Ajout d'indicateurs d'onde audio animés en direct sur les cartes en cours de lecture dans le menu de la barre d'état système.",
-                        "システムトレイのフライアウト内で再生中のカードに、アニメーションする音声波形インジケーターを追加しました。",
-                        "시스템 트레이 플라이아웃에서 재생 중인 카드에 움직이는 실시간 오디오 파형 표시기를 추가했습니다.",
-                        "Adicionados indicadores animados de onda de áudio ao vivo aos cartões em reprodução no painel da bandeja do sistema.",
-                        "Aggiunti indicatori animati dell'onda audio in tempo reale alle schede in riproduzione nel pannello della barra delle applicazioni.",
-                        "Dodano animowane wskaźniki fali dźwiękowej na żywo do odtwarzanych kart w wysuwanym panelu zasobnika systemowego.",
-                        "Lisättiin animoidut live-ääniaaltoindikaattorit toistossa oleviin kortteihin ilmoitusalueen ponnahdusikkunassa.")),
-                new WhatsNewItem(
-                    WhatsNewCategory.Improved,
-                    Strings.Tr(
-                        "Ana oynatıcı kartlarındaki canlı ses dalgası göstergesi medya oynarken hareket edecek ve pencere gizlendiğinde ya da boşta güç tasarrufu için otomatik duracak şekilde güncellendi.",
-                        "Animated the live audio wave indicators on the main player cards while media is playing, pausing automatically when hidden or idle to save power.",
-                        "优化了主播放器卡片上的音频波形指示器，在播放媒体时动态显示，并在窗口隐藏或空闲时自动停止以节省资源。",
-                        "Se animaron los indicadores de onda de audio en las tarjetas principales del reproductor durante la reproducción, deteniéndose automáticamente al ocultarse o quedar inactivos para ahorrar energía.",
-                        "Индикаторы звуковой волны на главных карточках плеера теперь анимируются во время воспроизведения и автоматически останавливаются при скрытии или простое для экономии ресурсов.",
-                        "Die Live-Audiowellen-Indikatoren auf den Haupt-Player-Karten sind nun während der Wiedergabe animiert und pausieren im ausgeblendeten oder inaktiven Zustand automatisch zum Stromsparen.",
-                        "Animation des indicateurs d'onde audio sur les cartes principales pendant la lecture, avec mise en pause automatique lorsque la fenêtre est masquée ou inactive pour économiser l'énergie.",
-                        "メインプレーヤーカードの音声波形インジケーターを再生中にアニメーション表示するよう更新し、非表示時や待機時は省電力のため自動停止するようにしました。",
-                        "미디어 재생 중 메인 플레이어 카드의 오디오 파형 표시기가 부드럽게 움직이도록 개선했으며, 창이 숨겨지거나 유휴 상태일 때는 절전을 위해 자동으로 멈춥니다.",
-                        "Os indicadores de onda de áudio nos cartões principais agora são animados durante a reprodução, pausando automaticamente quando ocultos ou ociosos para economizar energia.",
-                        "Gli indicatori dell'onda audio sulle schede principali del lettore sono ora animati durante la riproduzione e si interrompono automaticamente quando la finestra è nascosta o inattiva per risparmiare energia.",
-                        "Wskaźniki fali dźwiękowej na głównych kartach odtwarzacza są teraz animowane podczas odtwarzania i automatycznie zatrzymują się po ukryciu okna lub w bezczynności, aby oszczędzać energię.",
-                        "Pääsoitinkorttien ääniaaltoindikaattorit animoituvat nyt median toistuessa ja pysähtyvät automaattisesti piilotettuna tai joutokäynnillä virran säästämiseksi."))
+                        "Cueway’i beş kısa videoyla keşfet. İlk açılışta turu başlatabilir veya daha sonra Ayarlar’dan izleyebilirsin.",
+                        "Explore Cueway in five short videos. Start the tour when you first open the app or watch it later in Settings.",
+                        "通过五个短视频了解 Cueway。首次打开应用时即可开始，也可以稍后在设置中观看。",
+                        "Descubre Cueway en cinco vídeos cortos. Inicia el recorrido al abrir la aplicación por primera vez o míralo más tarde en Ajustes.",
+                        "Познакомьтесь с Cueway в пяти коротких видео. Начните при первом запуске или посмотрите позже в настройках.",
+                        "Entdecke Cueway in fünf kurzen Videos. Starte die Tour beim ersten Öffnen oder sieh sie dir später in den Einstellungen an.",
+                        "Découvrez Cueway en cinq courtes vidéos. Lancez la visite à la première ouverture ou retrouvez-la plus tard dans les paramètres.",
+                        "5 本の短い動画で Cueway の使い方を紹介します。初回起動時にツアーを開始するか、後で設定から視聴できます。",
+                        "짧은 영상 다섯 개로 Cueway를 알아보세요. 처음 실행할 때 시작하거나 나중에 설정에서 볼 수 있습니다.",
+                        "Conheça o Cueway em cinco vídeos curtos. Inicie o tour ao abrir o aplicativo pela primeira vez ou assista depois nas configurações.",
+                        "Scopri Cueway in cinque brevi video. Avvia il tour al primo avvio o guardalo più tardi nelle impostazioni.",
+                        "Poznaj Cueway w pięciu krótkich filmach. Rozpocznij przy pierwszym uruchomieniu lub obejrzyj je później w ustawieniach.",
+                        "Tutustu Cuewayhin viidellä lyhyellä videolla. Aloita esittely ensimmäisellä käynnistyskerralla tai katso se myöhemmin asetuksista."))
             ],
             $"https://github.com/mr-glemsi/Cueway/releases/tag/v{ver}",
             IsFromGitHub: false);

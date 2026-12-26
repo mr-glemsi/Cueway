@@ -263,7 +263,8 @@ internal static unsafe class Program
             keyboardHook.Start();
             trayWheelHook.Start();
 
-            bool showAtStart = forceShow || (!startMinimized && !stateStore.GetSettingsSnapshot().StartMinimized);
+            bool showAtStart = forceShow || (!startMinimized &&
+                (mainWindow.GuideInvitePending || !stateStore.GetSettingsSnapshot().StartMinimized));
             isWindowVisible = showAtStart;
             UpdatePollTimer();
             _ = sessionManager.InitializeAsync();

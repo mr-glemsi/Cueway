@@ -1,4 +1,7 @@
 # Build outputs
+/Guide/Media/*.mp4
+/Cueway-Commercial/
+/Cueway-Tutorial/
 bin/
 obj/
 SetupOutput/

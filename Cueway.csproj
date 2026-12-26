@@ -13,7 +13,7 @@
     <LangVersion>latest</LangVersion>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\Cueway.ico</ApplicationIcon>
-    <Version>1.7.5</Version>
+    <Version>1.7.6</Version>
     <Product>Cueway</Product>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>
@@ -50,4 +50,15 @@
     <StripSymbols>true</StripSymbols>
   </PropertyGroup>
 
+  <ItemGroup>
+    <Content Include="$(IntermediateOutputPath)Guide\CuewayGuide.exe" Link="Guide\CuewayGuide.exe"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="Guide\Media\*.txt" Link="Guide\%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="BuildGuide" BeforeTargets="PrepareForBuild"
+          Inputs="Guide\guide.cpp;Guide\media.h;Guide\guide.rc;Guide\build.cmd;Assets\Cueway.ico"
+          Outputs="$(IntermediateOutputPath)Guide\CuewayGuide.exe">
+    <Exec Command="&quot;$(MSBuildProjectDirectory)\Guide\build.cmd&quot; &quot;$(MSBuildProjectDirectory)\$(IntermediateOutputPath)Guide&quot;" />
+  </Target>
 </Project>

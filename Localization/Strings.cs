@@ -133,6 +133,28 @@ internal static class Strings
         string pt, string it, string pl, string fi)
         => T(tr, en, zh, es, ru, de, fr, ja, ko, pt, it, pl, fi);
 
+    public static string GuideTitle => T(
+        "Cueway’i keşfetmek ister misin?", "Want a tour of Cueway?", "想了解 Cueway 吗？", "¿Quieres conocer Cueway?", "Познакомиться с Cueway?",
+        "Möchtest du Cueway kennenlernen?", "Envie de découvrir Cueway ?", "Cueway の使い方を見てみますか？", "Cueway 사용법을 알아볼까요?",
+        "Quer conhecer o Cueway?", "Vuoi scoprire Cueway?", "Chcesz poznać Cueway?", "Haluatko tutustua Cuewayhin?");
+    public static string GuideBody => T(
+        "Medya tuşlarını, tarayıcı sekmelerini ve sesi nasıl yöneteceğini 5 kısa videoda gör. CC menüsünden 13 altyazı dili arasından seçim yapabilirsin. Videoları daha sonra Ayarlar’dan da izleyebilirsin.",
+        "Learn to control media keys, browser tabs and audio in 5 short videos. You can also watch them later in Settings.",
+        "通过 5 个英语短视频了解如何控制媒体键、浏览器标签页和音频。你也可以稍后在设置中观看。",
+        "Aprende a controlar las teclas multimedia, las pestañas y el audio en 5 vídeos cortos en inglés. También puedes verlos después en Ajustes.",
+        "В 5 коротких видео на английском вы узнаете, как управлять медиаклавишами, вкладками и звуком. Видео также доступны в настройках.",
+        "5 kurze Videos auf Englisch zeigen dir, wie du Medientasten, Tabs und Ton steuerst. Du findest sie auch in den Einstellungen.",
+        "Découvrez comment gérer les touches multimédias, les onglets et le son en 5 courtes vidéos en anglais. Retrouvez-les aussi dans les paramètres.",
+        "メディアキー、タブ、音声の操作方法を英語の短い動画 5 本で紹介します。設定から後で見ることもできます。",
+        "짧은 영어 영상 5개로 미디어 키, 탭, 오디오 제어 방법을 알아보세요. 나중에 설정에서도 볼 수 있습니다.",
+        "Veja como controlar as teclas de mídia, as abas e o áudio em 5 vídeos curtos em inglês. Você também pode assistir depois nas configurações.",
+        "Scopri come gestire i tasti multimediali, le schede e l’audio in 5 brevi video in inglese. Puoi guardarli anche più tardi nelle impostazioni.",
+        "Zobacz, jak sterować klawiszami multimedialnymi, kartami i dźwiękiem w 5 krótkich filmach po angielsku. Znajdziesz je też w ustawieniach.",
+        "Viisi lyhyttä englanninkielistä videota esittelee medianäppäinten, välilehtien ja äänen hallinnan. Voit katsoa videot myöhemmin asetuksista.");
+    public static string GuideStart => T("Turu başlat", "Start tour", "开始导览", "Iniciar recorrido", "Начать обзор", "Tour starten", "Voir la visite", "ツアーを開始", "시작하기", "Iniciar tour", "Inizia il tour", "Rozpocznij", "Aloita esittely");
+    public static string GuideSkip => T("Cueway’e geç", "Go to Cueway", "进入 Cueway", "Ir a Cueway", "Перейти в Cueway", "Weiter zu Cueway", "Accéder à Cueway", "Cueway に進む", "Cueway로 이동", "Ir para o Cueway", "Vai a Cueway", "Przejdź do Cueway", "Siirry Cuewayhin");
+    public static string GuideVideos => T("Tanıtım videoları", "Video tutorials", "视频教程", "Videotutoriales", "Видеоуроки", "Videoanleitungen", "Tutoriels vidéo", "解説動画", "동영상 가이드", "Tutoriais em vídeo", "Video tutorial", "Samouczki wideo", "Opasvideot");
+
     private static string T(
         string tr, string en, string zh, string es, string ru,
         string de, string fr, string ja, string ko,

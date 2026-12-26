@@ -18,6 +18,8 @@ https://github.com/user-attachments/assets/82b9cf9a-db04-4689-9718-57adb7230ba1
 
 ## Get started
 
+Cueway offers a five-part video tour the first time you open it after installing or updating to 1.7.6. You can skip it and open **Settings → Video tutorials** later. Each lesson downloads from GitHub when you open it and stays available offline. Click **CC** or press **C** to choose from 13 subtitle languages or turn captions off. Captions start in the app language and the player remembers your selection.
+
 Want to pause Spotify while a YouTube video keeps playing? Set the order once and use the same media key every time.
 
 1. **Install Cueway** on Windows 10 (build 19041 or later) or Windows 11. Use the x64 installer above, the Microsoft Store, or WinGet.
