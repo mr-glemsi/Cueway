@@ -1,100 +1,94 @@
 <div align="center">
 
-<img src="Assets/logo.png" alt="Cueway Logo" width="88" height="88" />
+<img src="Assets/logo.png" alt="" width="84" height="84" />
 
 # Cueway
 
-Lightweight native media & audio controller for Windows — priority media key routing, per-tab volume control, and instant tray controls.
+**Your media keys. Your priorities.**
 
-<p>
-  <a href="https://github.com/mr-glemsi/Cueway/releases/latest"><img src="https://img.shields.io/github/v/release/mr-glemsi/Cueway?style=flat-square&label=Download&color=2563EB" alt="Latest Release" /></a>
-  <a href="https://apps.microsoft.com/detail/9P6C20S6SF2Z"><img src="https://img.shields.io/badge/Microsoft%20Store-Available-0067B8?style=flat-square" alt="Microsoft Store" /></a>
-  <img src="https://img.shields.io/badge/Platform-Windows-111827?style=flat-square" alt="Windows" />
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-374151?style=flat-square" alt="MIT License" /></a>
-  <br />
-  <a href="https://chromewebstore.google.com/detail/cueway-companion/bhhfgcpibjhakikpbceelhadjflpofni"><img src="https://img.shields.io/badge/Chrome%20Web%20Store-Available-4285F4?style=flat-square" alt="Chrome Web Store" /></a>
-  <a href="https://microsoftedge.microsoft.com/addons/detail/cueway-companion/cebckhofejojabmcfeinkdclglibafmk"><img src="https://img.shields.io/badge/Edge%20Add--ons-Available-0078D7?style=flat-square" alt="Edge Add-ons" /></a>
-  <a href="https://addons.mozilla.org/firefox/addon/cueway-companion/"><img src="https://img.shields.io/badge/Firefox%20Add--ons-Available-FF7139?style=flat-square" alt="Firefox Add-ons" /></a>
-</p>
+Choose which Windows app or browser tab responds when you press Play/Pause.
 
-<br />
-
-<img src="Assets/preview.png" alt="Cueway Dashboard" width="820" />
+[**Download for Windows x64**](https://github.com/mr-glemsi/Cueway/releases/latest/download/Cueway-Setup-x64.exe) · [**Microsoft Store**](https://apps.microsoft.com/detail/9P6C20S6SF2Z) · [Release notes](https://github.com/mr-glemsi/Cueway/releases/latest)
 
 </div>
 
-Cueway routes hardware media keys to the highest-priority active player on your system. It works with desktop applications (including players without native Windows media session support) and individual browser tabs through a local companion extension.
+https://github.com/user-attachments/assets/795f8898-a3f1-469b-bd70-ded6faceb98c
 
-## Install
+## Get started
 
-Download from [Releases](https://github.com/mr-glemsi/Cueway/releases/latest).
+Want to pause Spotify while a YouTube video keeps playing? Set the order once and use the same media key every time.
 
-<a href="https://apps.microsoft.com/detail/9P6C20S6SF2Z"><img src="https://get.microsoft.com/images/en-us%20dark.svg" alt="Download from the Microsoft Store" width="200" /></a>
-
-Or with WinGet:
+1. **Install Cueway** on Windows 10 (build 19041 or later) or Windows 11. Use the x64 installer above, the Microsoft Store, or WinGet.
+2. **Start playback** in the apps you use. For individual browser tabs, install [Cueway Companion](#browser-extensions) first.
+3. **Open Cueway from the system tray** and drag Spotify above YouTube. Press Play/Pause to control the highest-priority active player. Use **Lock** to keep the key tied to a particular session.
 
 ```powershell
-winget install 9P6C20S6SF2Z
+winget install --id 9P6C20S6SF2Z --source msstore
 ```
 
-## Features
+<p align="center">
+  <img src="Assets/preview.png" alt="Cueway Control panel with a live player, individual volume sliders and the quick priority order" width="820" />
+</p>
 
-**Media Routing & Browser Control**
-- Priority-based routing for hardware media keys across desktop apps and individual browser tabs (Chrome, Edge, Brave, Opera, Firefox, Zen)
-- Automatic detection of desktop audio sources (with or without Windows SMTC) and embedded iframe web players
-- Manual target lock, solo mode, and fullscreen game guard
+## Browser extensions
 
-**Tray & Smart Audio**
-- Compact tray quick-control flyout with per-session playback controls, Quick Priority ordering, volume sliders, and an instant audio output switcher (headphones ↔ speakers)
-- Per-site volume memory for browser tabs so noisy websites stay at your preferred level
-- Smart audio ducking for new media and active voice calls / microphone sessions, plus a 10-second fade-out sleep timer
+Cueway works with desktop players on its own. Add the companion to pause one tab, lock another or remember a volume level for each site.
 
-**Native & Customizable**
-- Fast Native AOT Windows build with low idle footprint and native in-app updates for both GitHub and Microsoft Store editions
-- Optional global hotkeys (playback, target volume, mute, output device cycle, per-app priority) and a one-click ignore list
-- Custom Theme Studio and 13 interface languages
+| Browser | Install Cueway Companion |
+| --- | --- |
+| Chrome, Brave, Opera, Vivaldi | [Chrome Web Store](https://chromewebstore.google.com/detail/cueway-companion/bhhfgcpibjhakikpbceelhadjflpofni) |
+| Edge | [Microsoft Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/cueway-companion/cebckhofejojabmcfeinkdclglibafmk) |
+| Firefox, Zen | [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/cueway-companion/) |
 
-## Interface & Customization
+The extension talks to Cueway on your PC over `127.0.0.1:47621`. It makes no external network requests. [Read the privacy policy](PRIVACY.md).
 
-### Application Priority & Ignore List
+## What you can control
 
-<div align="center">
-  <img src="Assets/preview-apps.png" alt="Cueway Application Priority Order" width="820" />
-</div>
+| Where | What you can do |
+| --- | --- |
+| **System tray** | Play, pause, skip tracks, adjust volume, switch outputs and set a sleep timer with a 10-second fade-out. |
+| **Control** | See live sessions, adjust each tab separately and lock a target. Cueway also detects desktop audio sources without native Windows media controls. |
+| **Apps** | Rank apps and websites, assign priority shortcuts and ignore players you never want to control. |
+| **Audio & Rules** | Lower media volume during calls or when new media starts. Enable fullscreen game guard. |
+| **Shortcuts** | Set global hotkeys for playback, mute, target volume and output switching. |
+| **Themes** | Choose a preset or build your own palette in Theme Studio. |
 
-### Themes & Appearance
+<details>
+<summary><strong>See the priority list and ignored apps</strong></summary>
 
-<div align="center">
-  <img src="Assets/preview-themes.png" alt="Cueway Color Themes" width="820" />
-</div>
+<img src="Assets/preview-apps.png" alt="Apps tab showing numbered priorities, reorder buttons and ignored sites" width="820" />
 
-## Browser Extensions
+</details>
 
-The companion extensions talk to the desktop app over a local loopback WebSocket (`127.0.0.1:47621`) and make no external network requests. You can install them in one click from your browser's official store (or directly from Cueway Settings):
+<details>
+<summary><strong>Explore themes and appearance</strong></summary>
 
-- **Chrome / Brave / Opera / Vivaldi:** [Cueway Companion on Chrome Web Store](https://chromewebstore.google.com/detail/cueway-companion/bhhfgcpibjhakikpbceelhadjflpofni)
-- **Microsoft Edge:** [Cueway Companion on Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/cueway-companion/cebckhofejojabmcfeinkdclglibafmk)
-- **Firefox / Zen:** [Cueway Companion on Firefox Add-ons](https://addons.mozilla.org/firefox/addon/cueway-companion/)
+<img src="Assets/preview-themes.png" alt="Cueway theme presets and appearance settings" width="820" />
 
-## Building from Source
+</details>
 
-Requires the .NET 10 SDK (with the C++ desktop workload for Native AOT). Inno Setup 7 is optional for packaging the installer.
+## Build from source
+
+Cueway is a native Windows app written in C# with .NET 10 and Native AOT. The interface supports 13 languages.
+
+Install the .NET 10 SDK. For Native AOT publishing, install the **Desktop development with C++** workload in Visual Studio. Run these commands from the repository root.
 
 ```powershell
 # Debug build
 dotnet build Cueway.csproj -c Debug
 
-# Release build (Native AOT)
+# Publish the native Windows x64 executable
 dotnet publish Cueway.csproj -c Release -r win-x64
+```
 
-# Installer (optional)
+To package the published executable, install Inno Setup 7 and run the following command.
+
+```powershell
 & "C:\Program Files\Inno Setup 7\ISCC.exe" Cueway.iss
 ```
 
-## Privacy
-
-Cueway runs entirely locally and does not collect or send user data. See [PRIVACY.md](PRIVACY.md) for details.
+The installer is written to `SetupOutput\Cueway-Setup-x64.exe`.
 
 ## License
 
-[MIT](LICENSE)
+Cueway is free and open source under the [MIT License](LICENSE).
