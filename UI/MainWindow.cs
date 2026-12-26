@@ -21,10 +21,12 @@ internal sealed unsafe class MainWindow : IDisposable
     private const nuint TIMER_UI_ANIM = 8050;
     private const nuint TIMER_IDLE_RELEASE = 8051;
     private const nuint TIMER_CARD_DRAG_HOLD = 8052;
+    private const nuint TIMER_EQ_ANIM = 8053;
     private const uint IDLE_RELEASE_MS = 15_000;
     private const uint CARD_DRAG_HOLD_MS = 170;
     private const int CARD_DRAG_THRESHOLD_PX = 6;
     private const uint UI_ANIM_FALLBACK_MS = 8;
+    private const uint EQ_ANIM_INTERVAL_MS = 33;
     private const int UI_HIGHLIGHT_DURATION_MS = 900;
     private const int UI_BRIDGE_PULSE_DURATION_MS = 1800;
     private const int UI_SLIDE_DURATION_MS = 240;
@@ -189,6 +191,8 @@ internal sealed unsafe class MainWindow : IDisposable
     private double _highlightTargetStartMs;
     private double _highlightBridgeStartMs;
     private bool _uiAnimTimerActive;
+    private bool _eqAnimTimerActive;
+    private bool _renderedAnimatedEq;
     private int _vsyncPending;
     private double _lastFrameMs;
     private static readonly WaitCallback VSyncWaitCallback = static state =>
@@ -734,6 +738,8 @@ internal sealed unsafe class MainWindow : IDisposable
         CancelSessionCardDrag(releaseCapture: false);
         CancelHotkeyCapture();
         StopUiAnimTimer();
+        StopEqAnimTimer();
+        _renderedAnimatedEq = false;
         _lastFrameMs = 0;
         _anySpringAnimating = false;
         _highlightPrioAppKey = null;
@@ -1195,6 +1201,34 @@ internal sealed unsafe class MainWindow : IDisposable
         }
     }
 
+    private void StartEqAnimTimer()
+    {
+        if (_hwnd != 0 && Win32.IsWindowVisible(_hwnd) && !Win32.IsIconic(_hwnd) && !_eqAnimTimerActive)
+        {
+            Win32.SetTimer(_hwnd, TIMER_EQ_ANIM, EQ_ANIM_INTERVAL_MS, 0);
+            _eqAnimTimerActive = true;
+        }
+    }
+
+    private void StopEqAnimTimer()
+    {
+        if (_eqAnimTimerActive && _hwnd != 0)
+        {
+            Win32.KillTimer(_hwnd, TIMER_EQ_ANIM);
+            _eqAnimTimerActive = false;
+        }
+    }
+
+    private void HandleEqAnimTimer()
+    {
+        if (!Win32.IsWindowVisible(_hwnd) || Win32.IsIconic(_hwnd) || _settings.ReducedAnimations || !_renderedAnimatedEq)
+        {
+            StopEqAnimTimer();
+            return;
+        }
+        RequestRepaint();
+    }
+
     private void ScheduleNextVSyncFrame(nint hwnd)
     {
         if (_disposed || hwnd == 0)
@@ -1206,9 +1240,11 @@ internal sealed unsafe class MainWindow : IDisposable
 
     private void HandleUiAnimTimer()
     {
-        if (!Win32.IsWindowVisible(_hwnd) || !HasActiveUiAnimation(NowMs()))
+        if (!Win32.IsWindowVisible(_hwnd) || Win32.IsIconic(_hwnd) || !HasActiveUiAnimation(NowMs()))
         {
             StopUiAnimTimer();
+            if (Win32.IsWindowVisible(_hwnd) && !Win32.IsIconic(_hwnd) && _renderedAnimatedEq && !_settings.ReducedAnimations)
+                StartEqAnimTimer();
             return;
         }
         RequestRepaint();
@@ -1450,7 +1486,8 @@ internal sealed unsafe class MainWindow : IDisposable
                     {
                         inst.StartUiAnimTimer();
                     }
-                    else if (Win32.IsWindowVisible(hwnd) && !Win32.IsIconic(hwnd) && inst.HasActiveUiAnimation(NowMs()))
+                    else if (Win32.IsWindowVisible(hwnd) && !Win32.IsIconic(hwnd) &&
+                             (inst.HasActiveUiAnimation(NowMs()) || (inst._renderedAnimatedEq && !inst._settings.ReducedAnimations)))
                     {
                         Win32.InvalidateRect(hwnd, null, false);
                     }
@@ -1468,6 +1505,11 @@ internal sealed unsafe class MainWindow : IDisposable
                     if (wParam == TIMER_UI_ANIM)
                     {
                         inst.HandleUiAnimTimer();
+                        return 0;
+                    }
+                    if (wParam == TIMER_EQ_ANIM)
+                    {
+                        inst.HandleEqAnimTimer();
                         return 0;
                     }
                     if (wParam == TIMER_CARD_DRAG_HOLD)
@@ -1510,6 +1552,7 @@ internal sealed unsafe class MainWindow : IDisposable
                     if ((int)wParam == Win32.SIZE_MINIMIZED)
                     {
                         inst.StopUiAnimTimer();
+                        inst.StopEqAnimTimer();
                         return 0;
                     }
                     inst._clientW = Math.Max(1, (int)(lParam & 0xFFFF));
@@ -1964,6 +2007,7 @@ internal sealed unsafe class MainWindow : IDisposable
 
         int w = Math.Max(1, _clientW);
         int h = Math.Max(1, _clientH);
+        _renderedAnimatedEq = false;
 
         double nowMs = NowMs();
         if (_tabAnimStartMs < 0) _tabAnimStartMs = nowMs;
@@ -2040,14 +2084,23 @@ internal sealed unsafe class MainWindow : IDisposable
             }
 
             double afterMs = NowMs();
-            if (Win32.IsWindowVisible(hwnd) && HasActiveUiAnimation(afterMs))
+            bool winActive = Win32.IsWindowVisible(hwnd) && !Win32.IsIconic(hwnd);
+            if (winActive && HasActiveUiAnimation(afterMs))
             {
                 StopUiAnimTimer();
+                StopEqAnimTimer();
                 ScheduleNextVSyncFrame(hwnd);
+            }
+            else if (winActive && _renderedAnimatedEq && !_settings.ReducedAnimations)
+            {
+                StopUiAnimTimer();
+                _lastFrameMs = 0;
+                StartEqAnimTimer();
             }
             else
             {
                 StopUiAnimTimer();
+                StopEqAnimTimer();
                 _lastFrameMs = 0;
             }
         }
@@ -3025,6 +3078,7 @@ internal sealed unsafe class MainWindow : IDisposable
             if (curX + arrowSz <= textRight)
                 _d2d.DrawFocusArrowGlyph(curX, y + S(16), arrowSz, Theme.BlendRgb(Theme.TextMuted, Theme.Accent, focusHovT), _dpi);
 
+            int eqX = curX + arrowSz + S(4);
             if (isPriority)
             {
                 int badgeX = curX + arrowSz + S(4);
@@ -3036,7 +3090,17 @@ internal sealed unsafe class MainWindow : IDisposable
                         isLocked ? Theme.AmberSoft : Theme.AccentSoft);
                     _d2d.DrawText(badgeText, badgeX, badgeY, badgeX + badgePillW, badgeY + badgeH,
                         9, Win32.FW_BOLD, isLocked ? Theme.Amber : Theme.Accent, _dpi, centered: true);
+                    eqX = badgeX + badgePillW + S(6);
                 }
+            }
+
+            if (s.IsEffectivelyPlaying && eqX + S(18) <= textRight)
+            {
+                bool animEq = !_settings.ReducedAnimations;
+                float phaseOffset = (unchecked((uint)StringComparer.Ordinal.GetHashCode(s.SessionId)) % 7) * 1.15f;
+                _d2d.DrawEqBars(eqX, y + S(14), S(14), Theme.Green, Environment.TickCount64, animEq, _dpi, phaseOffset);
+                if (animEq && y + cardH > headerH)
+                    _renderedAnimatedEq = true;
             }
 
             _d2d.DrawText(s.FormattedMediaTitle, textX, y + S(31), textRight, y + S(49), 11, Win32.FW_NORMAL, Theme.TextSecondary, _dpi);
@@ -3251,10 +3315,13 @@ internal sealed unsafe class MainWindow : IDisposable
             }
         }
 
-        // Playing equalizer badge (static to preserve 0% idle CPU)
-        if (!isClosed && playing.IsEffectivelyPlaying && bx + S(20) <= textRight)
+        // Playing equalizer badge (animated at ~30 FPS only while visible & playing)
+        if (!isClosed && playing.IsEffectivelyPlaying && bx + S(18) <= textRight)
         {
-            _d2d.DrawEqBars(bx, y + S(23), S(14), Theme.Green, 0, animate: false, _dpi);
+            bool animEq = !_settings.ReducedAnimations;
+            _d2d.DrawEqBars(bx, y + S(22), S(16), Theme.Green, Environment.TickCount64, animEq, _dpi);
+            if (animEq && y + cardH > headerH)
+                _renderedAnimatedEq = true;
         }
 
         _d2d.DrawText(playing.FormattedMediaTitle, textX, y + S(48), textRight, y + S(70), 13, Win32.FW_MEDIUM, Theme.TextSecondary, _dpi);
@@ -6456,6 +6523,7 @@ internal sealed unsafe class MainWindow : IDisposable
         {
             Win32.KillTimer(_hwnd, TIMER_CARD_DRAG_HOLD);
             StopUiAnimTimer();
+            StopEqAnimTimer();
             Win32.KillTimer(_hwnd, TIMER_IDLE_RELEASE);
             Win32.WTSUnRegisterSessionNotification(_hwnd);
             Win32.DestroyWindow(_hwnd);

@@ -1144,21 +1144,35 @@ internal sealed unsafe class D2DRenderer : IDisposable
         FillRoundedRect(cx - bw * 0.5f, bodyY, bw, bh, MathF.Max(1.6f, Theme.ScaleF(2f, dpi)), rgb);
     }
 
-    public void DrawEqBars(float x, float y, float h, uint rgb, long nowTick, bool animate, uint dpi)
+    public void DrawEqBars(float x, float y, float h, uint rgb, long nowTick, bool animate, uint dpi, float phaseOffset = 0f)
     {
-        float barW = MathF.Max(2f, Theme.ScaleF(2.5f, dpi));
-        float gap = MathF.Max(2f, Theme.ScaleF(2.5f, dpi));
-        float minH = MathF.Max(3f, h * 0.25f);
-        float t = nowTick / 180f;
+        float barW = MathF.Max(2f, Theme.ScaleF(2.3f, dpi));
+        float gap = MathF.Max(2f, Theme.ScaleF(2.4f, dpi));
+        float minH = MathF.Max(3f, h * 0.24f);
+        float t = nowTick / 190f + phaseOffset;
 
         for (int i = 0; i < 4; i++)
         {
-            float ratio = animate
-                ? 0.32f + 0.68f * (0.5f + 0.5f * MathF.Sin(t + i * 1.45f))
-                : 0.35f + (i % 2 == 0 ? 0.45f : 0.2f);
+            float wave;
+            if (animate)
+            {
+                wave = i switch
+                {
+                    0 => 0.5f + 0.30f * MathF.Sin(t * 1.15f) + 0.20f * MathF.Sin(t * 2.10f + 1.1f),
+                    1 => 0.5f + 0.32f * MathF.Sin(t * 1.45f + 1.7f) + 0.18f * MathF.Sin(t * 2.55f + 0.4f),
+                    2 => 0.5f + 0.30f * MathF.Sin(t * 1.05f + 3.1f) + 0.20f * MathF.Sin(t * 2.30f + 2.2f),
+                    _ => 0.5f + 0.32f * MathF.Sin(t * 1.35f + 4.4f) + 0.18f * MathF.Sin(t * 1.95f + 3.6f)
+                };
+            }
+            else
+            {
+                wave = i switch { 0 => 0.36f, 1 => 0.92f, 2 => 0.62f, _ => 0.32f };
+            }
+
+            float ratio = 0.24f + 0.76f * Math.Clamp(wave, 0f, 1f);
             float bh = MathF.Max(minH, h * ratio);
             float bx = x + i * (barW + gap);
-            float by = y + (h - bh);
+            float by = y + (h - bh) * 0.5f;
             FillRoundedRect(bx, by, barW, bh, barW * 0.5f, rgb);
         }
     }

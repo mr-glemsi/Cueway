@@ -20,7 +20,7 @@ internal sealed record WhatsNewRelease(
 
 internal static class WhatsNewCatalog
 {
-    public const string CatalogVersion = "1.7.4";
+    public const string CatalogVersion = "1.7.5";
     private const int MaxDisplayItems = 8;
 
     public static WhatsNewRelease? ParseFromGitHubMarkdown(string version, string markdownBody, string? htmlUrl = null)
@@ -76,37 +76,37 @@ internal static class WhatsNewCatalog
             ver,
             [
                 new WhatsNewItem(
-                    WhatsNewCategory.Fixed,
+                    WhatsNewCategory.Added,
                     Strings.Tr(
-                        "Microsoft Store uygulama içi güncellemelerinin bazen eski sürümü yeniden açıp ikinci kez kurulum istemesi düzeltildi.",
-                        "Fixed Microsoft Store in-app updates occasionally reopening the previous version and requiring a second install attempt.",
-                        "修复了 Microsoft Store 应用内更新偶尔重新打开旧版本并需要再次安装的问题。",
-                        "Se corrigió un problema por el que las actualizaciones integradas de Microsoft Store a veces volvían a abrir la versión anterior y requerían un segundo intento de instalación.",
-                        "Исправлена ошибка, из-за которой встроенные обновления Microsoft Store иногда снова открывали предыдущую версию и требовали повторной установки.",
-                        "Behoben: In-App-Updates aus dem Microsoft Store öffneten gelegentlich wieder die vorherige Version und erforderten einen zweiten Installationsversuch.",
-                        "Correction d'un problème où les mises à jour intégrées du Microsoft Store rouvraient parfois la version précédente et nécessitaient une seconde installation.",
-                        "Microsoft Store 版のアプリ内アップデートで、まれに以前のバージョンが再び開き再インストールが必要になる問題を修正しました。",
-                        "Microsoft Store 인앱 업데이트 시 간헐적으로 이전 버전이 다시 열려 재설치가 필요하던 문제를 수정했습니다.",
-                        "Corrigido um problema em que as atualizações no aplicativo pela Microsoft Store às vezes reabriam a versão anterior e exigiam uma segunda tentativa de instalação.",
-                        "Risolto un problema per cui gli aggiornamenti in-app di Microsoft Store a volte riaprivano la versione precedente richiedendo un secondo tentativo di installazione.",
-                        "Naprawiono błąd, przez który aktualizacje w aplikacji z Microsoft Store czasami ponownie otwierały poprzednią wersję i wymagały drugiej próby instalacji.",
-                        "Korjattiin ongelma, jossa Microsoft Storen sovelluksen sisäiset päivitykset avasivat joskus edellisen version uudelleen ja vaativat toisen asennusyrityksen.")),
+                        "Sistem tepsisi açılır penceresindeki oynayan kartlara canlı hareketli ses dalgası göstergesi eklendi.",
+                        "Added animated live audio wave indicators to playing cards in the system tray flyout.",
+                        "在系统托盘弹出窗口中正在播放的卡片上新增了动态音频波形指示器。",
+                        "Se agregaron indicadores animados de onda de audio en vivo a las tarjetas en reproducción del panel de la bandeja del sistema.",
+                        "На карточки воспроизводимых медиа в окне системного трея добавлены анимированные индикаторы звуковой волны.",
+                        "Animierte Live-Audiowellen-Indikatoren wurden zu aktiven Karten im System-Tray-Flyout hinzugefügt.",
+                        "Ajout d'indicateurs d'onde audio animés en direct sur les cartes en cours de lecture dans le menu de la barre d'état système.",
+                        "システムトレイのフライアウト内で再生中のカードに、アニメーションする音声波形インジケーターを追加しました。",
+                        "시스템 트레이 플라이아웃에서 재생 중인 카드에 움직이는 실시간 오디오 파형 표시기를 추가했습니다.",
+                        "Adicionados indicadores animados de onda de áudio ao vivo aos cartões em reprodução no painel da bandeja do sistema.",
+                        "Aggiunti indicatori animati dell'onda audio in tempo reale alle schede in riproduzione nel pannello della barra delle applicazioni.",
+                        "Dodano animowane wskaźniki fali dźwiękowej na żywo do odtwarzanych kart w wysuwanym panelu zasobnika systemowego.",
+                        "Lisättiin animoidut live-ääniaaltoindikaattorit toistossa oleviin kortteihin ilmoitusalueen ponnahdusikkunassa.")),
                 new WhatsNewItem(
                     WhatsNewCategory.Improved,
                     Strings.Tr(
-                        "Güncellemeler hazırlanırken ve kurulurken yumuşak yükleme animasyonuyla uygulama içi güncelleme geri bildirimi iyileştirildi.",
-                        "Improved in-app update progress feedback with a smooth loading animation while updates prepare and install.",
-                        "优化了应用内更新进度提示，在准备和安装更新时显示流畅的加载动画。",
-                        "Se mejoró el indicador de progreso de actualizaciones en la aplicación con una animación fluida mientras se preparan e instalan.",
-                        "Улучшено отображение хода обновления в приложении с плавной анимацией загрузки во время подготовки и установки.",
-                        "Die Fortschrittsanzeige für In-App-Updates wurde mit einer flüssigen Ladeanimation während der Vorbereitung und Installation verbessert.",
-                        "Amélioration du retour de progression des mises à jour intégrées avec une animation fluide pendant la préparation et l'installation.",
-                        "アップデートの準備中およびインストール中に滑らかな読み込みアニメーションを表示するようアプリ内の進捗表示を改善しました。",
-                        "업데이트 준비 및 설치 중 부드러운 로딩 애니메이션을 표시하도록 인앱 업데이트 진행 표시를 개선했습니다.",
-                        "Melhorado o indicador de progresso das atualizações no aplicativo com uma animação suave durante a preparação e a instalação.",
-                        "Migliorato il feedback di avanzamento degli aggiornamenti in-app con un'animazione fluida durante la preparazione e l'installazione.",
-                        "Ulepszono wyświetlanie postępu aktualizacji w aplikacji dzięki płynnej animacji ładowania podczas przygotowywania i instalacji.",
-                        "Parannettiin sovelluksen sisäisen päivityksen edistymisen näyttöä sulavalla latausanimaatiolla valmistelun ja asennuksen aikana."))
+                        "Ana oynatıcı kartlarındaki canlı ses dalgası göstergesi medya oynarken hareket edecek ve pencere gizlendiğinde ya da boşta güç tasarrufu için otomatik duracak şekilde güncellendi.",
+                        "Animated the live audio wave indicators on the main player cards while media is playing, pausing automatically when hidden or idle to save power.",
+                        "优化了主播放器卡片上的音频波形指示器，在播放媒体时动态显示，并在窗口隐藏或空闲时自动停止以节省资源。",
+                        "Se animaron los indicadores de onda de audio en las tarjetas principales del reproductor durante la reproducción, deteniéndose automáticamente al ocultarse o quedar inactivos para ahorrar energía.",
+                        "Индикаторы звуковой волны на главных карточках плеера теперь анимируются во время воспроизведения и автоматически останавливаются при скрытии или простое для экономии ресурсов.",
+                        "Die Live-Audiowellen-Indikatoren auf den Haupt-Player-Karten sind nun während der Wiedergabe animiert und pausieren im ausgeblendeten oder inaktiven Zustand automatisch zum Stromsparen.",
+                        "Animation des indicateurs d'onde audio sur les cartes principales pendant la lecture, avec mise en pause automatique lorsque la fenêtre est masquée ou inactive pour économiser l'énergie.",
+                        "メインプレーヤーカードの音声波形インジケーターを再生中にアニメーション表示するよう更新し、非表示時や待機時は省電力のため自動停止するようにしました。",
+                        "미디어 재생 중 메인 플레이어 카드의 오디오 파형 표시기가 부드럽게 움직이도록 개선했으며, 창이 숨겨지거나 유휴 상태일 때는 절전을 위해 자동으로 멈춥니다.",
+                        "Os indicadores de onda de áudio nos cartões principais agora são animados durante a reprodução, pausando automaticamente quando ocultos ou ociosos para economizar energia.",
+                        "Gli indicatori dell'onda audio sulle schede principali del lettore sono ora animati durante la riproduzione e si interrompono automaticamente quando la finestra è nascosta o inattiva per risparmiare energia.",
+                        "Wskaźniki fali dźwiękowej na głównych kartach odtwarzacza są teraz animowane podczas odtwarzania i automatycznie zatrzymują się po ukryciu okna lub w bezczynności, aby oszczędzać energię.",
+                        "Pääsoitinkorttien ääniaaltoindikaattorit animoituvat nyt median toistuessa ja pysähtyvät automaattisesti piilotettuna tai joutokäynnillä virran säästämiseksi."))
             ],
             $"https://github.com/mr-glemsi/Cueway/releases/tag/v{ver}",
             IsFromGitHub: false);

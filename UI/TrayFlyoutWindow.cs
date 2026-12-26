@@ -21,10 +21,12 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
     private const nuint TIMER_UI_ANIM = 9002;
     private const nuint TIMER_IDLE_RELEASE = 9003;
     private const nuint TIMER_CARD_DRAG_HOLD = 9004;
+    private const nuint TIMER_EQ_ANIM = 9005;
     private const uint IDLE_RELEASE_MS = 15_000;
     private const uint CARD_DRAG_HOLD_MS = 170;
     private const int CARD_DRAG_THRESHOLD_PX = 6;
     private const uint UI_ANIM_FALLBACK_MS = 8;
+    private const uint EQ_ANIM_INTERVAL_MS = 33;
 
     private const int FlyoutWidthPx = 392;
     private const int HeaderHeightPx = 52;
@@ -142,6 +144,8 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
     private bool _anySpringAnimating;
     private int _vsyncPending;
     private bool _uiAnimTimerActive;
+    private bool _eqAnimTimerActive;
+    private bool _renderedAnimatedEq;
     private static readonly WaitCallback VSyncWaitCallback = static state =>
     {
         var self = (TrayFlyoutWindow)state!;
@@ -365,6 +369,8 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
         }
 
         StopUiAnimTimer();
+        StopEqAnimTimer();
+        _renderedAnimatedEq = false;
         _anySpringAnimating = false;
         _openAnimStartMs = 0;
         _drawerAnimStartMs = 0;
@@ -848,6 +854,34 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
         }
     }
 
+    private void StartEqAnimTimer()
+    {
+        if (_hwnd != 0 && Win32.IsWindowVisible(_hwnd) && !_eqAnimTimerActive)
+        {
+            Win32.SetTimer(_hwnd, TIMER_EQ_ANIM, EQ_ANIM_INTERVAL_MS, 0);
+            _eqAnimTimerActive = true;
+        }
+    }
+
+    private void StopEqAnimTimer()
+    {
+        if (_eqAnimTimerActive && _hwnd != 0)
+        {
+            Win32.KillTimer(_hwnd, TIMER_EQ_ANIM);
+            _eqAnimTimerActive = false;
+        }
+    }
+
+    private void HandleEqAnimTimer()
+    {
+        if (!Win32.IsWindowVisible(_hwnd) || _settings.ReducedAnimations || !_renderedAnimatedEq)
+        {
+            StopEqAnimTimer();
+            return;
+        }
+        RequestRepaint();
+    }
+
     private void ScheduleNextVSyncFrame()
     {
         nint hwnd = _hwnd;
@@ -863,6 +897,8 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
         if (!Win32.IsWindowVisible(_hwnd) || !HasActiveUiAnimation(NowMs()))
         {
             StopUiAnimTimer();
+            if (Win32.IsWindowVisible(_hwnd) && _renderedAnimatedEq && !_settings.ReducedAnimations)
+                StartEqAnimTimer();
             return;
         }
         RequestRepaint();
@@ -889,7 +925,8 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
                     {
                         inst.StartUiAnimTimer();
                     }
-                    else if (Win32.IsWindowVisible(hwnd) && inst.HasActiveUiAnimation(NowMs()))
+                    else if (Win32.IsWindowVisible(hwnd) &&
+                             (inst.HasActiveUiAnimation(NowMs()) || (inst._renderedAnimatedEq && !inst._settings.ReducedAnimations)))
                     {
                         Win32.InvalidateRect(hwnd, null, false);
                     }
@@ -899,6 +936,11 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
                     if (wParam == TIMER_UI_ANIM)
                     {
                         inst.HandleUiAnimTimer();
+                        return 0;
+                    }
+                    if (wParam == TIMER_EQ_ANIM)
+                    {
+                        inst.HandleEqAnimTimer();
                         return 0;
                     }
                     if (wParam == TIMER_CARD_DRAG_HOLD)
@@ -1285,6 +1327,7 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
 
         int w = Math.Max(1, _clientW);
         int h = Math.Max(1, _clientH);
+        _renderedAnimatedEq = false;
 
         try
         {
@@ -1366,11 +1409,19 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
         if (Win32.IsWindowVisible(hwnd) && HasActiveUiAnimation(afterMs))
         {
             StopUiAnimTimer();
+            StopEqAnimTimer();
             ScheduleNextVSyncFrame();
+        }
+        else if (Win32.IsWindowVisible(hwnd) && _renderedAnimatedEq && !_settings.ReducedAnimations)
+        {
+            StopUiAnimTimer();
+            _lastFrameMs = 0;
+            StartEqAnimTimer();
         }
         else
         {
             StopUiAnimTimer();
+            StopEqAnimTimer();
             _lastFrameMs = 0;
         }
     }
@@ -1883,6 +1934,21 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
 
         int textX = icoX + icoBox + S(10);
         int textRight = prevX - S(8);
+        if (s.IsEffectivelyPlaying)
+        {
+            int eqW = S(17);
+            int eqH = S(16);
+            int eqX = prevX - S(8) - eqW;
+            if (eqX - textX >= S(64))
+            {
+                bool animEq = !_settings.ReducedAnimations;
+                float phaseOffset = (unchecked((uint)StringComparer.Ordinal.GetHashCode(s.SessionId)) % 7) * 1.15f;
+                _d2d.DrawEqBars(eqX, btnY + (btnSz - eqH) * 0.5f, eqH, Theme.Green, Environment.TickCount64, animEq, _dpi, phaseOffset);
+                if (animEq && y + cardH > headerH && y < bodyBottom)
+                    _renderedAnimatedEq = true;
+                textRight = eqX - S(8);
+            }
+        }
         bool isWeb = s.IsBrowser || BrowserSiteScanner.ExtractBrowserKeyFromAppKey(s.AppKey) != null;
         int globeSz = isWeb ? S(11) : 0;
         int globeGap = isWeb ? S(4) : 0;
@@ -2630,6 +2696,7 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
         {
             Win32.KillTimer(_hwnd, TIMER_CARD_DRAG_HOLD);
             StopUiAnimTimer();
+            StopEqAnimTimer();
             Win32.KillTimer(_hwnd, TIMER_IDLE_RELEASE);
             Win32.DestroyWindow(_hwnd);
             _hwnd = 0;
