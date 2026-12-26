@@ -14,7 +14,7 @@ Choose which Windows app or browser tab responds when you press Play/Pause.
 
 </div>
 
-https://github.com/user-attachments/assets/c89d8924-81ad-4e1f-95d2-0cb9b815d61e
+https://github.com/user-attachments/assets/82b9cf9a-db04-4689-9718-57adb7230ba1
 
 ## Get started
 
