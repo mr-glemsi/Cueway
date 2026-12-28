@@ -20,8 +20,9 @@ internal sealed record WhatsNewRelease(
 
 internal static class WhatsNewCatalog
 {
-    public const string CatalogVersion = "1.7.6";
+    public const string CatalogVersion = "1.7.7";
     private const int MaxDisplayItems = 8;
+    private static (AppLanguage Lang, string Version, WhatsNewRelease Release)? _exactCache;
 
     public static WhatsNewRelease? ParseFromGitHubMarkdown(string version, string markdownBody, string? htmlUrl = null)
     {
@@ -72,28 +73,67 @@ internal static class WhatsNewCatalog
         if (!string.Equals(ver, CatalogVersion, StringComparison.OrdinalIgnoreCase))
             return null;
 
-        return new WhatsNewRelease(
+        var lang = Strings.Current;
+        if (_exactCache is { } cached && cached.Lang == lang &&
+            string.Equals(cached.Version, ver, StringComparison.Ordinal))
+            return cached.Release;
+
+        var release = new WhatsNewRelease(
             ver,
             [
                 new WhatsNewItem(
-                    WhatsNewCategory.Added,
+                    WhatsNewCategory.Improved,
                     Strings.Tr(
-                        "Cueway’i beş kısa videoyla keşfet. İlk açılışta turu başlatabilir veya daha sonra Ayarlar’dan izleyebilirsin.",
-                        "Explore Cueway in five short videos. Start the tour when you first open the app or watch it later in Settings.",
-                        "通过五个短视频了解 Cueway。首次打开应用时即可开始，也可以稍后在设置中观看。",
-                        "Descubre Cueway en cinco vídeos cortos. Inicia el recorrido al abrir la aplicación por primera vez o míralo más tarde en Ajustes.",
-                        "Познакомьтесь с Cueway в пяти коротких видео. Начните при первом запуске или посмотрите позже в настройках.",
-                        "Entdecke Cueway in fünf kurzen Videos. Starte die Tour beim ersten Öffnen oder sieh sie dir später in den Einstellungen an.",
-                        "Découvrez Cueway en cinq courtes vidéos. Lancez la visite à la première ouverture ou retrouvez-la plus tard dans les paramètres.",
-                        "5 本の短い動画で Cueway の使い方を紹介します。初回起動時にツアーを開始するか、後で設定から視聴できます。",
-                        "짧은 영상 다섯 개로 Cueway를 알아보세요. 처음 실행할 때 시작하거나 나중에 설정에서 볼 수 있습니다.",
-                        "Conheça o Cueway em cinco vídeos curtos. Inicie o tour ao abrir o aplicativo pela primeira vez ou assista depois nas configurações.",
-                        "Scopri Cueway in cinque brevi video. Avvia il tour al primo avvio o guardalo più tardi nelle impostazioni.",
-                        "Poznaj Cueway w pięciu krótkich filmach. Rozpocznij przy pierwszym uruchomieniu lub obejrzyj je później w ustawieniach.",
-                        "Tutustu Cuewayhin viidellä lyhyellä videolla. Aloita esittely ensimmäisellä käynnistyskerralla tai katso se myöhemmin asetuksista."))
+                        "Uygulama ve tarayıcı eklentisinde arka plan işlemci, bellek ve disk kullanımı azaltıldı.",
+                        "Reduced background CPU, memory, and disk usage across the app and browser companion extension.",
+                        "降低了应用和浏览器扩展在后台的 CPU、内存和磁盘占用。",
+                        "Se redujo el uso de CPU, memoria y disco en segundo plano en la aplicación y la extensión del navegador.",
+                        "Снижено фоновое потребление процессора, памяти и диска в приложении и расширении браузера.",
+                        "CPU-, Speicher- und Festplattennutzung im Hintergrund wurden in der App und der Browser-Erweiterung reduziert.",
+                        "Réduction de l’utilisation du processeur, de la mémoire et du disque en arrière-plan dans l’application et l’extension de navigateur.",
+                        "アプリとブラウザ拡張機能のバックグラウンドにおける CPU・メモリ・ディスク使用量を削減しました。",
+                        "앱과 브라우저 확장 프로그램의 백그라운드 CPU, 메모리 및 디스크 사용량을 줄였습니다.",
+                        "Redução do uso de CPU, memória e disco em segundo plano no aplicativo e na extensão do navegador.",
+                        "Ridotto l’utilizzo di CPU, memoria e disco in background nell’app e nell’estensione del browser.",
+                        "Zmniejszono zużycie procesora, pamięci i dysku w tle w aplikacji oraz rozszerzeniu przeglądarki.",
+                        "Vähennettiin sovelluksen ja selainlaajennuksen taustan suoritin-, muisti- ja levykäyttöä.")),
+                new WhatsNewItem(
+                    WhatsNewCategory.Improved,
+                    Strings.Tr(
+                        "Medya tuşları, ses ayarları ve pencere animasyonları daha hızlı ve akıcı tepki verecek şekilde iyileştirildi.",
+                        "Made media key handling, volume adjustments, and window animations more responsive.",
+                        "提升了媒体键响应、音量调节和窗口动画的流畅度。",
+                        "Se mejoró la respuesta de las teclas multimedia, los ajustes de volumen y las animaciones de ventana.",
+                        "Повышена отзывчивость медиа-клавиш, регулировки громкости и анимаций окон.",
+                        "Medientasten, Lautstärkeanpassungen und Fensteranimationen reagieren jetzt noch schneller.",
+                        "Amélioration de la réactivité des touches multimédias, des réglages de volume et des animations de fenêtre.",
+                        "メディアキー操作、音量調整、ウィンドウアニメーションの応答性を向上させました。",
+                        "미디어 키 처리, 볼륨 조절 및 창 애니메이션의 반응성을 개선했습니다.",
+                        "Melhoria na resposta das teclas de mídia, ajustes de volume e animações de janela.",
+                        "Migliorata la reattività dei tasti multimediali, della regolazione del volume e delle animazioni delle finestre.",
+                        "Poprawiono responsywność klawiszy multimedialnych, regulacji głośności i animacji okien.",
+                        "Parannettiin medianäppäinten, äänenvoimakkuuden säädön ja ikkuna-animaatioiden vasteaikaa.")),
+                new WhatsNewItem(
+                    WhatsNewCategory.Improved,
+                    Strings.Tr(
+                        "Başlangıç video turunda bellek kullanımı düşürüldü ve oynatma tepkiselliği iyileştirildi.",
+                        "Lowered memory usage and improved playback responsiveness in the getting started video tour.",
+                        "降低了新手引导视频播放时的内存占用并提升了播放流畅度。",
+                        "Se redujo el uso de memoria y se mejoró la fluidez de reproducción en el recorrido en vídeo.",
+                        "Снижено потребление памяти и улучшена плавность воспроизведения в ознакомительном видеотуре.",
+                        "Speicherverbrauch reduziert und Wiedergabereaktion in der Einführungstour verbessert.",
+                        "Réduction de l’utilisation de la mémoire et amélioration de la réactivité de lecture dans la visite vidéo.",
+                        "はじめに動画ツアーのメモリ使用量を削減し、再生の応答性を改善しました。",
+                        "시작하기 영상 투어의 메모리 사용량을 줄이고 재생 반응성을 개선했습니다.",
+                        "Menor uso de memória e melhor resposta de reprodução no tour em vídeo de introdução.",
+                        "Ridotto l’utilizzo di memoria e migliorata la reattività di riproduzione nel tour video introduttivo.",
+                        "Zmniejszono zużycie pamięci i poprawiono płynność odtwarzania w przewodniku wideo.",
+                        "Pienennettiin muistin käyttöä ja parannettiin toiston vasteaikaa esittelyvideokierroksessa."))
             ],
             $"https://github.com/mr-glemsi/Cueway/releases/tag/v{ver}",
             IsFromGitHub: false);
+        _exactCache = (lang, ver, release);
+        return release;
     }
 
     public static WhatsNewRelease GetFallbackForVersion(string version)

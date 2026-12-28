@@ -10,20 +10,109 @@ internal sealed unsafe class KeyboardHookService : IDisposable
 {
     private sealed record AppHotkeyEntry(HotkeyBinding Binding, string AppKey);
 
-    private sealed record HotkeySnapshot(
-        HotkeyBinding ToggleWindow,
-        HotkeyBinding ManualLock,
-        HotkeyBinding PlayPause,
-        HotkeyBinding NextTrack,
-        HotkeyBinding PreviousTrack,
-        HotkeyBinding PromotePlaying,
-        HotkeyBinding SeekForward,
-        HotkeyBinding SeekBackward,
-        HotkeyBinding VolumeUp,
-        HotkeyBinding VolumeDown,
-        HotkeyBinding VolumeMute,
-        HotkeyBinding CycleAudioDevice,
-        AppHotkeyEntry[] AppHotkeys);
+    private sealed class HotkeySnapshot
+    {
+        public readonly HotkeyBinding ToggleWindow;
+        public readonly HotkeyBinding ManualLock;
+        public readonly HotkeyBinding PlayPause;
+        public readonly HotkeyBinding NextTrack;
+        public readonly HotkeyBinding PreviousTrack;
+        public readonly HotkeyBinding PromotePlaying;
+        public readonly HotkeyBinding SeekForward;
+        public readonly HotkeyBinding SeekBackward;
+        public readonly HotkeyBinding VolumeUp;
+        public readonly HotkeyBinding VolumeDown;
+        public readonly HotkeyBinding VolumeMute;
+        public readonly HotkeyBinding CycleAudioDevice;
+        public readonly AppHotkeyEntry[] AppHotkeys;
+        public readonly bool HasAnyHotkeys;
+        private readonly ulong _vkMask0, _vkMask1, _vkMask2, _vkMask3;
+        private readonly ulong _injMask0, _injMask1, _injMask2, _injMask3;
+
+        public HotkeySnapshot(
+            HotkeyBinding toggleWindow,
+            HotkeyBinding manualLock,
+            HotkeyBinding playPause,
+            HotkeyBinding nextTrack,
+            HotkeyBinding previousTrack,
+            HotkeyBinding promotePlaying,
+            HotkeyBinding seekForward,
+            HotkeyBinding seekBackward,
+            HotkeyBinding volumeUp,
+            HotkeyBinding volumeDown,
+            HotkeyBinding volumeMute,
+            HotkeyBinding cycleAudioDevice,
+            AppHotkeyEntry[] appHotkeys)
+        {
+            ToggleWindow = toggleWindow;
+            ManualLock = manualLock;
+            PlayPause = playPause;
+            NextTrack = nextTrack;
+            PreviousTrack = previousTrack;
+            PromotePlaying = promotePlaying;
+            SeekForward = seekForward;
+            SeekBackward = seekBackward;
+            VolumeUp = volumeUp;
+            VolumeDown = volumeDown;
+            VolumeMute = volumeMute;
+            CycleAudioDevice = cycleAudioDevice;
+            AppHotkeys = appHotkeys;
+
+            bool any = false;
+            AddVk(toggleWindow, ref _vkMask0, ref _vkMask1, ref _vkMask2, ref _vkMask3, ref any);
+            AddVk(manualLock, ref _vkMask0, ref _vkMask1, ref _vkMask2, ref _vkMask3, ref any);
+            AddVk(playPause, ref _vkMask0, ref _vkMask1, ref _vkMask2, ref _vkMask3, ref any);
+            AddVk(nextTrack, ref _vkMask0, ref _vkMask1, ref _vkMask2, ref _vkMask3, ref any);
+            AddVk(previousTrack, ref _vkMask0, ref _vkMask1, ref _vkMask2, ref _vkMask3, ref any);
+            AddVk(promotePlaying, ref _vkMask0, ref _vkMask1, ref _vkMask2, ref _vkMask3, ref any);
+            AddVk(seekForward, ref _vkMask0, ref _vkMask1, ref _vkMask2, ref _vkMask3, ref any);
+            AddVk(seekBackward, ref _vkMask0, ref _vkMask1, ref _vkMask2, ref _vkMask3, ref any);
+            AddVk(volumeUp, ref _vkMask0, ref _vkMask1, ref _vkMask2, ref _vkMask3, ref any);
+            AddVk(volumeDown, ref _vkMask0, ref _vkMask1, ref _vkMask2, ref _vkMask3, ref any);
+            AddVk(volumeMute, ref _vkMask0, ref _vkMask1, ref _vkMask2, ref _vkMask3, ref any);
+            AddVk(cycleAudioDevice, ref _vkMask0, ref _vkMask1, ref _vkMask2, ref _vkMask3, ref any);
+            for (int i = 0; i < appHotkeys.Length; i++)
+                AddVk(appHotkeys[i].Binding, ref _vkMask0, ref _vkMask1, ref _vkMask2, ref _vkMask3, ref any);
+
+            bool dummy = false;
+            AddVk(playPause, ref _injMask0, ref _injMask1, ref _injMask2, ref _injMask3, ref dummy);
+            AddVk(nextTrack, ref _injMask0, ref _injMask1, ref _injMask2, ref _injMask3, ref dummy);
+            AddVk(previousTrack, ref _injMask0, ref _injMask1, ref _injMask2, ref _injMask3, ref dummy);
+            AddVk(promotePlaying, ref _injMask0, ref _injMask1, ref _injMask2, ref _injMask3, ref dummy);
+            HasAnyHotkeys = any;
+        }
+
+        private static void AddVk(HotkeyBinding b, ref ulong m0, ref ulong m1, ref ulong m2, ref ulong m3, ref bool any)
+        {
+            if (b.IsEmpty) return;
+            any = true;
+            uint vk = b.VkCode;
+            if (vk < 64) m0 |= 1UL << (int)vk;
+            else if (vk < 128) m1 |= 1UL << (int)(vk - 64);
+            else if (vk < 192) m2 |= 1UL << (int)(vk - 128);
+            else if (vk < 256) m3 |= 1UL << (int)(vk - 192);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool IsVkBound(uint vk) => vk switch
+        {
+            < 64 => (_vkMask0 & (1UL << (int)vk)) != 0,
+            < 128 => (_vkMask1 & (1UL << (int)(vk - 64))) != 0,
+            < 192 => (_vkMask2 & (1UL << (int)(vk - 128))) != 0,
+            < 256 => (_vkMask3 & (1UL << (int)(vk - 192))) != 0,
+            _ => true
+        };
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool IsInjectedVkAllowed(uint vk) => vk switch
+        {
+            < 64 => (_injMask0 & (1UL << (int)vk)) != 0,
+            < 128 => (_injMask1 & (1UL << (int)(vk - 64))) != 0,
+            < 192 => (_injMask2 & (1UL << (int)(vk - 128))) != 0,
+            < 256 => (_injMask3 & (1UL << (int)(vk - 192))) != 0,
+            _ => false
+        };
+    }
 
     private const nuint TIMER_WATCHDOG = 9001;
     private const nuint TIMER_LONG_PRESS = 9002;
@@ -253,19 +342,19 @@ internal sealed unsafe class KeyboardHookService : IDisposable
             {
                 var kb = *(Win32.KBDLLHOOKSTRUCT*)lParam;
                 bool isInjected = (kb.flags & Win32.LLKHF_INJECTED) != 0;
-                bool isMediaKey = kb.vkCode is Win32.VK_MEDIA_PLAY_PAUSE
-                    or Win32.VK_MEDIA_NEXT_TRACK
-                    or Win32.VK_MEDIA_PREV_TRACK
-                    or Win32.VK_MEDIA_STOP;
+                bool allowed = !isInjected;
+                if (!allowed)
+                {
+                    bool isMediaKey = kb.vkCode is Win32.VK_MEDIA_PLAY_PAUSE
+                        or Win32.VK_MEDIA_NEXT_TRACK
+                        or Win32.VK_MEDIA_PREV_TRACK
+                        or Win32.VK_MEDIA_STOP;
+                    allowed = isMediaKey ||
+                              inst.IsCapturingHotkey ||
+                              inst._hotkeys.IsInjectedVkAllowed(kb.vkCode);
+                }
 
-                bool allowInjected = isMediaKey ||
-                                     inst.IsCapturingHotkey ||
-                                     (!inst._hotkeys.PlayPause.IsEmpty && inst._hotkeys.PlayPause.VkCode == kb.vkCode) ||
-                                     (!inst._hotkeys.NextTrack.IsEmpty && inst._hotkeys.NextTrack.VkCode == kb.vkCode) ||
-                                     (!inst._hotkeys.PreviousTrack.IsEmpty && inst._hotkeys.PreviousTrack.VkCode == kb.vkCode) ||
-                                     (!inst._hotkeys.PromotePlaying.IsEmpty && inst._hotkeys.PromotePlaying.VkCode == kb.vkCode);
-
-                if (!isInjected || allowInjected)
+                if (allowed)
                 {
                     bool isDown = wParam == Win32.WM_KEYDOWN || wParam == Win32.WM_SYSKEYDOWN;
                     bool isUp = wParam == Win32.WM_KEYUP || wParam == Win32.WM_SYSKEYUP;
@@ -281,7 +370,7 @@ internal sealed unsafe class KeyboardHookService : IDisposable
 
     private bool ProcessKey(uint vkCode, bool isDown, bool isUp, bool isInjected)
     {
-        if (isUp && _swallowedCaptureVks.Remove(vkCode))
+        if (isUp && _swallowedCaptureVks.Count > 0 && _swallowedCaptureVks.Remove(vkCode))
             return true;
 
         if (_onCaptureResult != null && !HotkeyHelper.IsMediaVk(vkCode))
@@ -329,12 +418,15 @@ internal sealed unsafe class KeyboardHookService : IDisposable
 
         if (!HotkeyHelper.IsMediaVk(vkCode))
         {
-            if (isUp && _heldCustomVks.Remove(vkCode))
+            if (isUp && _heldCustomVks.Count > 0 && _heldCustomVks.Remove(vkCode))
                 return true;
 
             if (isDown)
             {
                 var snap = _hotkeys;
+                if (!snap.HasAnyHotkeys || !snap.IsVkBound(vkCode))
+                    return false;
+
                 HotkeyModifiers mods = GetCurrentModifiers();
                 long nowTick = Environment.TickCount64;
 
@@ -501,7 +593,17 @@ internal sealed unsafe class KeyboardHookService : IDisposable
                     _stopHeld = true;
                     _lastStopDownTick = now;
                     var snap = _engine.GetSnapshot();
-                    if (snap.Sessions.Any(s => s.IsPlaying || s.IsEffectivelyPlaying))
+                    bool anyPlaying = false;
+                    var list = snap.Sessions;
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        if (list[i].IsPlaying || list[i].IsEffectivelyPlaying)
+                        {
+                            anyPlaying = true;
+                            break;
+                        }
+                    }
+                    if (anyPlaying)
                     {
                         _ = Task.Run(() => _engine.DispatchMediaActionAsync(MediaActionKind.PlayPause, secondary: false));
                     }

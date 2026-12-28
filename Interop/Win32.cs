@@ -1169,6 +1169,17 @@ internal static unsafe partial class Win32
         }
     }
 
+    private static bool ContainsPid(IReadOnlyCollection<int> pids, HashSet<uint>? pidSet, uint candidate)
+    {
+        if (candidate == 0) return false;
+        if (pidSet != null) return pidSet.Contains(candidate);
+        foreach (int p in pids)
+        {
+            if (p > 0 && (uint)p == candidate) return true;
+        }
+        return false;
+    }
+
     public static nint FindMainWindowInSnapshot(
         IReadOnlyList<VisibleWindowInfo> windows,
         IReadOnlyCollection<int> pids,
@@ -1179,13 +1190,27 @@ internal static unsafe partial class Win32
         if (pids.Count == 0 || windows.Count == 0)
             return 0;
 
-        var pidSet = new HashSet<uint>();
-        foreach (int p in pids)
+        HashSet<uint>? pidSet = null;
+        if (pids.Count > 8)
         {
-            if (p > 0) pidSet.Add((uint)p);
+            pidSet = new HashSet<uint>(pids.Count);
+            foreach (int p in pids)
+            {
+                if (p > 0) pidSet.Add((uint)p);
+            }
+            if (pidSet.Count == 0)
+                return 0;
         }
-        if (pidSet.Count == 0)
-            return 0;
+        else
+        {
+            bool anyPos = false;
+            foreach (int p in pids)
+            {
+                if (p > 0) { anyPos = true; break; }
+            }
+            if (!anyPos)
+                return 0;
+        }
 
         string? pref = string.IsNullOrWhiteSpace(preferredTitle) ? null : preferredTitle.Trim();
         nint bestHwnd = 0;
@@ -1193,8 +1218,8 @@ internal static unsafe partial class Win32
 
         foreach (var w in windows)
         {
-            bool matches = (w.Pid != 0 && pidSet.Contains(w.Pid)) ||
-                           (w.CorePid != 0 && pidSet.Contains(w.CorePid));
+            bool matches = ContainsPid(pids, pidSet, w.Pid) ||
+                           ContainsPid(pids, pidSet, w.CorePid);
             if (!matches)
                 continue;
 

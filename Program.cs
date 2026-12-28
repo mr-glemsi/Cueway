@@ -49,7 +49,7 @@ internal static unsafe class Program
         bool coInit = coHr == 0 || coHr == 1;
 
         nuint gdipToken = 0;
-        var gdipInput = new GdiPlus.GdiplusStartupInput { GdiplusVersion = 1 };
+        var gdipInput = new GdiPlus.GdiplusStartupInput { GdiplusVersion = 1, SuppressExternalCodecs = 1 };
         GdiPlus.GdiplusStartup(out gdipToken, &gdipInput, 0);
 
         try
@@ -91,12 +91,13 @@ internal static unsafe class Program
 
             bool isWindowVisible = false;
             bool hasLiveSessions = false;
+            bool hasActivePlaybackOrMic = false;
             uint currentPollMs = 0;
-            bool sleepTimerActive = false;
+            uint currentSleepTickMs = 0;
 
             void UpdatePollTimer()
             {
-                bool micWatch = stateStore.GetSettingsSnapshot().MicDuckingEnabled;
+                bool micWatch = stateStore.GetSettingsSnapshot().MicDuckingEnabled && hasActivePlaybackOrMic;
                 uint desired = isWindowVisible
                     ? POLL_INTERVAL_VISIBLE_MS
                     : (hasLiveSessions ? (micWatch ? POLL_INTERVAL_VISIBLE_MS : POLL_INTERVAL_HIDDEN_ACTIVE_MS) : POLL_INTERVAL_HIDDEN_IDLE_MS);
@@ -104,6 +105,34 @@ internal static unsafe class Program
                 {
                     currentPollMs = desired;
                     Win32.SetTimer(mainWindow.Handle, TIMER_REFRESH_POLL, desired, 0);
+                }
+            }
+
+            void UpdateSleepTickTimer()
+            {
+                if (mainWindow.Handle == 0)
+                    return;
+                var rem = engine.GetSleepTimerRemaining();
+                if (!rem.HasValue)
+                {
+                    if (currentSleepTickMs != 0)
+                    {
+                        currentSleepTickMs = 0;
+                        Win32.KillTimer(mainWindow.Handle, TIMER_SLEEP_TICK);
+                    }
+                    return;
+                }
+
+                uint desired;
+                if (isWindowVisible || flyout.IsVisible || rem.Value.TotalMilliseconds <= 15_000)
+                    desired = 1000;
+                else
+                    desired = (uint)Math.Clamp((long)(rem.Value.TotalMilliseconds - 11_000), 1000, 15_000);
+
+                if (desired != currentSleepTickMs)
+                {
+                    currentSleepTickMs = desired;
+                    Win32.SetTimer(mainWindow.Handle, TIMER_SLEEP_TICK, desired, 0);
                 }
             }
 
@@ -120,13 +149,17 @@ internal static unsafe class Program
                 isWindowVisible = visible;
                 if (visible)
                     flyout.Hide();
+                engine.SetUiVisible(visible || flyout.IsVisible);
                 UpdatePollTimer();
+                UpdateSleepTickTimer();
             };
 
             void TrimIfAllUiHidden()
             {
                 if (!Win32.IsWindowVisible(mainWindow.Handle) && !flyout.IsVisible)
                 {
+                    engine.SetUiVisible(false);
+                    UpdateSleepTickTimer();
                     GC.Collect(1, GCCollectionMode.Optimized, blocking: false);
                     Win32.TrimWorkingSet();
                 }
@@ -145,6 +178,7 @@ internal static unsafe class Program
                     if (timerId == TIMER_SLEEP_TICK)
                     {
                         engine.TickSleepTimer();
+                        UpdateSleepTickTimer();
                         return true;
                     }
                     keyboardHook.HandleTimer(timerId);
@@ -172,6 +206,8 @@ internal static unsafe class Program
             {
                 _ = sessionManager.RefreshAsync();
                 flyout.Toggle();
+                engine.SetUiVisible(isWindowVisible || flyout.IsVisible);
+                UpdateSleepTickTimer();
             };
             tray.ShowMainWindowRequested += () =>
             {
@@ -209,15 +245,7 @@ internal static unsafe class Program
             };
             engine.SleepTimerChanged += () => mainWindow.BeginInvoke(() =>
             {
-                bool active = engine.IsSleepTimerActive;
-                if (active != sleepTimerActive && mainWindow.Handle != 0)
-                {
-                    sleepTimerActive = active;
-                    if (active)
-                        Win32.SetTimer(mainWindow.Handle, TIMER_SLEEP_TICK, 1000, 0);
-                    else
-                        Win32.KillTimer(mainWindow.Handle, TIMER_SLEEP_TICK);
-                }
+                UpdateSleepTickTimer();
                 tray.Update(engine.GetSnapshot());
                 if (isWindowVisible)
                     mainWindow.RefreshVisuals(clearIcons: false);
@@ -229,13 +257,32 @@ internal static unsafe class Program
                 if (snap.Sessions.Count > 0 && (isWindowVisible || flyout.IsVisible))
                     iconRenderer.WarmupIconsAsync(snap.Sessions.Select(s => ((string?)s.AppKey, (string?)s.ExePath)));
                 bool live = snap.Sessions.Count > 0;
-                if (live != hasLiveSessions)
+                bool activePlayOrMic = engine.IsMicDuckingActive;
+                if (!activePlayOrMic)
+                {
+                    for (int i = 0; i < snap.Sessions.Count; i++)
+                    {
+                        if (!snap.Sessions[i].IsPassiveTab && snap.Sessions[i].IsEffectivelyPlaying)
+                        {
+                            activePlayOrMic = true;
+                            break;
+                        }
+                    }
+                }
+                if (live != hasLiveSessions || activePlayOrMic != hasActivePlaybackOrMic)
                 {
                     hasLiveSessions = live;
+                    hasActivePlaybackOrMic = activePlayOrMic;
                     UpdatePollTimer();
                 }
             });
             engine.OsdRequested += msg => mainWindow.BeginInvoke(() => osd.ShowMessage(msg));
+            iconRenderer.IconsUpdated += () => mainWindow.BeginInvoke(() =>
+            {
+                var snap = engine.GetSnapshot();
+                if (snap.ActiveTarget != null)
+                    tray.ForceRefresh(snap);
+            });
             sessionManager.SiteIconReceived += (siteKey, iconDataUrl) =>
             {
                 if (iconRenderer.CacheSiteIconFromDataUrl(siteKey, iconDataUrl))
@@ -266,6 +313,7 @@ internal static unsafe class Program
             bool showAtStart = forceShow || (!startMinimized &&
                 (mainWindow.GuideInvitePending || !stateStore.GetSettingsSnapshot().StartMinimized));
             isWindowVisible = showAtStart;
+            engine.SetUiVisible(showAtStart);
             UpdatePollTimer();
             _ = sessionManager.InitializeAsync();
             _ = startupService.SyncStartupRegistrationOnBootAsync();

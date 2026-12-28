@@ -100,7 +100,8 @@ internal sealed class MediaRouterEngine : IDisposable
 
     public event Action? SleepTimerChanged;
 
-    private RouterStateSnapshot _snapshot = new()
+    private volatile bool _isUiVisible;
+    private volatile RouterStateSnapshot _snapshot = new()
     {
         ActiveTarget = null,
         NowPlayingTarget = null,
@@ -129,10 +130,14 @@ internal sealed class MediaRouterEngine : IDisposable
         _audioService.DefaultOutputDeviceChanged += OnAudioOutputDeviceChanged;
     }
 
-    public RouterStateSnapshot GetSnapshot()
+    public RouterStateSnapshot GetSnapshot() => _snapshot;
+
+    public void SetUiVisible(bool visible)
     {
-        lock (_lock)
-            return _snapshot;
+        bool prev = _isUiVisible;
+        _isUiVisible = visible;
+        if (visible && !prev)
+            _ = Task.Run(() => Evaluate(forceNotify: false));
     }
 
     public void Reevaluate() => Evaluate(forceNotify: true);
@@ -148,16 +153,44 @@ internal sealed class MediaRouterEngine : IDisposable
         var settings = _stateStore.GetSettingsSnapshot();
         long curVer = _sessionManager.SessionsChangeVersion;
         if (curVer == Volatile.Read(ref _lastEvaluatedSessionsVersion) &&
-            !settings.GameFullscreenGuardEnabled &&
-            !settings.MicDuckingEnabled &&
             !HasPendingOptimisticOutputDevices())
         {
-            return;
+            if (!settings.GameFullscreenGuardEnabled && !settings.MicDuckingEnabled)
+                return;
+
+            var snap = _snapshot;
+            bool gameActive = settings.GameFullscreenGuardEnabled &&
+                              FullscreenGameDetector.IsFullscreenGameActive(settings, _stateStore);
+            bool gameChanged = gameActive != snap.GameGuardActive;
+
+            bool needMicEval = false;
+            if (settings.MicDuckingEnabled)
+            {
+                bool hasPlaying = false;
+                var list = snap.Sessions;
+                for (int i = 0; i < list.Count; i++)
+                {
+                    if (!list[i].IsPassiveTab && list[i].IsEffectivelyPlaying)
+                    {
+                        hasPlaying = true;
+                        break;
+                    }
+                }
+                if (hasPlaying || IsMicDuckingActive)
+                {
+                    bool micActive = _audioService.IsAnyMicrophoneSessionActive();
+                    needMicEval = micActive != IsMicDuckingActive || (micActive && hasPlaying);
+                }
+            }
+
+            if (!gameChanged && !needMicEval)
+                return;
         }
         Evaluate(forceNotify: false);
     }
 
-    private void OnStoreStateChanged() => Evaluate(forceNotify: true);
+    private void OnStoreStateChanged()
+        => _ = Task.Run(() => Evaluate(forceNotify: true));
 
     private void Evaluate(bool forceNotify)
     {
@@ -165,12 +198,30 @@ internal sealed class MediaRouterEngine : IDisposable
         long sessVer = _sessionManager.SessionsChangeVersion;
         var sessions = _sessionManager.GetSessionsSnapshot();
         var settings = _stateStore.GetSettingsSnapshot();
-        bool gameActive = settings.GameFullscreenGuardEnabled && FullscreenGameDetector.IsFullscreenGameActive(settings);
-        bool micActive = settings.MicDuckingEnabled && _audioService.IsAnyMicrophoneSessionActive();
+        bool gameActive = settings.GameFullscreenGuardEnabled && FullscreenGameDetector.IsFullscreenGameActive(settings, _stateStore);
+
+        bool hasMicEligiblePlaying = false;
+        if (settings.MicDuckingEnabled)
+        {
+            for (int i = 0; i < sessions.Count; i++)
+            {
+                if (!sessions[i].IsPassiveTab && sessions[i].IsEffectivelyPlaying)
+                {
+                    hasMicEligiblePlaying = true;
+                    break;
+                }
+            }
+        }
+        bool micActive = settings.MicDuckingEnabled &&
+                         (hasMicEligiblePlaying || IsMicDuckingActive) &&
+                         _audioService.IsAnyMicrophoneSessionActive();
 
         Dictionary<int, string?>? appOutMap = null;
         string? defaultOutId = null;
-        if (sessions.Count > 0 && _audioService.IsPerAppAudioRoutingSupported())
+        bool needAppOutputs = sessions.Count > 0 &&
+                              _audioService.IsPerAppAudioRoutingSupported() &&
+                              (_isUiVisible || (sessions.Count > 1 && (settings.AutoDuckingEnabled || settings.AutoPauseEnabled)));
+        if (needAppOutputs)
         {
             var knownAudioPids = _audioService.GetKnownAudioPidsSnapshot();
             var pidSet = new HashSet<int>();
@@ -1072,11 +1123,37 @@ internal sealed class MediaRouterEngine : IDisposable
         List<(string SessionId, float TargetVol, SessionSource Source, long RampVersion)> toDuck,
         List<(string SessionId, float RestoreVol, SessionSource Source, long RampVersion, int[]? FallbackPids)> toUnduck)
     {
-        foreach (var (id, targetVol, source, rampVersion) in toDuck)
+        if (toDuck.Count == 1)
+        {
+            var (id, targetVol, source, rampVersion) = toDuck[0];
             await RampSessionVolumeAsync(id, targetVol, source, rampVersion, isRestore: false, fallbackPids: null).ConfigureAwait(false);
+        }
+        else if (toDuck.Count > 1)
+        {
+            var tasks = new Task[toDuck.Count];
+            for (int i = 0; i < toDuck.Count; i++)
+            {
+                var (id, targetVol, source, rampVersion) = toDuck[i];
+                tasks[i] = RampSessionVolumeAsync(id, targetVol, source, rampVersion, isRestore: false, fallbackPids: null);
+            }
+            await Task.WhenAll(tasks).ConfigureAwait(false);
+        }
 
-        foreach (var (id, restoreVol, source, rampVersion, fallbackPids) in toUnduck)
+        if (toUnduck.Count == 1)
+        {
+            var (id, restoreVol, source, rampVersion, fallbackPids) = toUnduck[0];
             await RampSessionVolumeAsync(id, restoreVol, source, rampVersion, isRestore: true, fallbackPids).ConfigureAwait(false);
+        }
+        else if (toUnduck.Count > 1)
+        {
+            var tasks = new Task[toUnduck.Count];
+            for (int i = 0; i < toUnduck.Count; i++)
+            {
+                var (id, restoreVol, source, rampVersion, fallbackPids) = toUnduck[i];
+                tasks[i] = RampSessionVolumeAsync(id, restoreVol, source, rampVersion, isRestore: true, fallbackPids);
+            }
+            await Task.WhenAll(tasks).ConfigureAwait(false);
+        }
     }
 
     private async Task RampSessionVolumeAsync(
@@ -1140,7 +1217,7 @@ internal sealed class MediaRouterEngine : IDisposable
 
     private void PruneStaleRampVersionsLocked(List<MediaSessionInfo> sessions)
     {
-        if (_volumeRampVersion.Count <= 16)
+        if (_volumeRampVersion.Count <= 16 && _suppressNextTransition.Count <= 16 && _sessionOutputSwitchSeq.Count <= 16)
             return;
 
         var live = new HashSet<string>(sessions.Count + _autoDucked.Count + _micDucked.Count, StringComparer.Ordinal);
@@ -1149,8 +1226,22 @@ internal sealed class MediaRouterEngine : IDisposable
         foreach (string k in _micDucked.Keys) live.Add(k);
         foreach (string k in _sleepFadedSessions.Keys) live.Add(k);
 
+        PruneMapByLiveKeys(_volumeRampVersion, live);
+        PruneSetByLiveKeys(_suppressNextTransition, live);
+        PruneMapByLiveKeys(_sessionOutputSwitchSeq, live);
+    }
+
+    private static void PruneSetByLiveKeys(HashSet<string> set, HashSet<string> live)
+    {
+        if (set.Count <= 16) return;
+        set.RemoveWhere(k => !live.Contains(k));
+    }
+
+    private static void PruneMapByLiveKeys<T>(Dictionary<string, T> map, HashSet<string> live)
+    {
+        if (map.Count <= 16) return;
         List<string>? stale = null;
-        foreach (string k in _volumeRampVersion.Keys)
+        foreach (string k in map.Keys)
         {
             if (!live.Contains(k))
                 (stale ??= []).Add(k);
@@ -1158,7 +1249,7 @@ internal sealed class MediaRouterEngine : IDisposable
         if (stale != null)
         {
             foreach (string k in stale)
-                _volumeRampVersion.Remove(k);
+                map.Remove(k);
         }
     }
 
@@ -1366,13 +1457,15 @@ internal sealed class MediaRouterEngine : IDisposable
             _stateStore.RecordDiscoveredApp(discoveredTarget.AppKey, discoveredTarget.DisplayName, discoveredTarget.ExePath);
         }
 
-        Evaluate(forceNotify: true);
-
-        var snap = GetSnapshot();
-        if (snap.IsManualLock && snap.ActiveTarget != null)
-            NotifyOsd(snap.ActiveTarget.DisplayName, Strings.OsdManualLockActive, snap.ActiveTarget.ExePath, appKey: snap.ActiveTarget.AppKey);
-        else
-            NotifyOsd("Cueway", Strings.OsdAutoMode, null);
+        _ = Task.Run(() =>
+        {
+            Evaluate(forceNotify: true);
+            var snap = GetSnapshot();
+            if (snap.IsManualLock && snap.ActiveTarget != null)
+                NotifyOsd(snap.ActiveTarget.DisplayName, Strings.OsdManualLockActive, snap.ActiveTarget.ExePath, appKey: snap.ActiveTarget.AppKey);
+            else
+                NotifyOsd("Cueway", Strings.OsdAutoMode, null);
+        });
     }
 
     public void PromoteAppToTop(string appKey)

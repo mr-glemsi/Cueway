@@ -131,18 +131,29 @@ internal static class HotkeyHelper
         return sb.ToString();
     }
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(string Text, bool Spaced, bool AllowSingle), string> DisplayCache = new();
+
     public static string FormatDisplay(string? normalized, bool spaced = false, bool allowAnySingleKey = false)
     {
         if (string.IsNullOrWhiteSpace(normalized))
             return string.Empty;
 
+        var cacheKey = (normalized, spaced, allowAnySingleKey);
+        if (DisplayCache.TryGetValue(cacheKey, out string? cached))
+            return cached;
+
+        string formatted;
         if (!TryParse(normalized, out var binding, allowAnySingleKey))
-            return normalized.Trim();
+            formatted = normalized.Trim();
+        else if (!spaced || !TryFormatVk(binding.VkCode, out string keyToken))
+            formatted = binding.NormalizedText;
+        else
+            formatted = FormatTokens(binding.Modifiers, keyToken, spaced: true);
 
-        if (!spaced || !TryFormatVk(binding.VkCode, out string keyToken))
-            return binding.NormalizedText;
-
-        return FormatTokens(binding.Modifiers, keyToken, spaced: true);
+        if (DisplayCache.Count >= 128)
+            DisplayCache.Clear();
+        DisplayCache[cacheKey] = formatted;
+        return formatted;
     }
 
     private static string FormatTokens(HotkeyModifiers modifiers, string keyToken, bool spaced)
@@ -181,14 +192,16 @@ internal static class HotkeyHelper
 
     private static bool TryParseModifier(string token, out HotkeyModifiers modifier)
     {
-        modifier = token.ToUpperInvariant() switch
-        {
-            "CTRL" or "CONTROL" => HotkeyModifiers.Ctrl,
-            "ALT" or "MENU" => HotkeyModifiers.Alt,
-            "SHIFT" => HotkeyModifiers.Shift,
-            "WIN" or "WINDOWS" or "SUPER" => HotkeyModifiers.Win,
-            _ => HotkeyModifiers.None
-        };
+        if (token.Equals("CTRL", StringComparison.OrdinalIgnoreCase) || token.Equals("CONTROL", StringComparison.OrdinalIgnoreCase))
+            modifier = HotkeyModifiers.Ctrl;
+        else if (token.Equals("ALT", StringComparison.OrdinalIgnoreCase) || token.Equals("MENU", StringComparison.OrdinalIgnoreCase))
+            modifier = HotkeyModifiers.Alt;
+        else if (token.Equals("SHIFT", StringComparison.OrdinalIgnoreCase))
+            modifier = HotkeyModifiers.Shift;
+        else if (token.Equals("WIN", StringComparison.OrdinalIgnoreCase) || token.Equals("WINDOWS", StringComparison.OrdinalIgnoreCase) || token.Equals("SUPER", StringComparison.OrdinalIgnoreCase))
+            modifier = HotkeyModifiers.Win;
+        else
+            modifier = HotkeyModifiers.None;
         return modifier != HotkeyModifiers.None;
     }
 

@@ -49,6 +49,10 @@ internal sealed unsafe class ThemeEditorWindow : IDisposable
     private int _clientW = 480;
     private int _nameBoxY;
     private int _nameBoxH;
+    private int _lastEditX = int.MinValue;
+    private int _lastEditY = int.MinValue;
+    private int _lastEditW = -1;
+    private int _lastEditH = -1;
 
     private string? _editingThemeId;
     private uint _bgRgb = 0x13161F;
@@ -345,6 +349,17 @@ internal sealed unsafe class ThemeEditorWindow : IDisposable
         RequestRepaint();
     }
 
+    private void HideAndReleaseResources()
+    {
+        if (_hwnd != 0)
+            Win32.ShowWindow(_hwnd, Win32.SW_HIDE);
+        ReleaseBackBuffer();
+        ClearFontCache();
+        _hitRegions.Clear();
+        _hitRegions.TrimExcess();
+        _lastEditX = int.MinValue;
+    }
+
     public void CloseAndRevert()
     {
         bool wasVisible = _hwnd != 0 && Win32.IsWindowVisible(_hwnd);
@@ -355,7 +370,7 @@ internal sealed unsafe class ThemeEditorWindow : IDisposable
             _onPreviewChanged();
         }
         if (wasVisible)
-            Win32.ShowWindow(_hwnd, Win32.SW_HIDE);
+            HideAndReleaseResources();
     }
 
     private void SaveAndClose()
@@ -377,8 +392,7 @@ internal sealed unsafe class ThemeEditorWindow : IDisposable
             _sliderThumbRgb);
         _onPreviewChanged();
         _onStatusBanner?.Invoke(Strings.MsgCustomThemeSaved(saved.Name), false);
-        if (_hwnd != 0)
-            Win32.ShowWindow(_hwnd, Win32.SW_HIDE);
+        HideAndReleaseResources();
     }
 
     private void DeleteAndClose()
@@ -392,8 +406,7 @@ internal sealed unsafe class ThemeEditorWindow : IDisposable
         _onPreviewChanged();
         if (!string.IsNullOrWhiteSpace(name))
             _onStatusBanner?.Invoke(Strings.MsgCustomThemeDeleted(name), false);
-        if (_hwnd != 0)
-            Win32.ShowWindow(_hwnd, Win32.SW_HIDE);
+        HideAndReleaseResources();
     }
 
     private string ReadNameInput()
@@ -410,12 +423,19 @@ internal sealed unsafe class ThemeEditorWindow : IDisposable
     private void PositionEditControl()
     {
         if (_editHwnd == 0) return;
+        int ex = S(32);
         int w = Math.Max(120, _clientW - S(64));
         int editH = S(20);
         int boxY = _nameBoxH > 0 ? _nameBoxY : S(89);
         int boxH = _nameBoxH > 0 ? _nameBoxH : S(36);
         int editY = boxY + Math.Max(0, (boxH - editH) / 2);
-        Win32.SetWindowPos(_editHwnd, 0, S(32), editY, w, editH, Win32.SWP_NOZORDER | Win32.SWP_NOACTIVATE);
+        if (ex == _lastEditX && editY == _lastEditY && w == _lastEditW && editH == _lastEditH)
+            return;
+        _lastEditX = ex;
+        _lastEditY = editY;
+        _lastEditW = w;
+        _lastEditH = editH;
+        Win32.SetWindowPos(_editHwnd, 0, ex, editY, w, editH, Win32.SWP_NOZORDER | Win32.SWP_NOACTIVATE);
     }
 
     private void RequestRepaint()

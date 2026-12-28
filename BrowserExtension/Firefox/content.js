@@ -57,6 +57,8 @@
   let missingSince = 0;
   let lastSerialized = "";
   let lastPageMetaSig = "";
+  let lastSiteNameKey = "";
+  let lastSiteNameVal = "";
   let watcherId = 0;
   let watcherIntervalMs = 0;
   let lastShadowScanTs = 0;
@@ -130,17 +132,23 @@
 
     const queue = [document];
     let visited = 0;
-    while (queue.length > 0 && visited < 1500) {
+    while (queue.length > 0 && visited < 1500 && out.length === 0) {
       const root = queue.shift();
-      const nodes = root.querySelectorAll("*");
-      for (const host of nodes) {
+      let walker;
+      try {
+        walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+      } catch {
+        continue;
+      }
+      let host = walker.nextNode();
+      while (host && visited < 1500) {
         visited++;
-        if (visited > 1500) break;
         if (host.shadowRoot) {
           const inner = host.shadowRoot.querySelectorAll("video, audio");
           for (const el of inner) out.push(el);
           if (out.length === 0) queue.push(host.shadowRoot);
         }
+        host = walker.nextNode();
       }
     }
     return out;
@@ -267,6 +275,9 @@
       if (targetEl && !node.contains(targetEl)) continue;
       const player = node.wrappedJSObject || node;
       if (!player || typeof player.setVolume !== "function") continue;
+      if (targetEl) {
+        return player;
+      }
       const rect = node.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
         return player;
@@ -425,6 +436,13 @@
   function extractSiteName() {
     if (!IS_TOP_FRAME) return "";
 
+    const rawTitle = cleanDocTitle();
+    const cacheKey = `${location.hostname}|${location.pathname}|${rawTitle}`;
+    if (cacheKey === lastSiteNameKey) {
+      return lastSiteNameVal;
+    }
+
+    let resolved = "";
     const metaSelectors = [
       "meta[property='og:site_name']",
       "meta[name='og:site_name']",
@@ -434,48 +452,52 @@
     for (const sel of metaSelectors) {
       const val = document.querySelector(sel)?.getAttribute("content")?.trim() || "";
       if (val.length >= 2 && val.length <= 28 && !val.includes("://") && !GENERIC_SITE_WORDS.has(val.toLowerCase())) {
-        return val;
+        resolved = val;
+        break;
       }
     }
 
-    const rawTitle = cleanDocTitle();
-    if (!rawTitle) return "";
-
-    const host = normalizedHost();
-    const parts = host.split(".").filter(Boolean);
-    if (parts.length === 0) return "";
-
-    const lastTwo = parts.length >= 2 ? `${parts[parts.length - 2]}.${parts[parts.length - 1]}` : "";
-    let label = parts[0];
-    let joined = parts.length >= 2 ? `${parts[parts.length - 2]}${parts[parts.length - 1]}` : parts[0];
-    if (parts.length >= 3 && SECOND_LEVEL_TLDS.has(lastTwo)) {
-      label = parts[parts.length - 3];
-      joined = label;
-    } else if (parts.length >= 2) {
-      label = parts[parts.length - 2];
-    }
-
-    const labelNorm = label.toLowerCase().replace(/[^a-z0-9]/g, "");
-    const joinedNorm = joined.toLowerCase().replace(/[^a-z0-9]/g, "");
-    const segs = rawTitle.split(/\s+(?:\||-|—|–|·|•|:)\s+/).map((s) => s.trim()).filter(Boolean);
-    if (segs.length >= 2) {
-      const candidates = [segs[segs.length - 1], segs[0]];
-      for (const seg of candidates) {
-        if (seg.length < 2 || seg.length > 28 || GENERIC_SITE_WORDS.has(seg.toLowerCase())) continue;
-        const segNorm = seg.toLowerCase().replace(/[^a-z0-9]/g, "");
-        if (!segNorm) continue;
-        if (segNorm === labelNorm || segNorm === joinedNorm) {
-          return seg;
+    if (!resolved && rawTitle) {
+      const host = normalizedHost();
+      const parts = host.split(".").filter(Boolean);
+      if (parts.length > 0) {
+        const lastTwo = parts.length >= 2 ? `${parts[parts.length - 2]}.${parts[parts.length - 1]}` : "";
+        let label = parts[0];
+        let joined = parts.length >= 2 ? `${parts[parts.length - 2]}${parts[parts.length - 1]}` : parts[0];
+        if (parts.length >= 3 && SECOND_LEVEL_TLDS.has(lastTwo)) {
+          label = parts[parts.length - 3];
+          joined = label;
+        } else if (parts.length >= 2) {
+          label = parts[parts.length - 2];
         }
-        if (labelNorm.length >= 4 &&
-            (segNorm.startsWith(labelNorm) || labelNorm.startsWith(segNorm)) &&
-            Math.abs(segNorm.length - labelNorm.length) <= 4) {
-          return seg;
+
+        const labelNorm = label.toLowerCase().replace(/[^a-z0-9]/g, "");
+        const joinedNorm = joined.toLowerCase().replace(/[^a-z0-9]/g, "");
+        const segs = rawTitle.split(/\s+(?:\||-|—|–|·|•|:)\s+/).map((s) => s.trim()).filter(Boolean);
+        if (segs.length >= 2) {
+          const candidates = [segs[segs.length - 1], segs[0]];
+          for (const seg of candidates) {
+            if (seg.length < 2 || seg.length > 28 || GENERIC_SITE_WORDS.has(seg.toLowerCase())) continue;
+            const segNorm = seg.toLowerCase().replace(/[^a-z0-9]/g, "");
+            if (!segNorm) continue;
+            if (segNorm === labelNorm || segNorm === joinedNorm) {
+              resolved = seg;
+              break;
+            }
+            if (labelNorm.length >= 4 &&
+                (segNorm.startsWith(labelNorm) || labelNorm.startsWith(segNorm)) &&
+                Math.abs(segNorm.length - labelNorm.length) <= 4) {
+              resolved = seg;
+              break;
+            }
+          }
         }
       }
     }
 
-    return "";
+    lastSiteNameKey = cacheKey;
+    lastSiteNameVal = resolved;
+    return resolved;
   }
 
   function extractMetadata() {
@@ -603,11 +625,11 @@
     } catch {}
   }
 
-  function reportState(force = false) {
+  function reportState(force = false, needMeta = false) {
     if (window.__wmrVersion !== WMR_VERSION) return;
     const state = buildState();
-    if (IS_TOP_FRAME && (force || state.hasMedia || hadMediaInFrame)) {
-      reportPageMeta(force);
+    if (IS_TOP_FRAME && (needMeta || state.hasMedia || hadMediaInFrame)) {
+      reportPageMeta(force || needMeta);
     }
 
     if (!IS_TOP_FRAME && !state.hasMedia) {
@@ -619,15 +641,15 @@
           if (res && typeof res.catch === "function") res.catch(() => {});
         } catch {}
       }
-      ensureWatcher(false);
+      ensureWatcher(false, false);
       return;
     }
 
     const signature = `${state.hasMedia ? 1 : 0}|${state.isInlinePreview ? 1 : 0}|${state.url || ""}|${state.title || ""}|${state.artist || ""}|${state.siteName || ""}|${state.isPlaying ? 1 : 0}|${state.isMuted ? 1 : 0}|${Math.round((state.volume ?? 1) * 100)}|${state.hasVideo ? 1 : 0}`;
 
-    if (IS_TOP_FRAME && !force && !state.hasMedia && !state.isInlinePreview && !hadMediaInFrame && lastSerialized === "") {
+    if (IS_TOP_FRAME && !state.hasMedia && !state.isInlinePreview && !hadMediaInFrame) {
       lastSerialized = signature;
-      ensureWatcher(false);
+      ensureWatcher(false, false);
       return;
     }
 
@@ -645,7 +667,7 @@
       } catch {}
     }
 
-    ensureWatcher(state.hasMedia);
+    ensureWatcher(state.hasMedia, state.isPlaying);
   }
 
   function scheduleReport(force = false) {
@@ -653,7 +675,7 @@
     debounceTimer = setTimeout(() => reportState(force), 60);
   }
 
-  function ensureWatcher(active) {
+  function ensureWatcher(active, isPlaying = true) {
     if (!active) {
       if (watcherId) {
         clearInterval(watcherId);
@@ -663,7 +685,7 @@
       return;
     }
 
-    const desiredMs = document.hidden ? 5000 : 2000;
+    const desiredMs = (document.hidden || !isPlaying) ? 5000 : 2000;
     if (watcherId && watcherIntervalMs === desiredMs) return;
     if (watcherId) clearInterval(watcherId);
     watcherIntervalMs = desiredMs;
@@ -1064,9 +1086,9 @@
   function handleVisibilityChange() {
     if (window.__wmrVersion !== WMR_VERSION) return;
     if (lastMediaSnapshot || watcherId) {
-      ensureWatcher(true);
+      ensureWatcher(true, Boolean(lastMediaSnapshot?.isPlaying));
     }
-    if (!document.hidden) {
+    if (!document.hidden && (hadMediaInFrame || lastMediaSnapshot || document.querySelector("video, audio"))) {
       scheduleReport(false);
     }
   }
@@ -1108,7 +1130,7 @@
   const titleEl = document.querySelector("title");
   if (titleEl && typeof MutationObserver !== "undefined") {
     titleObs = new MutationObserver(() => {
-      if (window.__wmrVersion === WMR_VERSION && (IS_TOP_FRAME || lastMediaSnapshot || document.querySelector("video, audio"))) {
+      if (window.__wmrVersion === WMR_VERSION && (hadMediaInFrame || lastMediaSnapshot || document.querySelector("video, audio"))) {
         scheduleReport(false);
       }
     });
@@ -1118,7 +1140,7 @@
   function onRuntimeMessage(msg, _sender, sendResponse) {
     if (window.__wmrVersion !== WMR_VERSION || !msg) return;
     if (msg.type === "query_state") {
-      reportState(true);
+      reportState(true, Boolean(msg.needMeta));
       sendResponse({ ok: true });
       return true;
     }

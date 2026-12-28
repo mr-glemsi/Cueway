@@ -18,6 +18,12 @@ internal sealed unsafe class OsdOverlayWindow : IDisposable
     private nint _fontSub;
     private uint _fontDpi;
     private string? _fontFace;
+    private nint _bufMemDc;
+    private nint _bufBitmap;
+    private nint _bufOldBmp;
+    private nint _bufBits;
+    private int _bufW;
+    private int _bufH;
     private bool _disposed;
 
     public OsdOverlayWindow(DynamicIconRenderer iconRenderer)
@@ -85,12 +91,35 @@ internal sealed unsafe class OsdOverlayWindow : IDisposable
             Win32.KillTimer(_hwnd, TIMER_HIDE);
             Win32.ShowWindow(_hwnd, Win32.SW_HIDE);
         }
+        ReleaseSurface();
     }
 
-    private void RenderLayered(OsdMessage msg, int x, int y, int width, int height, uint dpi)
+    private void ReleaseSurface()
     {
-        nint screenDc = Win32.GetDC(0);
+        if (_bufMemDc != 0)
+        {
+            if (_bufOldBmp != 0)
+                Win32.SelectObject(_bufMemDc, _bufOldBmp);
+            if (_bufBitmap != 0)
+                Win32.DeleteObject(_bufBitmap);
+            Win32.DeleteDC(_bufMemDc);
+        }
+        _bufMemDc = 0;
+        _bufBitmap = 0;
+        _bufOldBmp = 0;
+        _bufBits = 0;
+        _bufW = 0;
+        _bufH = 0;
+    }
+
+    private bool EnsureSurface(nint screenDc, int width, int height)
+    {
+        if (_bufMemDc != 0 && _bufBitmap != 0 && _bufW == width && _bufH == height)
+            return true;
+
+        ReleaseSurface();
         nint memDc = Win32.CreateCompatibleDC(screenDc);
+        if (memDc == 0) return false;
 
         var bmi = new Win32.BITMAPINFO();
         bmi.bmiHeader.biSize = (uint)sizeof(Win32.BITMAPINFOHEADER);
@@ -100,10 +129,33 @@ internal sealed unsafe class OsdOverlayWindow : IDisposable
         bmi.bmiHeader.biBitCount = 32;
 
         nint hBitmap = Win32.CreateDIBSection(memDc, &bmi, 0, out nint ppvBits, 0, 0);
+        if (hBitmap == 0)
+        {
+            Win32.DeleteDC(memDc);
+            return false;
+        }
         nint oldBmp = Win32.SelectObject(memDc, hBitmap);
+        _bufMemDc = memDc;
+        _bufBitmap = hBitmap;
+        _bufOldBmp = oldBmp;
+        _bufBits = ppvBits;
+        _bufW = width;
+        _bufH = height;
+        return true;
+    }
+
+    private void RenderLayered(OsdMessage msg, int x, int y, int width, int height, uint dpi)
+    {
+        nint screenDc = Win32.GetDC(0);
+        if (screenDc == 0) return;
 
         try
         {
+            if (!EnsureSurface(screenDc, width, height))
+                return;
+
+            nint memDc = _bufMemDc;
+            nint ppvBits = _bufBits;
             int iconSize = Theme.Scale(32, dpi);
             int iconX = Theme.Scale(16, dpi);
             int iconY = (height - iconSize) / 2;
@@ -248,9 +300,6 @@ internal sealed unsafe class OsdOverlayWindow : IDisposable
         }
         finally
         {
-            Win32.SelectObject(memDc, oldBmp);
-            if (hBitmap != 0) Win32.DeleteObject(hBitmap);
-            Win32.DeleteDC(memDc);
             Win32.ReleaseDC(0, screenDc);
         }
     }
@@ -264,6 +313,7 @@ internal sealed unsafe class OsdOverlayWindow : IDisposable
             {
                 Win32.KillTimer(hwnd, TIMER_HIDE);
                 Win32.ShowWindow(hwnd, Win32.SW_HIDE);
+                _instance?.ReleaseSurface();
                 return 0;
             }
             return Win32.DefWindowProcW(hwnd, msg, wParam, lParam);
@@ -284,6 +334,7 @@ internal sealed unsafe class OsdOverlayWindow : IDisposable
             return;
         }
 
+        ReleaseSurface();
         ReleaseFonts();
         _fontTitle = Win32.CreateFontW(
             -(int)MathF.Round(10.5f * dpi / 72f), 0, 0, 0, titleWeight, 0, 0, 0,
@@ -321,6 +372,7 @@ internal sealed unsafe class OsdOverlayWindow : IDisposable
             Win32.DestroyWindow(_hwnd);
             _hwnd = 0;
         }
+        ReleaseSurface();
         ReleaseFonts();
         if (ReferenceEquals(_instance, this))
             _instance = null;

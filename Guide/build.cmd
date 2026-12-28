@@ -11,5 +11,5 @@ call "%vs%\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 1
 :compile
 cd /d "%~dp0"
 rc /nologo /fo "%out%\guide.res" guide.rc || exit /b 1
-cl /nologo /utf-8 /EHsc /std:c++17 /O2 /MT /Fo"%out%\guide.obj" guide.cpp "%out%\guide.res" user32.lib gdi32.lib shell32.lib dwmapi.lib ole32.lib uuid.lib mfplay.lib d2d1.lib dwrite.lib /Fe:"%out%\CuewayGuide.exe" /link /subsystem:windows
+cl /nologo /utf-8 /EHsc /std:c++17 /O1 /Gy /Gw /GL /MT /Fo"%out%\guide.obj" guide.cpp "%out%\guide.res" user32.lib gdi32.lib shell32.lib dwmapi.lib ole32.lib uuid.lib mfplay.lib d2d1.lib dwrite.lib /Fe:"%out%\CuewayGuide.exe" /link /LTCG /OPT:REF /OPT:ICF /subsystem:windows
 exit /b %errorlevel%

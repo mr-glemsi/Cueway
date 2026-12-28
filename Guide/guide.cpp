@@ -56,6 +56,25 @@ ID2D1Factory *d2dFactory = nullptr;
 IDWriteFactory *dwFactory = nullptr;
 ID2D1DCRenderTarget *rt = nullptr;
 ID2D1StrokeStyle *roundStroke = nullptr;
+ID2D1SolidColorBrush *solidBrush = nullptr;
+ID2D1LinearGradientBrush *specRimBrush = nullptr;
+uint64_t specRimKey = 0;
+unordered_map<uint64_t, ID2D1LinearGradientBrush *> gradBrushCache;
+
+struct CachedTextFmt {
+  IDWriteTextFormat *fmt = nullptr;
+  IDWriteInlineObject *trim = nullptr;
+};
+unordered_map<uint64_t, CachedTextFmt> textFmtCache;
+unordered_map<wstring, float> measureCache;
+unordered_map<uint64_t, ID2D1PathGeometry *> iconGeoCache;
+
+IDWriteTextLayout *capLayoutCache = nullptr;
+wstring capLayoutText;
+int capLayoutW = 0, capLayoutH = 0, capLayoutLang = -1;
+UINT capLayoutDpi = 0;
+int lastCueIdx = -2;
+
 HDC memDC = nullptr;
 HBITMAP memBmp = nullptr;
 HGDIOBJ memOld = nullptr;
@@ -278,6 +297,7 @@ void loadLanguage(wstring args) {
 void selectLanguage(int n) {
   if (n < 0 || n > off) return;
   lang = n;
+  lastCueIdx = -2;
   error_code ec;
   fs::create_directories(captionPreference.parent_path(), ec);
   wofstream out(captionPreference);
@@ -376,6 +396,7 @@ void openVideo(int k) {
   }
   closePlayer();
   idx = k;
+  lastCueIdx = -2;
   loading = true;
   progress = 0;
   ShowWindow(video, SW_HIDE);
@@ -583,6 +604,31 @@ bool drawCaption(HDC dc, RECT area, const wstring &text, COLORREF color,
   return false;
 }
 
+static void releaseDeviceBrushes() {
+  if (solidBrush) { solidBrush->Release(); solidBrush = nullptr; }
+  if (specRimBrush) { specRimBrush->Release(); specRimBrush = nullptr; specRimKey = 0; }
+  for (auto &kv : gradBrushCache)
+    if (kv.second) kv.second->Release();
+  gradBrushCache.clear();
+}
+
+static void releaseTextAndGeoCaches() {
+  if (capLayoutCache) { capLayoutCache->Release(); capLayoutCache = nullptr; }
+  capLayoutText.clear();
+  capLayoutW = capLayoutH = 0;
+  capLayoutLang = -1;
+  capLayoutDpi = 0;
+  for (auto &kv : textFmtCache) {
+    if (kv.second.trim) kv.second.trim->Release();
+    if (kv.second.fmt) kv.second.fmt->Release();
+  }
+  textFmtCache.clear();
+  measureCache.clear();
+  for (auto &kv : iconGeoCache)
+    if (kv.second) kv.second->Release();
+  iconGeoCache.clear();
+}
+
 static bool initDirect2D() {
   if (!d2dFactory) {
     if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,
@@ -602,6 +648,7 @@ static bool initDirect2D() {
     d2dFactory->CreateStrokeStyle(&sp, nullptr, 0, &roundStroke);
   }
   if (!rt && d2dFactory) {
+    releaseDeviceBrushes();
     D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
         D2D1_RENDER_TARGET_TYPE_DEFAULT,
         D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE),
@@ -611,7 +658,10 @@ static bool initDirect2D() {
     rt->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
     rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
   }
-  return rt != nullptr && dwFactory != nullptr;
+  if (!solidBrush && rt) {
+    rt->CreateSolidColorBrush(D2D1::ColorF(1.f, 1.f, 1.f, 1.f), &solidBrush);
+  }
+  return rt != nullptr && dwFactory != nullptr && solidBrush != nullptr;
 }
 
 static void releaseBackbuffer() {
@@ -628,6 +678,8 @@ static void releaseBackbuffer() {
 
 static void releaseDirect2D() {
   releaseBackbuffer();
+  releaseDeviceBrushes();
+  releaseTextAndGeoCaches();
   if (roundStroke) { roundStroke->Release(); roundStroke = nullptr; }
   if (rt) { rt->Release(); rt = nullptr; }
   if (dwFactory) { dwFactory->Release(); dwFactory = nullptr; }
@@ -661,83 +713,147 @@ static bool ensureBackbuffer(HDC refDC, int w, int h) {
   return true;
 }
 
-// Direct2D drawing helpers
+// Direct2D drawing helpers (reusing cached brushes, formats, layouts, geometries)
+static ID2D1SolidColorBrush *getSolidBrush(uint32_t rgb, float a = 1.f) {
+  solidBrush->SetColor(toD2d(rgb, a));
+  return solidBrush;
+}
+
 static void fillRect(float x, float y, float w, float h, uint32_t rgb, float a = 1.f) {
-  ID2D1SolidColorBrush *br = nullptr;
-  if (SUCCEEDED(rt->CreateSolidColorBrush(toD2d(rgb, a), &br))) {
-    rt->FillRectangle(D2D1::RectF(x, y, x + w, y + h), br);
-    br->Release();
-  }
+  rt->FillRectangle(D2D1::RectF(x, y, x + w, y + h), getSolidBrush(rgb, a));
 }
 
 static void fillRound(float x, float y, float w, float h, float r, uint32_t rgb, float a = 1.f) {
-  ID2D1SolidColorBrush *br = nullptr;
-  if (SUCCEEDED(rt->CreateSolidColorBrush(toD2d(rgb, a), &br))) {
-    rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, y, x + w, y + h), r, r), br);
-    br->Release();
-  }
+  rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, y, x + w, y + h), r, r),
+                           getSolidBrush(rgb, a));
 }
 
 static void strokeRound(float x, float y, float w, float h, float r, uint32_t rgb,
                         float a = 1.f, float strokeW = 1.f) {
-  ID2D1SolidColorBrush *br = nullptr;
-  if (SUCCEEDED(rt->CreateSolidColorBrush(toD2d(rgb, a), &br))) {
-    float inset = strokeW * 0.5f;
-    rt->DrawRoundedRectangle(
-        D2D1::RoundedRect(D2D1::RectF(x + inset, y + inset, x + w - inset, y + h - inset),
-                          max(0.f, r - inset), max(0.f, r - inset)),
-        br, strokeW);
-    br->Release();
-  }
+  float inset = strokeW * 0.5f;
+  rt->DrawRoundedRectangle(
+      D2D1::RoundedRect(D2D1::RectF(x + inset, y + inset, x + w - inset, y + h - inset),
+                        max(0.f, r - inset), max(0.f, r - inset)),
+      getSolidBrush(rgb, a), strokeW);
 }
 
 static void fillGradRound(float x, float y, float w, float h, float r,
                           uint32_t c0, float a0, uint32_t c1, float a1) {
-  D2D1_GRADIENT_STOP stops[2] = {
-      {0.0f, toD2d(c0, a0)},
-      {1.0f, toD2d(c1, a1)},
-  };
-  ID2D1GradientStopCollection *col = nullptr;
-  if (FAILED(rt->CreateGradientStopCollection(stops, 2, &col))) return;
+  uint64_t q0 = uint64_t(c0 & 0xFFFFFFu) | (uint64_t(int(roundf(clamp(a0, 0.f, 1.f) * 255.f))) << 24);
+  uint64_t q1 = uint64_t(c1 & 0xFFFFFFu) | (uint64_t(int(roundf(clamp(a1, 0.f, 1.f) * 255.f))) << 24);
+  uint64_t key = q0 | (q1 << 32);
   ID2D1LinearGradientBrush *br = nullptr;
-  auto props = D2D1::LinearGradientBrushProperties(D2D1::Point2F(x, y),
-                                                   D2D1::Point2F(x + w, y));
-  if (SUCCEEDED(rt->CreateLinearGradientBrush(props, col, &br))) {
-    rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, y, x + w, y + h), r, r), br);
-    br->Release();
+  auto it = gradBrushCache.find(key);
+  if (it != gradBrushCache.end()) {
+    br = it->second;
+  } else {
+    if (gradBrushCache.size() >= 32) {
+      for (auto &kv : gradBrushCache)
+        if (kv.second) kv.second->Release();
+      gradBrushCache.clear();
+    }
+    D2D1_GRADIENT_STOP stops[2] = {
+        {0.0f, toD2d(c0, a0)},
+        {1.0f, toD2d(c1, a1)},
+    };
+    ID2D1GradientStopCollection *col = nullptr;
+    if (FAILED(rt->CreateGradientStopCollection(stops, 2, &col))) return;
+    auto props = D2D1::LinearGradientBrushProperties(D2D1::Point2F(x, y),
+                                                     D2D1::Point2F(x + w, y));
+    if (SUCCEEDED(rt->CreateLinearGradientBrush(props, col, &br)))
+      gradBrushCache[key] = br;
+    col->Release();
   }
-  col->Release();
+  if (br) {
+    br->SetStartPoint(D2D1::Point2F(x, y));
+    br->SetEndPoint(D2D1::Point2F(x + w, y));
+    rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, y, x + w, y + h), r, r), br);
+  }
 }
 
 static void fillSpecularRim(float x, float y, float w, float h, uint32_t accent,
                             uint32_t accentHover, float peakA) {
-  D2D1_GRADIENT_STOP stops[4] = {
-      {0.00f, toD2d(accent, 0.0f)},
-      {0.30f, toD2d(accent, peakA)},
-      {0.70f, toD2d(accentHover, peakA)},
-      {1.00f, toD2d(accentHover, 0.0f)},
-  };
-  ID2D1GradientStopCollection *col = nullptr;
-  if (FAILED(rt->CreateGradientStopCollection(stops, 4, &col))) return;
-  ID2D1LinearGradientBrush *br = nullptr;
-  auto props = D2D1::LinearGradientBrushProperties(D2D1::Point2F(x, y),
-                                                   D2D1::Point2F(x + w, y));
-  if (SUCCEEDED(rt->CreateLinearGradientBrush(props, col, &br))) {
-    rt->FillRectangle(D2D1::RectF(x, y, x + w, y + h), br);
-    br->Release();
+  uint64_t key = uint64_t(accent & 0xFFFFFFu) |
+                 (uint64_t(accentHover & 0xFFFFFFu) << 24) |
+                 (uint64_t(int(roundf(clamp(peakA, 0.f, 1.f) * 255.f))) << 48);
+  if (!specRimBrush || specRimKey != key) {
+    if (specRimBrush) { specRimBrush->Release(); specRimBrush = nullptr; }
+    D2D1_GRADIENT_STOP stops[4] = {
+        {0.00f, toD2d(accent, 0.0f)},
+        {0.30f, toD2d(accent, peakA)},
+        {0.70f, toD2d(accentHover, peakA)},
+        {1.00f, toD2d(accentHover, 0.0f)},
+    };
+    ID2D1GradientStopCollection *col = nullptr;
+    if (FAILED(rt->CreateGradientStopCollection(stops, 4, &col))) return;
+    auto props = D2D1::LinearGradientBrushProperties(D2D1::Point2F(x, y),
+                                                     D2D1::Point2F(x + w, y));
+    if (SUCCEEDED(rt->CreateLinearGradientBrush(props, col, &specRimBrush)))
+      specRimKey = key;
+    col->Release();
   }
-  col->Release();
+  if (specRimBrush) {
+    specRimBrush->SetStartPoint(D2D1::Point2F(x, y));
+    specRimBrush->SetEndPoint(D2D1::Point2F(x + w, y));
+    rt->FillRectangle(D2D1::RectF(x, y, x + w, y + h), specRimBrush);
+  }
+}
+
+static int fontFaceId(const wchar_t *face) {
+  if (!face || !wcscmp(face, L"Segoe UI")) return 0;
+  if (!wcscmp(face, L"Microsoft YaHei UI")) return 1;
+  if (!wcscmp(face, L"Yu Gothic UI")) return 2;
+  if (!wcscmp(face, L"Malgun Gothic")) return 3;
+  return 4;
+}
+
+static IDWriteTextFormat *getTextFormat(const wchar_t *face, float pxSize,
+                                        DWRITE_FONT_WEIGHT weight,
+                                        DWRITE_TEXT_ALIGNMENT hAlign,
+                                        DWRITE_PARAGRAPH_ALIGNMENT vAlign,
+                                        bool wrap) {
+  int px10 = max(10, int(roundf(pxSize * 10.f)));
+  uint64_t key = (uint64_t(fontFaceId(face)) & 0x7u) |
+                 ((uint64_t(px10) & 0xFFFFu) << 3) |
+                 ((uint64_t(weight) & 0xFFFu) << 19) |
+                 ((uint64_t(hAlign) & 0x7u) << 31) |
+                 ((uint64_t(vAlign) & 0x7u) << 34) |
+                 ((uint64_t(wrap ? 1u : 0u)) << 37);
+  auto it = textFmtCache.find(key);
+  if (it != textFmtCache.end()) return it->second.fmt;
+
+  IDWriteTextFormat *fmt = nullptr;
+  if (FAILED(dwFactory->CreateTextFormat(face, nullptr, weight,
+                                         DWRITE_FONT_STYLE_NORMAL,
+                                         DWRITE_FONT_STRETCH_NORMAL, px10 / 10.f,
+                                         L"en-us", &fmt)))
+    return nullptr;
+  fmt->SetTextAlignment(hAlign);
+  fmt->SetParagraphAlignment(vAlign);
+  fmt->SetWordWrapping(wrap ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP);
+  IDWriteInlineObject *trimSign = nullptr;
+  if (!wrap) {
+    DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+    if (SUCCEEDED(dwFactory->CreateEllipsisTrimmingSign(fmt, &trimSign)))
+      fmt->SetTrimming(&trim, trimSign);
+  }
+  textFmtCache[key] = {fmt, trimSign};
+  return fmt;
 }
 
 static float measureTextW(const wstring &text, float pxSize, DWRITE_FONT_WEIGHT weight,
                           const wchar_t *face = L"Segoe UI") {
-  IDWriteTextFormat *fmt = nullptr;
-  if (FAILED(dwFactory->CreateTextFormat(face, nullptr, weight,
-                                         DWRITE_FONT_STYLE_NORMAL,
-                                         DWRITE_FONT_STRETCH_NORMAL, pxSize,
-                                         L"en-us", &fmt)))
-    return 0.f;
-  fmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+  if (text.empty()) return 0.f;
+  int px10 = max(10, int(roundf(pxSize * 10.f)));
+  wstring key = to_wstring(fontFaceId(face)) + L"|" + to_wstring(px10) + L"|" +
+                to_wstring(int(weight)) + L"|" + text;
+  auto it = measureCache.find(key);
+  if (it != measureCache.end()) return it->second;
+
+  IDWriteTextFormat *fmt = getTextFormat(face, pxSize, weight,
+                                         DWRITE_TEXT_ALIGNMENT_LEADING,
+                                         DWRITE_PARAGRAPH_ALIGNMENT_NEAR, false);
+  if (!fmt) return 0.f;
   IDWriteTextLayout *layout = nullptr;
   float w = 0.f;
   if (SUCCEEDED(dwFactory->CreateTextLayout(text.c_str(), UINT32(text.size()),
@@ -746,7 +862,8 @@ static float measureTextW(const wstring &text, float pxSize, DWRITE_FONT_WEIGHT 
     if (SUCCEEDED(layout->GetMetrics(&m))) w = ceilf(m.widthIncludingTrailingWhitespace);
     layout->Release();
   }
-  fmt->Release();
+  if (measureCache.size() >= 256) measureCache.clear();
+  measureCache[std::move(key)] = w;
   return w;
 }
 
@@ -757,87 +874,141 @@ static void drawText(const wstring &text, float x, float y, float w, float h,
                      DWRITE_PARAGRAPH_ALIGNMENT vAlign = DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
                      bool wrap = false, const wchar_t *face = L"Segoe UI") {
   if (text.empty() || w <= 1.f || h <= 1.f) return;
-  IDWriteTextFormat *fmt = nullptr;
-  if (FAILED(dwFactory->CreateTextFormat(face, nullptr, weight,
-                                         DWRITE_FONT_STYLE_NORMAL,
-                                         DWRITE_FONT_STRETCH_NORMAL, pxSize,
-                                         L"en-us", &fmt)))
-    return;
-  fmt->SetTextAlignment(hAlign);
-  fmt->SetParagraphAlignment(vAlign);
-  fmt->SetWordWrapping(wrap ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP);
-  IDWriteInlineObject *trimSign = nullptr;
-  if (!wrap) {
-    DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
-    if (SUCCEEDED(dwFactory->CreateEllipsisTrimmingSign(fmt, &trimSign)))
-      fmt->SetTrimming(&trim, trimSign);
-  }
-  ID2D1SolidColorBrush *br = nullptr;
-  if (SUCCEEDED(rt->CreateSolidColorBrush(toD2d(rgb, alpha), &br))) {
-    rt->DrawTextW(text.c_str(), UINT32(text.size()), fmt,
-                  D2D1::RectF(x, y, x + w, y + h), br,
-                  D2D1_DRAW_TEXT_OPTIONS_CLIP);
-    br->Release();
-  }
-  if (trimSign) trimSign->Release();
-  fmt->Release();
+  IDWriteTextFormat *fmt = getTextFormat(face, pxSize, weight, hAlign, vAlign, wrap);
+  if (!fmt) return;
+  rt->DrawTextW(text.c_str(), UINT32(text.size()), fmt,
+                D2D1::RectF(x, y, x + w, y + h), getSolidBrush(rgb, alpha),
+                D2D1_DRAW_TEXT_OPTIONS_CLIP);
 }
 
 static void drawCaptionD2D(float x, float y, float w, float h, const wstring &text,
                            uint32_t rgb, int language) {
   if (text.empty() || w <= 10.f || h <= 10.f) return;
-  const wchar_t *face = languages[clamp(language, 0, off)].face;
-  float maxPx = SF(17.5f), minPx = SF(11.5f);
-  float chosen = minPx;
-  for (float sz = maxPx; sz >= minPx; sz -= SF(1.0f)) {
-    IDWriteTextFormat *fmt = nullptr;
-    if (FAILED(dwFactory->CreateTextFormat(face, nullptr, DWRITE_FONT_WEIGHT_MEDIUM,
-                                           DWRITE_FONT_STYLE_NORMAL,
-                                           DWRITE_FONT_STRETCH_NORMAL, sz,
-                                           L"en-us", &fmt)))
-      continue;
-    fmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-    fmt->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
-    IDWriteTextLayout *layout = nullptr;
-    bool fits = false;
-    if (SUCCEEDED(dwFactory->CreateTextLayout(text.c_str(), UINT32(text.size()),
-                                              fmt, w, h * 2.f, &layout))) {
-      DWRITE_TEXT_METRICS m{};
-      if (SUCCEEDED(layout->GetMetrics(&m)))
-        fits = m.height <= h && m.width <= w + 1.f;
-      layout->Release();
+  int clampedLang = clamp(language, 0, off);
+  int iw = int(roundf(w)), ih = int(roundf(h));
+  if (!capLayoutCache || capLayoutW != iw || capLayoutH != ih ||
+      capLayoutLang != clampedLang || capLayoutDpi != gDpi ||
+      capLayoutText != text) {
+    if (capLayoutCache) { capLayoutCache->Release(); capLayoutCache = nullptr; }
+    const wchar_t *face = languages[clampedLang].face;
+    float maxPx = SF(17.5f), minPx = SF(11.5f);
+    float chosen = minPx;
+    for (float sz = maxPx; sz >= minPx; sz -= SF(1.0f)) {
+      IDWriteTextFormat *probeFmt = getTextFormat(face, sz, DWRITE_FONT_WEIGHT_MEDIUM,
+                                                  DWRITE_TEXT_ALIGNMENT_CENTER,
+                                                  DWRITE_PARAGRAPH_ALIGNMENT_NEAR, true);
+      if (!probeFmt) continue;
+      IDWriteTextLayout *probe = nullptr;
+      bool fits = false;
+      if (SUCCEEDED(dwFactory->CreateTextLayout(text.c_str(), UINT32(text.size()),
+                                                probeFmt, w, h * 2.f, &probe))) {
+        DWRITE_TEXT_METRICS m{};
+        if (SUCCEEDED(probe->GetMetrics(&m)))
+          fits = m.height <= h && m.width <= w + 1.f;
+        probe->Release();
+      }
+      if (fits) {
+        chosen = sz;
+        break;
+      }
     }
-    fmt->Release();
-    if (fits) {
-      chosen = sz;
-      break;
+    IDWriteTextFormat *finalFmt = getTextFormat(face, chosen, DWRITE_FONT_WEIGHT_MEDIUM,
+                                                DWRITE_TEXT_ALIGNMENT_CENTER,
+                                                DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
+    if (finalFmt && SUCCEEDED(dwFactory->CreateTextLayout(
+                        text.c_str(), UINT32(text.size()), finalFmt, w, h,
+                        &capLayoutCache))) {
+      capLayoutText = text;
+      capLayoutW = iw;
+      capLayoutH = ih;
+      capLayoutLang = clampedLang;
+      capLayoutDpi = gDpi;
     }
   }
-  drawText(text, x, y, w, h, chosen, DWRITE_FONT_WEIGHT_MEDIUM, rgb, 1.f,
-           DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true,
-           face);
+  if (capLayoutCache) {
+    rt->DrawTextLayout(D2D1::Point2F(x, y), capLayoutCache, getSolidBrush(rgb, 1.f),
+                       D2D1_DRAW_TEXT_OPTIONS_CLIP);
+  }
 }
 
-// Vector icons drawn cleanly with Direct2D geometries
-static void drawPlayIcon(float cx, float cy, float sz, uint32_t rgb) {
+// Cached origin-centered Direct2D vector icon geometries
+static ID2D1PathGeometry *getIconGeo(int kind, float sz) {
+  int sz10 = max(10, int(roundf(sz * 10.f)));
+  uint64_t key = (uint64_t(kind) << 32) | uint64_t(sz10);
+  auto it = iconGeoCache.find(key);
+  if (it != iconGeoCache.end()) return it->second;
+
   ID2D1PathGeometry *geo = nullptr;
-  if (FAILED(d2dFactory->CreatePathGeometry(&geo))) return;
+  if (FAILED(d2dFactory->CreatePathGeometry(&geo))) return nullptr;
   ID2D1GeometrySink *sink = nullptr;
   if (SUCCEEDED(geo->Open(&sink))) {
-    float r = sz * 0.5f;
-    sink->BeginFigure(D2D1::Point2F(cx - r * 0.58f, cy - r * 0.85f), D2D1_FIGURE_BEGIN_FILLED);
-    sink->AddLine(D2D1::Point2F(cx + r * 0.88f, cy));
-    sink->AddLine(D2D1::Point2F(cx - r * 0.58f, cy + r * 0.85f));
-    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+    float s = sz10 / 10.f;
+    if (kind == 0) { // Play triangle
+      float r = s * 0.5f;
+      sink->BeginFigure(D2D1::Point2F(-r * 0.58f, -r * 0.85f), D2D1_FIGURE_BEGIN_FILLED);
+      sink->AddLine(D2D1::Point2F(r * 0.88f, 0.f));
+      sink->AddLine(D2D1::Point2F(-r * 0.58f, r * 0.85f));
+      sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+    } else if (kind == 1) { // Replay arc + arrowhead
+      float r = s * 0.44f;
+      float a0 = -2.35f, a1 = 2.45f;
+      D2D1_POINT_2F p0 = D2D1::Point2F(cosf(a0) * r, sinf(a0) * r);
+      D2D1_POINT_2F p1 = D2D1::Point2F(cosf(a1) * r, sinf(a1) * r);
+      sink->BeginFigure(p0, D2D1_FIGURE_BEGIN_HOLLOW);
+      sink->AddArc(D2D1::ArcSegment(p1, D2D1::SizeF(r, r), 0.f,
+                                    D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                                    D2D1_ARC_SIZE_LARGE));
+      sink->EndFigure(D2D1_FIGURE_END_OPEN);
+      float ah = s * 0.28f;
+      sink->BeginFigure(D2D1::Point2F(p0.x, p0.y - ah * 0.8f), D2D1_FIGURE_BEGIN_HOLLOW);
+      sink->AddLine(p0);
+      sink->AddLine(D2D1::Point2F(p0.x + ah * 0.95f, p0.y + ah * 0.1f));
+      sink->EndFigure(D2D1_FIGURE_END_OPEN);
+    } else if (kind == 2) { // Spinner 1.85rad arc
+      float r = s * 0.44f;
+      sink->BeginFigure(D2D1::Point2F(r, 0.f), D2D1_FIGURE_BEGIN_HOLLOW);
+      sink->AddArc(D2D1::ArcSegment(
+          D2D1::Point2F(cosf(1.85f) * r, sinf(1.85f) * r),
+          D2D1::SizeF(r, r), 0.f, D2D1_SWEEP_DIRECTION_CLOCKWISE,
+          D2D1_ARC_SIZE_SMALL));
+      sink->EndFigure(D2D1_FIGURE_END_OPEN);
+    } else if (kind >= 3 && kind <= 6) { // Chevron 0=up,1=right,2=down,3=left
+      int dir = kind - 3;
+      float r = s * 0.36f;
+      D2D1_POINT_2F p0{}, p1{}, p2{};
+      if (dir == 0) {
+        p0 = {-r, r * 0.45f}; p1 = {0.f, -r * 0.55f}; p2 = {r, r * 0.45f};
+      } else if (dir == 1) {
+        p0 = {-r * 0.45f, -r}; p1 = {r * 0.55f, 0.f}; p2 = {-r * 0.45f, r};
+      } else if (dir == 2) {
+        p0 = {-r, -r * 0.45f}; p1 = {0.f, r * 0.55f}; p2 = {r, -r * 0.45f};
+      } else {
+        p0 = {r * 0.45f, -r}; p1 = {-r * 0.55f, 0.f}; p2 = {r * 0.45f, r};
+      }
+      sink->BeginFigure(p0, D2D1_FIGURE_BEGIN_HOLLOW);
+      sink->AddLine(p1);
+      sink->AddLine(p2);
+      sink->EndFigure(D2D1_FIGURE_END_OPEN);
+    } else if (kind == 7) { // Checkmark
+      float r = s * 0.42f;
+      sink->BeginFigure(D2D1::Point2F(-r * 0.9f, r * 0.05f), D2D1_FIGURE_BEGIN_HOLLOW);
+      sink->AddLine(D2D1::Point2F(-r * 0.22f, r * 0.72f));
+      sink->AddLine(D2D1::Point2F(r * 0.95f, -r * 0.62f));
+      sink->EndFigure(D2D1_FIGURE_END_OPEN);
+    }
     sink->Close();
     sink->Release();
   }
-  ID2D1SolidColorBrush *br = nullptr;
-  if (SUCCEEDED(rt->CreateSolidColorBrush(toD2d(rgb), &br))) {
-    rt->FillGeometry(geo, br);
-    br->Release();
-  }
-  geo->Release();
+  iconGeoCache[key] = geo;
+  return geo;
+}
+
+static void drawPlayIcon(float cx, float cy, float sz, uint32_t rgb) {
+  ID2D1PathGeometry *geo = getIconGeo(0, sz);
+  if (!geo) return;
+  rt->SetTransform(D2D1::Matrix3x2F::Translation(cx, cy));
+  rt->FillGeometry(geo, getSolidBrush(rgb));
+  rt->SetTransform(D2D1::Matrix3x2F::Identity());
 }
 
 static void drawPauseIcon(float cx, float cy, float sz, uint32_t rgb) {
@@ -850,123 +1021,44 @@ static void drawPauseIcon(float cx, float cy, float sz, uint32_t rgb) {
 }
 
 static void drawReplayIcon(float cx, float cy, float sz, uint32_t rgb) {
-  float r = sz * 0.44f;
+  ID2D1PathGeometry *geo = getIconGeo(1, sz);
+  if (!geo) return;
   float sw = max(1.5f, SF(1.7f));
-  ID2D1PathGeometry *geo = nullptr;
-  if (FAILED(d2dFactory->CreatePathGeometry(&geo))) return;
-  ID2D1GeometrySink *sink = nullptr;
-  if (SUCCEEDED(geo->Open(&sink))) {
-    // 280-degree clockwise arc starting from top-right
-    float a0 = -2.35f, a1 = 2.45f;
-    D2D1_POINT_2F p0 = D2D1::Point2F(cx + cosf(a0) * r, cy + sinf(a0) * r);
-    D2D1_POINT_2F p1 = D2D1::Point2F(cx + cosf(a1) * r, cy + sinf(a1) * r);
-    sink->BeginFigure(p0, D2D1_FIGURE_BEGIN_HOLLOW);
-    sink->AddArc(D2D1::ArcSegment(p1, D2D1::SizeF(r, r), 0.f,
-                                  D2D1_SWEEP_DIRECTION_CLOCKWISE,
-                                  D2D1_ARC_SIZE_LARGE));
-    sink->EndFigure(D2D1_FIGURE_END_OPEN);
-    // Arrowhead at p0
-    float ah = sz * 0.28f;
-    sink->BeginFigure(D2D1::Point2F(p0.x, p0.y - ah * 0.8f), D2D1_FIGURE_BEGIN_HOLLOW);
-    sink->AddLine(p0);
-    sink->AddLine(D2D1::Point2F(p0.x + ah * 0.95f, p0.y + ah * 0.1f));
-    sink->EndFigure(D2D1_FIGURE_END_OPEN);
-    sink->Close();
-    sink->Release();
-  }
-  ID2D1SolidColorBrush *br = nullptr;
-  if (SUCCEEDED(rt->CreateSolidColorBrush(toD2d(rgb), &br))) {
-    rt->DrawGeometry(geo, br, sw, roundStroke);
-    br->Release();
-  }
-  geo->Release();
+  rt->SetTransform(D2D1::Matrix3x2F::Translation(cx, cy));
+  rt->DrawGeometry(geo, getSolidBrush(rgb), sw, roundStroke);
+  rt->SetTransform(D2D1::Matrix3x2F::Identity());
 }
 
 static void drawSpinnerIcon(float cx, float cy, float sz, uint32_t rgb, uint32_t trackRgb) {
   float r = sz * 0.44f;
   float sw = max(1.6f, SF(1.8f));
-  ID2D1SolidColorBrush *tbr = nullptr;
-  if (SUCCEEDED(rt->CreateSolidColorBrush(toD2d(trackRgb, 0.7f), &tbr))) {
-    rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), r, r), tbr, sw);
-    tbr->Release();
-  }
-  double angle = (GetTickCount64() % 1000) / 1000.0 * 6.2831853;
-  float a0 = float(angle), a1 = float(angle + 1.85);
-  ID2D1PathGeometry *geo = nullptr;
-  if (FAILED(d2dFactory->CreatePathGeometry(&geo))) return;
-  ID2D1GeometrySink *sink = nullptr;
-  if (SUCCEEDED(geo->Open(&sink))) {
-    sink->BeginFigure(D2D1::Point2F(cx + cosf(a0) * r, cy + sinf(a0) * r),
-                      D2D1_FIGURE_BEGIN_HOLLOW);
-    sink->AddArc(D2D1::ArcSegment(
-        D2D1::Point2F(cx + cosf(a1) * r, cy + sinf(a1) * r),
-        D2D1::SizeF(r, r), 0.f, D2D1_SWEEP_DIRECTION_CLOCKWISE,
-        D2D1_ARC_SIZE_SMALL));
-    sink->EndFigure(D2D1_FIGURE_END_OPEN);
-    sink->Close();
-    sink->Release();
-  }
-  ID2D1SolidColorBrush *br = nullptr;
-  if (SUCCEEDED(rt->CreateSolidColorBrush(toD2d(rgb), &br))) {
-    rt->DrawGeometry(geo, br, sw, roundStroke);
-    br->Release();
-  }
-  geo->Release();
+  rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), r, r),
+                  getSolidBrush(trackRgb, 0.7f), sw);
+  ID2D1PathGeometry *geo = getIconGeo(2, sz);
+  if (!geo) return;
+  float deg = float((GetTickCount64() % 1000) * 0.36);
+  rt->SetTransform(D2D1::Matrix3x2F::Rotation(deg) *
+                   D2D1::Matrix3x2F::Translation(cx, cy));
+  rt->DrawGeometry(geo, getSolidBrush(rgb), sw, roundStroke);
+  rt->SetTransform(D2D1::Matrix3x2F::Identity());
 }
 
 static void drawChevron(float cx, float cy, float sz, int dir, uint32_t rgb, float alpha = 1.f) {
-  // dir: 0=up, 1=right, 2=down, 3=left
-  float r = sz * 0.36f;
+  ID2D1PathGeometry *geo = getIconGeo(3 + clamp(dir, 0, 3), sz);
+  if (!geo) return;
   float sw = max(1.4f, SF(1.6f));
-  D2D1_POINT_2F p0{}, p1{}, p2{};
-  if (dir == 0) {
-    p0 = {cx - r, cy + r * 0.45f}; p1 = {cx, cy - r * 0.55f}; p2 = {cx + r, cy + r * 0.45f};
-  } else if (dir == 1) {
-    p0 = {cx - r * 0.45f, cy - r}; p1 = {cx + r * 0.55f, cy}; p2 = {cx - r * 0.45f, cy + r};
-  } else if (dir == 2) {
-    p0 = {cx - r, cy - r * 0.45f}; p1 = {cx, cy + r * 0.55f}; p2 = {cx + r, cy - r * 0.45f};
-  } else {
-    p0 = {cx + r * 0.45f, cy - r}; p1 = {cx - r * 0.55f, cy}; p2 = {cx + r * 0.45f, cy + r};
-  }
-  ID2D1PathGeometry *geo = nullptr;
-  if (FAILED(d2dFactory->CreatePathGeometry(&geo))) return;
-  ID2D1GeometrySink *sink = nullptr;
-  if (SUCCEEDED(geo->Open(&sink))) {
-    sink->BeginFigure(p0, D2D1_FIGURE_BEGIN_HOLLOW);
-    sink->AddLine(p1);
-    sink->AddLine(p2);
-    sink->EndFigure(D2D1_FIGURE_END_OPEN);
-    sink->Close();
-    sink->Release();
-  }
-  ID2D1SolidColorBrush *br = nullptr;
-  if (SUCCEEDED(rt->CreateSolidColorBrush(toD2d(rgb, alpha), &br))) {
-    rt->DrawGeometry(geo, br, sw, roundStroke);
-    br->Release();
-  }
-  geo->Release();
+  rt->SetTransform(D2D1::Matrix3x2F::Translation(cx, cy));
+  rt->DrawGeometry(geo, getSolidBrush(rgb, alpha), sw, roundStroke);
+  rt->SetTransform(D2D1::Matrix3x2F::Identity());
 }
 
 static void drawCheckIcon(float cx, float cy, float sz, uint32_t rgb) {
-  float r = sz * 0.42f;
+  ID2D1PathGeometry *geo = getIconGeo(7, sz);
+  if (!geo) return;
   float sw = max(1.6f, SF(1.8f));
-  ID2D1PathGeometry *geo = nullptr;
-  if (FAILED(d2dFactory->CreatePathGeometry(&geo))) return;
-  ID2D1GeometrySink *sink = nullptr;
-  if (SUCCEEDED(geo->Open(&sink))) {
-    sink->BeginFigure(D2D1::Point2F(cx - r * 0.9f, cy + r * 0.05f), D2D1_FIGURE_BEGIN_HOLLOW);
-    sink->AddLine(D2D1::Point2F(cx - r * 0.22f, cy + r * 0.72f));
-    sink->AddLine(D2D1::Point2F(cx + r * 0.95f, cy - r * 0.62f));
-    sink->EndFigure(D2D1_FIGURE_END_OPEN);
-    sink->Close();
-    sink->Release();
-  }
-  ID2D1SolidColorBrush *br = nullptr;
-  if (SUCCEEDED(rt->CreateSolidColorBrush(toD2d(rgb), &br))) {
-    rt->DrawGeometry(geo, br, sw, roundStroke);
-    br->Release();
-  }
-  geo->Release();
+  rt->SetTransform(D2D1::Matrix3x2F::Translation(cx, cy));
+  rt->DrawGeometry(geo, getSolidBrush(rgb), sw, roundStroke);
+  rt->SetTransform(D2D1::Matrix3x2F::Identity());
 }
 
 static void drawCcBadgeIcon(float x, float y, float w, float h, uint32_t rgb) {
@@ -1026,6 +1118,22 @@ static float getHover(int id) {
   return it != hoverAlpha.end() ? it->second : 0.f;
 }
 
+static int findActiveCueIndex(double t) {
+  for (int i = int(lines.size()) - 1; i >= 0; --i) {
+    if (t >= lines[i].start) return i;
+  }
+  return -1;
+}
+
+static const wstring &activeCaptionRef() {
+  static const wstring kEmpty;
+  if (lang >= off) return kEmpty;
+  int ci = findActiveCueIndex(pos);
+  if (ci < 0) return kEmpty;
+  const auto &l = lines[ci];
+  return l.txt[lang].empty() ? l.txt[0] : l.txt[lang];
+}
+
 static bool stepAnimations() {
   ULONGLONG now = GetTickCount64();
   float dt = lastFrameTick ? min(0.05f, float(now - lastFrameTick) / 1000.f) : 0.016f;
@@ -1040,6 +1148,7 @@ static bool stepAnimations() {
     crimsonAnimStart = now;
     if (gReducedMotion) crimsonT = targetRed ? 1.f : 0.f;
     applyDwmTheme(root, blendedPalette(targetRed ? 1.f : 0.f));
+    active = true;
   }
   if (!gReducedMotion && crimsonAnimStart > 0) {
     float p = float(now - crimsonAnimStart) / 320.f;
@@ -1087,6 +1196,52 @@ static bool stepAnimations() {
   return active;
 }
 
+static void drawScrubberRow(const Palette &pal, float dockX, float dockY, float dockW) {
+  float innerPad = SF(14.f);
+  float scrubRowY = dockY + SF(10.f);
+  float scrubRowH = SF(20.f);
+  float timeW = SF(34.f);
+  float trackX = dockX + innerPad + timeW + SF(8.f);
+  float trackRight = dockX + dockW - innerPad - timeW - SF(8.f);
+  float trackW = max(SF(40.f), trackRight - trackX);
+  float trackMidY = scrubRowY + scrubRowH * 0.5f;
+
+  gScrubTrack = {int(trackX), int(scrubRowY - SF(4.f)), int(trackRight),
+                 int(scrubRowY + scrubRowH + SF(4.f))};
+
+  uint32_t totalTimeCol = blendRgb(pal.textMuted, pal.textSecondary, 0.55f);
+  drawText(formatTime(pos), dockX + innerPad, scrubRowY, timeW, scrubRowH,
+           SF(11.5f), DWRITE_FONT_WEIGHT_MEDIUM, pal.textSecondary, 1.f,
+           DWRITE_TEXT_ALIGNMENT_LEADING);
+  drawText(formatTime(duration), trackRight + SF(8.f), scrubRowY, timeW, scrubRowH,
+           SF(11.5f), DWRITE_FONT_WEIGHT_MEDIUM, totalTimeCol, 1.f,
+           DWRITE_TEXT_ALIGNMENT_TRAILING);
+
+  float trackH = SF(4.5f) + SF(2.0f) * sliderHoverT;
+  float trackTop = trackMidY - trackH * 0.5f;
+  fillRound(trackX, trackTop, trackW, trackH, trackH * 0.5f, pal.bgControl);
+
+  float ratio = (duration > 0.0) ? float(clamp(pos / duration, 0.0, 1.0)) : 0.f;
+  float fillW = trackW * ratio;
+  if (fillW > 0.5f) {
+    fillGradRound(trackX, trackTop, max(trackH, fillW), trackH, trackH * 0.5f,
+                  pal.accent, 1.f, pal.accentHover, 1.f);
+  }
+  if (duration > 0.0) {
+    float knobR = SF(3.5f) + SF(2.8f) * sliderHoverT;
+    float knobX = clamp(trackX + fillW, trackX + knobR, trackRight - knobR);
+    if (sliderHoverT > 0.05f) {
+      rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(knobX, trackMidY),
+                                    knobR + SF(3.f), knobR + SF(3.f)),
+                      getSolidBrush(pal.accent, 0.28f * sliderHoverT));
+    }
+    rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(knobX, trackMidY), knobR, knobR),
+                    getSolidBrush(pal.textPrimary));
+    rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(knobX, trackMidY), knobR, knobR),
+                    getSolidBrush(pal.accent), max(1.2f, SF(1.4f)));
+  }
+}
+
 void paint() {
   PAINTSTRUCT ps;
   HDC h = BeginPaint(root, &ps);
@@ -1102,8 +1257,6 @@ void paint() {
   }
 
   Palette pal = blendedPalette(crimsonT);
-  buttons.clear();
-
   UiLayout lay = computeLayout(W, H);
   const int headerH = lay.headerH;
   const int outerX = lay.outerX;
@@ -1119,6 +1272,52 @@ void paint() {
   const int iconSz = S(24);
   const int iconY = (headerH - iconSz) / 2;
 
+  bool partialScrubCap = !buttons.empty() && !loading && !failed && !ended &&
+                         ps.rcPaint.left >= outerX && ps.rcPaint.right <= W - outerX &&
+                         ps.rcPaint.top >= captionTop &&
+                         ps.rcPaint.bottom <= dockTop + S(36);
+
+  if (partialScrubCap) {
+    rt->BeginDraw();
+    rt->PushAxisAlignedClip(
+        D2D1::RectF(float(ps.rcPaint.left), float(ps.rcPaint.top),
+                    float(ps.rcPaint.right), float(ps.rcPaint.bottom)),
+        D2D1_ANTIALIAS_MODE_ALIASED);
+
+    if (ps.rcPaint.top < captionTop + captionH && ps.rcPaint.bottom > captionTop) {
+      fillRect(float(outerX), float(captionTop), float(W - outerX * 2), float(captionH),
+               pal.bgWindow);
+      const wstring &subRef = activeCaptionRef();
+      float capX = float(outerX + S(12));
+      float capW = float(W - (outerX + S(12)) * 2);
+      drawCaptionD2D(capX, float(captionTop), capW, float(captionH), subRef,
+                     pal.textPrimary, lang);
+    }
+
+    if (ps.rcPaint.top < dockTop + S(36) && ps.rcPaint.bottom > dockTop) {
+      float dockX = float(outerX);
+      float dockY = float(dockTop);
+      float dockW = float(W - outerX * 2);
+      fillRect(dockX + SF(10.f), dockY + SF(4.f), dockW - SF(20.f), SF(32.f), pal.bgCard);
+      drawScrubberRow(pal, dockX, dockY, dockW);
+    }
+
+    rt->PopAxisAlignedClip();
+    HRESULT hr = rt->EndDraw();
+    if (hr == D2DERR_RECREATE_TARGET) {
+      releaseDeviceBrushes();
+      if (rt) { rt->Release(); rt = nullptr; }
+    }
+    int rw = ps.rcPaint.right - ps.rcPaint.left;
+    int rh = ps.rcPaint.bottom - ps.rcPaint.top;
+    if (rw > 0 && rh > 0)
+      BitBlt(h, ps.rcPaint.left, ps.rcPaint.top, rw, rh, memDC,
+             ps.rcPaint.left, ps.rcPaint.top, SRCCOPY);
+    EndPaint(root, &ps);
+    return;
+  }
+
+  buttons.clear();
   rt->BeginDraw();
 
   // 1. Window base canvas (pure AMOLED black)
@@ -1259,15 +1458,14 @@ void paint() {
   strokeRound(stageX, stageY, stageW, stageH, SF(kCardRadius), stageBorder, 1.f, 1.f);
 
   // Loading / Failed states inside the stage card
-  wstring sub;
-  if (lang < off)
-    for (auto &l : lines)
-      if (pos >= l.start)
-        sub = l.txt[lang].empty() ? l.txt[0] : l.txt[lang];
-  if (ended)
-    sub = idx == 4 ? L10(L"Rehber tamamlandı.", L"Guide complete.")
-                   : L10(L"Ders bitti. Sonraki derse geçmek için → tuşuna bas.",
-                         L"Lesson complete. Press → for the next lesson.");
+  const wstring *subPtr = &activeCaptionRef();
+  wstring subOwned;
+  if (ended) {
+    subOwned = idx == 4 ? L10(L"Rehber tamamlandı.", L"Guide complete.")
+                        : L10(L"Ders bitti. Sonraki derse geçmek için → tuşuna bas.",
+                              L"Lesson complete. Press → for the next lesson.");
+    subPtr = &subOwned;
+  }
 
   if (loading || failed) {
     float cx = stageX + stageW * 0.5f;
@@ -1288,15 +1486,18 @@ void paint() {
                       pal.accentHover, 1.f);
       drawText(to_wstring(progress) + L"%", stageX, barY + SF(12.f), stageW, SF(20.f),
                SF(12.f), DWRITE_FONT_WEIGHT_MEDIUM, pal.textSecondary);
-      sub = L"You can move ahead or skip at any time.";
+      subOwned = L"You can move ahead or skip at any time.";
+      subPtr = &subOwned;
     } else {
       fillRound(cx - SF(22.f), cy - SF(56.f), SF(44.f), SF(44.f), SF(22.f), pal.accentSoft);
       drawReplayIcon(cx, cy - SF(34.f), SF(20.f), pal.accent);
       drawText(L"Video unavailable", stageX + SF(24.f), cy - SF(4.f), stageW - SF(48.f),
                SF(28.f), SF(18.f), DWRITE_FONT_WEIGHT_SEMI_BOLD, pal.textPrimary);
-      sub = L"Check your connection and retry, or continue without watching.";
+      subOwned = L"Check your connection and retry, or continue without watching.";
+      subPtr = &subOwned;
     }
   }
+  const wstring &sub = *subPtr;
 
   // 4. Caption Strip (untouched subtitle content, elevated Cueway typography)
   float capX = float(outerX + S(12));
@@ -1333,56 +1534,7 @@ void paint() {
 
   // 5a. Scrubber Row (elapsed time + gradient pill track + hover knob + total time)
   float innerPad = SF(14.f);
-  float scrubRowY = dockY + SF(10.f);
-  float scrubRowH = SF(20.f);
-  float timeW = SF(34.f);
-  float trackX = dockX + innerPad + timeW + SF(8.f);
-  float trackRight = dockX + dockW - innerPad - timeW - SF(8.f);
-  float trackW = max(SF(40.f), trackRight - trackX);
-  float trackMidY = scrubRowY + scrubRowH * 0.5f;
-
-  gScrubTrack = {int(trackX), int(scrubRowY - SF(4.f)), int(trackRight),
-                 int(scrubRowY + scrubRowH + SF(4.f))};
-
-  uint32_t totalTimeCol = blendRgb(pal.textMuted, pal.textSecondary, 0.55f);
-  drawText(formatTime(pos), dockX + innerPad, scrubRowY, timeW, scrubRowH,
-           SF(11.5f), DWRITE_FONT_WEIGHT_MEDIUM, pal.textSecondary, 1.f,
-           DWRITE_TEXT_ALIGNMENT_LEADING);
-  drawText(formatTime(duration), trackRight + SF(8.f), scrubRowY, timeW, scrubRowH,
-           SF(11.5f), DWRITE_FONT_WEIGHT_MEDIUM, totalTimeCol, 1.f,
-           DWRITE_TEXT_ALIGNMENT_TRAILING);
-
-  float trackH = SF(4.5f) + SF(2.0f) * sliderHoverT;
-  float trackTop = trackMidY - trackH * 0.5f;
-  fillRound(trackX, trackTop, trackW, trackH, trackH * 0.5f, pal.bgControl);
-
-  float ratio = (duration > 0.0) ? float(clamp(pos / duration, 0.0, 1.0)) : 0.f;
-  float fillW = trackW * ratio;
-  if (fillW > 0.5f) {
-    fillGradRound(trackX, trackTop, max(trackH, fillW), trackH, trackH * 0.5f,
-                  pal.accent, 1.f, pal.accentHover, 1.f);
-  }
-  if (duration > 0.0) {
-    float knobR = SF(3.5f) + SF(2.8f) * sliderHoverT;
-    float knobX = clamp(trackX + fillW, trackX + knobR, trackRight - knobR);
-    ID2D1SolidColorBrush *kFill = nullptr;
-    ID2D1SolidColorBrush *kRing = nullptr;
-    if (sliderHoverT > 0.05f &&
-        SUCCEEDED(rt->CreateSolidColorBrush(toD2d(pal.accent, 0.28f * sliderHoverT), &kRing))) {
-      rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(knobX, trackMidY),
-                                    knobR + SF(3.f), knobR + SF(3.f)), kRing);
-      kRing->Release();
-    }
-    if (SUCCEEDED(rt->CreateSolidColorBrush(toD2d(pal.textPrimary), &kFill))) {
-      rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(knobX, trackMidY), knobR, knobR), kFill);
-      kFill->Release();
-    }
-    if (SUCCEEDED(rt->CreateSolidColorBrush(toD2d(pal.accent), &kRing))) {
-      rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(knobX, trackMidY), knobR, knobR),
-                      kRing, max(1.2f, SF(1.4f)));
-      kRing->Release();
-    }
-  }
+  drawScrubberRow(pal, dockX, dockY, dockW);
 
   // 5b. Controls Row inside Bottom Dock
   float ctrlY = dockY + SF(38.f);
@@ -1527,6 +1679,7 @@ void paint() {
 
   HRESULT hr = rt->EndDraw();
   if (hr == D2DERR_RECREATE_TARGET) {
+    releaseDeviceBrushes();
     if (rt) { rt->Release(); rt = nullptr; }
   }
 
@@ -1563,6 +1716,7 @@ LRESULT CALLBACK wnd(HWND w, UINT m, WPARAM a, LPARAM b) {
   }
   case WM_DPICHANGED: {
     gDpi = HIWORD(a);
+    releaseTextAndGeoCaches();
     loadBrandIcon(S(24));
     auto *suggested = reinterpret_cast<RECT *>(b);
     if (suggested) {
@@ -1727,9 +1881,26 @@ LRESULT CALLBACK wnd(HWND w, UINT m, WPARAM a, LPARAM b) {
       fastTimer = needFast;
     }
     static double lastPos = -1.0;
-    if (animating || fabs(pos - lastPos) > 0.04) {
+    if (animating) {
       lastPos = pos;
       InvalidateRect(w, nullptr, FALSE);
+    } else if (fabs(pos - lastPos) > 0.04) {
+      lastPos = pos;
+      if (!loading && !failed && !ended && !buttons.empty()) {
+        UiLayout lay = computeLayout(W, H);
+        RECT rcScrub{lay.outerX + S(10), lay.dockTop + S(4), W - lay.outerX - S(10),
+                     lay.dockTop + S(36)};
+        InvalidateRect(w, &rcScrub, FALSE);
+        int curCue = (lang < off) ? findActiveCueIndex(pos) : -1;
+        if (curCue != lastCueIdx) {
+          lastCueIdx = curCue;
+          RECT rcCap{lay.outerX, lay.captionTop, W - lay.outerX,
+                     lay.captionTop + lay.captionH};
+          InvalidateRect(w, &rcCap, FALSE);
+        }
+      } else {
+        InvalidateRect(w, nullptr, FALSE);
+      }
     }
     return 0;
   }

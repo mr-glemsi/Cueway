@@ -136,6 +136,19 @@ internal static unsafe partial class CoreAudio
         }
     }
 
+    public static int Enumerator_GetDevice(nint enumerator, string deviceId, out nint device)
+    {
+        device = 0;
+        if (enumerator == 0 || string.IsNullOrWhiteSpace(deviceId))
+            return -1;
+        nint* vtbl = *(nint**)enumerator;
+        fixed (char* pId = deviceId)
+        {
+            fixed (nint* pDev = &device)
+                return ((delegate* unmanaged[Stdcall]<nint, char*, nint*, int>)vtbl[5])(enumerator, pId, pDev);
+        }
+    }
+
     public static bool? TryGetDeviceDataFlow(nint enumerator, string? deviceId, out int dataFlow)
     {
         dataFlow = eRender;

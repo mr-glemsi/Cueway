@@ -23,9 +23,10 @@ internal enum GlobalHotkeySlot
 
 internal sealed class StateStore : IDisposable
 {
-    private const int DEFERRED_SAVE_DELAY_MS = 800;
+    private const int DEFERRED_SAVE_DELAY_MS = 350;
 
     private readonly object _lock = new();
+    private readonly object _diskWriteLock = new();
     private readonly string _filePath;
     private AppState _state;
     private volatile AppSettings _cachedSettingsSnapshot = new();
@@ -33,6 +34,7 @@ internal sealed class StateStore : IDisposable
     private readonly ConcurrentDictionary<string, (string DisplayName, string ExePath, long LastSeenTick)> _discoveredFastCache = new(StringComparer.OrdinalIgnoreCase);
     private volatile HashSet<string> _ignoredAppKeysCache = new(StringComparer.OrdinalIgnoreCase);
     private volatile Dictionary<string, int> _savedSiteVolumesCache = new(StringComparer.OrdinalIgnoreCase);
+    private volatile HashSet<string> _gameBlacklistCache = new(StringComparer.OrdinalIgnoreCase);
     private System.Threading.Timer? _deferredSaveTimer;
     private bool _deferredSavePending;
     private bool _disposed;
@@ -138,7 +140,7 @@ internal sealed class StateStore : IDisposable
         var fresh = new AppState();
         fresh.Settings.LastSeenVersion = Startup.AppUpdateService.GetCurrentAppVersion();
         NormalizeSettings(fresh.Settings);
-        SaveInternal(fresh);
+        WriteUtf8BytesToDisk(SerializeLockedForDisk(fresh));
         return fresh;
     }
 
@@ -188,7 +190,7 @@ internal sealed class StateStore : IDisposable
             s.MpvPipeName = "mpvsocket";
     }
 
-    private void SaveInternal(AppState state)
+    private byte[]? SerializeLockedForDisk(AppState state)
     {
         _deferredSavePending = false;
         try
@@ -199,47 +201,54 @@ internal sealed class StateStore : IDisposable
         {
         }
 
-        string json;
         try
         {
-            json = JsonSerializer.Serialize(state, AppJsonContext.Default.AppState);
+            return JsonSerializer.SerializeToUtf8Bytes(state, AppJsonContext.Default.AppState);
         }
         catch
         {
-            return;
+            return null;
         }
+    }
 
-        string tempPath = $"{_filePath}.{Environment.ProcessId}.tmp";
-        byte[] utf8 = System.Text.Encoding.UTF8.GetBytes(json);
-        for (int attempt = 0; attempt < 4; attempt++)
+    private void WriteUtf8BytesToDisk(byte[]? utf8)
+    {
+        if (utf8 == null || utf8.Length == 0)
+            return;
+
+        lock (_diskWriteLock)
         {
+            string tempPath = $"{_filePath}.{Environment.ProcessId}.tmp";
+            for (int attempt = 0; attempt < 4; attempt++)
+            {
+                try
+                {
+                    using (var fs = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                    {
+                        fs.Write(utf8, 0, utf8.Length);
+                        fs.Flush(flushToDisk: true);
+                    }
+                    File.Move(tempPath, _filePath, overwrite: true);
+                    return;
+                }
+                catch (IOException) when (attempt < 3)
+                {
+                    Thread.Sleep(25);
+                }
+                catch
+                {
+                    break;
+                }
+            }
             try
             {
-                using (var fs = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None))
-                {
-                    fs.Write(utf8, 0, utf8.Length);
-                    fs.Flush(flushToDisk: true);
-                }
-                File.Move(tempPath, _filePath, overwrite: true);
-                return;
-            }
-            catch (IOException) when (attempt < 3)
-            {
-                Thread.Sleep(25);
+                if (File.Exists(tempPath))
+                    File.Delete(tempPath);
             }
             catch
             {
-                break;
+                // Ignore cleanup failure
             }
-        }
-        try
-        {
-            if (File.Exists(tempPath))
-                File.Delete(tempPath);
-        }
-        catch
-        {
-            // Ignore cleanup failure
         }
     }
 
@@ -247,10 +256,7 @@ internal sealed class StateStore : IDisposable
     {
         _deferredSavePending = true;
         if (_disposed)
-        {
-            SaveInternal(_state);
             return;
-        }
 
         _deferredSaveTimer ??= new System.Threading.Timer(OnDeferredSaveTimer, null, Timeout.Infinite, Timeout.Infinite);
         try
@@ -259,7 +265,6 @@ internal sealed class StateStore : IDisposable
         }
         catch (ObjectDisposedException)
         {
-            SaveInternal(_state);
         }
     }
 
@@ -267,12 +272,14 @@ internal sealed class StateStore : IDisposable
 
     public void FlushPendingSave()
     {
+        byte[]? utf8;
         lock (_lock)
         {
             if (!_deferredSavePending)
                 return;
-            SaveInternal(_state);
+            utf8 = SerializeLockedForDisk(_state);
         }
+        WriteUtf8BytesToDisk(utf8);
     }
 
     private void RebuildCachesLocked()
@@ -343,6 +350,22 @@ internal sealed class StateStore : IDisposable
         }
         _ignoredAppKeysCache = ignoredSet;
 
+        var blacklistSet = new HashSet<string>(s.GameBlacklistExes.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (var rawBlack in s.GameBlacklistExes)
+        {
+            if (string.IsNullOrWhiteSpace(rawBlack))
+                continue;
+            string norm = Path.GetFileNameWithoutExtension(rawBlack.Trim());
+            if (!string.IsNullOrEmpty(norm))
+                blacklistSet.Add(norm);
+        }
+        _gameBlacklistCache = blacklistSet;
+
+        RebuildPriorityCachesLocked();
+    }
+
+    private void RebuildPriorityCachesLocked()
+    {
         long nowTick = Environment.TickCount64;
         var prio = new Dictionary<string, int>(_state.PriorityApps.Count, StringComparer.OrdinalIgnoreCase);
         _discoveredFastCache.Clear();
@@ -355,6 +378,9 @@ internal sealed class StateStore : IDisposable
         }
         _priorityIndexCache = prio;
     }
+
+    public bool IsGameBlacklisted(string? normalizedProcessName)
+        => !string.IsNullOrEmpty(normalizedProcessName) && _gameBlacklistCache.Contains(normalizedProcessName);
 
     public AppSettings GetSettingsSnapshot() => _cachedSettingsSnapshot;
 
@@ -388,7 +414,7 @@ internal sealed class StateStore : IDisposable
             UI.Theme.SetCustomThemes(_state.Settings.CustomThemes);
             UI.Theme.SetTheme(_state.Settings.Theme);
             RebuildCachesLocked();
-            SaveInternal(_state);
+            ScheduleDeferredSaveLocked();
         }
         StateChanged?.Invoke();
     }
@@ -419,7 +445,7 @@ internal sealed class StateStore : IDisposable
             UI.Theme.SetCustomThemes(_state.Settings.CustomThemes);
             UI.Theme.SetTheme(_state.Settings.Theme);
             RebuildCachesLocked();
-            SaveInternal(_state);
+            ScheduleDeferredSaveLocked();
         }
         StateChanged?.Invoke();
     }
@@ -460,8 +486,8 @@ internal sealed class StateStore : IDisposable
                 existing.LastSeenUtc = DateTimeOffset.UtcNow;
                 if (changed)
                 {
-                    RebuildCachesLocked();
-                    SaveInternal(_state);
+                    RebuildPriorityCachesLocked();
+                    ScheduleDeferredSaveLocked();
                 }
                 else
                 {
@@ -477,8 +503,8 @@ internal sealed class StateStore : IDisposable
                     ExePath = exePath,
                     LastSeenUtc = DateTimeOffset.UtcNow
                 });
-                RebuildCachesLocked();
-                SaveInternal(_state);
+                RebuildPriorityCachesLocked();
+                ScheduleDeferredSaveLocked();
                 changed = true;
             }
         }
@@ -506,8 +532,8 @@ internal sealed class StateStore : IDisposable
                     var item = _state.PriorityApps[idx];
                     _state.PriorityApps.RemoveAt(idx);
                     _state.PriorityApps.Insert(target, item);
-                    RebuildCachesLocked();
-                    SaveInternal(_state);
+                    RebuildPriorityCachesLocked();
+                    ScheduleDeferredSaveLocked();
                     moved = true;
                 }
             }
@@ -529,8 +555,8 @@ internal sealed class StateStore : IDisposable
                 var item = _state.PriorityApps[idx];
                 _state.PriorityApps.RemoveAt(idx);
                 _state.PriorityApps.Insert(0, item);
-                RebuildCachesLocked();
-                SaveInternal(_state);
+                RebuildPriorityCachesLocked();
+                ScheduleDeferredSaveLocked();
                 moved = true;
             }
         }
@@ -570,8 +596,8 @@ internal sealed class StateStore : IDisposable
                 else
                 {
                     _state.PriorityApps.Insert(insertIdx, item);
-                    RebuildCachesLocked();
-                    SaveInternal(_state);
+                    RebuildPriorityCachesLocked();
+                    ScheduleDeferredSaveLocked();
                     moved = true;
                 }
             }
@@ -629,7 +655,7 @@ internal sealed class StateStore : IDisposable
                     break;
             }
             RebuildCachesLocked();
-            SaveInternal(_state);
+            ScheduleDeferredSaveLocked();
         }
         StateChanged?.Invoke();
         return true;
@@ -651,7 +677,7 @@ internal sealed class StateStore : IDisposable
                 ClearDuplicateHotkeyLocked(normalized, exceptAppKey: appKey);
                 app.Hotkey = normalized;
                 RebuildCachesLocked();
-                SaveInternal(_state);
+                ScheduleDeferredSaveLocked();
                 updated = true;
             }
         }
@@ -746,8 +772,8 @@ internal sealed class StateStore : IDisposable
                 string.Equals(a.AppKey, appKey, StringComparison.OrdinalIgnoreCase));
             if (count > 0)
             {
-                RebuildCachesLocked();
-                SaveInternal(_state);
+                RebuildPriorityCachesLocked();
+                ScheduleDeferredSaveLocked();
                 removed = true;
             }
         }
@@ -763,8 +789,8 @@ internal sealed class StateStore : IDisposable
             if (_state.PriorityApps.Count == 0)
                 return;
             _state.PriorityApps.Clear();
-            RebuildCachesLocked();
-            SaveInternal(_state);
+            RebuildPriorityCachesLocked();
+            ScheduleDeferredSaveLocked();
         }
         StateChanged?.Invoke();
     }
@@ -859,7 +885,7 @@ internal sealed class StateStore : IDisposable
             UI.Theme.SetCustomThemes(_state.Settings.CustomThemes);
             UI.Theme.SetTheme(_state.Settings.Theme);
             RebuildCachesLocked();
-            SaveInternal(_state);
+            ScheduleDeferredSaveLocked();
         }
 
         StateChanged?.Invoke();
@@ -887,7 +913,7 @@ internal sealed class StateStore : IDisposable
                 UI.Theme.SetCustomThemes(_state.Settings.CustomThemes);
                 UI.Theme.SetTheme(_state.Settings.Theme);
                 RebuildCachesLocked();
-                SaveInternal(_state);
+                ScheduleDeferredSaveLocked();
             }
         }
 
@@ -931,7 +957,7 @@ internal sealed class StateStore : IDisposable
             if (changed)
             {
                 RebuildCachesLocked();
-                SaveInternal(_state);
+                ScheduleDeferredSaveLocked();
             }
         }
 
@@ -954,7 +980,7 @@ internal sealed class StateStore : IDisposable
             {
                 removed = true;
                 RebuildCachesLocked();
-                SaveInternal(_state);
+                ScheduleDeferredSaveLocked();
             }
         }
 
@@ -990,9 +1016,11 @@ internal sealed class StateStore : IDisposable
         if (_savedSiteVolumesCache.TryGetValue(cleanKey, out int cachedVol) && cachedVol == clamped)
             return;
 
+        bool countChanged = false;
         lock (_lock)
         {
             _state.Settings.SavedSiteVolumes ??= [];
+            int prevCount = _state.Settings.SavedSiteVolumes.Count;
             var existing = _state.Settings.SavedSiteVolumes.Find(e =>
                 string.Equals(e.AppKey, cleanKey, StringComparison.OrdinalIgnoreCase));
             if (existing != null)
@@ -1014,10 +1042,23 @@ internal sealed class StateStore : IDisposable
                     VolumePercent = clamped
                 });
             }
-            RebuildCachesLocked();
+
+            countChanged = _state.Settings.SavedSiteVolumes.Count != prevCount;
+            var nextMap = new Dictionary<string, int>(_state.Settings.SavedSiteVolumes.Count, StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in _state.Settings.SavedSiteVolumes)
+            {
+                if (!string.IsNullOrWhiteSpace(entry.AppKey))
+                    nextMap[entry.AppKey] = Math.Clamp(entry.VolumePercent, 1, 100);
+            }
+            _savedSiteVolumesCache = nextMap;
+
+            if (countChanged)
+                RebuildCachesLocked();
             ScheduleDeferredSaveLocked();
         }
-        StateChanged?.Invoke();
+
+        if (countChanged)
+            StateChanged?.Invoke();
     }
 
     public void ClearSavedSiteVolumes()
@@ -1031,7 +1072,7 @@ internal sealed class StateStore : IDisposable
                 return;
             _state.Settings.SavedSiteVolumes.Clear();
             RebuildCachesLocked();
-            SaveInternal(_state);
+            ScheduleDeferredSaveLocked();
         }
         StateChanged?.Invoke();
     }
@@ -1143,15 +1184,17 @@ internal sealed class StateStore : IDisposable
 
     public void Dispose()
     {
+        byte[]? utf8 = null;
         lock (_lock)
         {
             if (_disposed)
                 return;
             _disposed = true;
             if (_deferredSavePending)
-                SaveInternal(_state);
+                utf8 = SerializeLockedForDisk(_state);
             _deferredSaveTimer?.Dispose();
             _deferredSaveTimer = null;
         }
+        WriteUtf8BytesToDisk(utf8);
     }
 }

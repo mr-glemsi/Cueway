@@ -109,32 +109,72 @@ internal sealed unsafe class TrayController : IDisposable
         bool force = _forceRefresh;
         _forceRefresh = false;
 
-        if (!force &&
-            _added &&
-            _currentTrayIcon != 0 &&
-            _lastIsPlaying == isPlaying &&
-            _lastIsMuted == isMuted &&
-            _lastIsLocked == isLocked &&
-            _lastSleepMins == sleepMins &&
-            string.Equals(_lastAppKey, appKey, StringComparison.OrdinalIgnoreCase) &&
-            string.Equals(_lastExePath, exePath, StringComparison.OrdinalIgnoreCase) &&
-            string.Equals(_lastDisplayName, displayName, StringComparison.Ordinal) &&
-            string.Equals(_lastTip, tip, StringComparison.Ordinal) &&
-            string.Equals(_lastThemeId, themeId, StringComparison.OrdinalIgnoreCase))
+        bool iconDirty = force ||
+                         !_added ||
+                         _currentTrayIcon == 0 ||
+                         _lastIsPlaying != isPlaying ||
+                         _lastIsMuted != isMuted ||
+                         _lastIsLocked != isLocked ||
+                         !string.Equals(_lastAppKey, appKey, StringComparison.OrdinalIgnoreCase) ||
+                         !string.Equals(_lastExePath, exePath, StringComparison.OrdinalIgnoreCase) ||
+                         !string.Equals(_lastThemeId, themeId, StringComparison.OrdinalIgnoreCase);
+
+        bool tipDirty = force ||
+                        !_added ||
+                        _lastSleepMins != sleepMins ||
+                        !string.Equals(_lastDisplayName, displayName, StringComparison.Ordinal) ||
+                        !string.Equals(_lastTip, tip, StringComparison.Ordinal);
+
+        if (!iconDirty && !tipDirty)
+            return;
+
+        // Fast path: tooltip/sleep-minute change only — skip GDI+ HICON composition completely
+        if (!iconDirty && _added)
         {
+            var tipNid = new Win32.NOTIFYICONDATAW
+            {
+                cbSize = (uint)sizeof(Win32.NOTIFYICONDATAW),
+                hWnd = _hwndHost,
+                uID = TRAY_ICON_ID,
+                uFlags = Win32.NIF_TIP | Win32.NIF_SHOWTIP,
+                uTimeoutOrVersion = Win32.NOTIFYICON_VERSION_4
+            };
+            for (int i = 0; i < tip.Length && i < 127; i++)
+                tipNid.szTip[i] = tip[i];
+            tipNid.szTip[Math.Min(tip.Length, 127)] = '\0';
+
+            Win32.Shell_NotifyIconW(Win32.NIM_MODIFY, &tipNid);
+            _lastDisplayName = displayName;
+            _lastSleepMins = sleepMins;
+            _lastTip = tip;
             return;
         }
 
-        nint newIcon = _iconRenderer.CreateCompositeIcon(
-            appKey,
-            exePath,
-            displayName,
-            isPlaying,
-            isMuted,
-            isLocked,
-            size: 32);
+        nint newIcon;
+        bool ownsIcon;
+        if (string.IsNullOrWhiteSpace(appKey))
+        {
+            newIcon = _iconRenderer.GetBrandIcon(32);
+            ownsIcon = false;
+            if (newIcon == 0)
+            {
+                newIcon = _iconRenderer.CreateCompositeIcon(null, null, null, false, false, false, size: 32);
+                ownsIcon = newIcon != 0;
+            }
+        }
+        else
+        {
+            newIcon = _iconRenderer.CreateCompositeIcon(
+                appKey,
+                exePath,
+                displayName,
+                isPlaying,
+                isMuted,
+                isLocked,
+                size: 32);
+            ownsIcon = newIcon != 0;
+        }
 
-        bool ownsIcon = newIcon != 0;
         if (newIcon == 0)
             newIcon = Win32.LoadIconW(0, Win32.IDI_APPLICATION);
 

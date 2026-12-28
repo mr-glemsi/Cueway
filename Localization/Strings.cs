@@ -209,20 +209,44 @@ internal static class Strings
 
     // Dashboard Section Headings & Buttons
     public static string SecLivePlayer => T("CANLI OYNATICI", "LIVE PLAYER", "实时播放器", "REPRODUCTOR EN VIVO", "АКТИВНЫЙ ПЛЕЕР", "LIVE-PLAYER", "LECTEUR EN DIRECT", "ライブプレーヤー", "실시간 플레이어", "PLAYER ATIVO", "LETTORE ATTIVO", "AKTYWNY ODTWARZACZ", "AKTIIVINEN SOITIN");
-    public static string SecLivePlayersCount(int count) => T(
-        $"CANLI OYNATICILAR ({count})",
-        $"LIVE PLAYERS ({count})",
-        $"实时播放器 ({count})",
-        $"REPRODUCTORES EN VIVO ({count})",
-        $"АКТИВНЫЕ ПЛЕЕРЫ ({count})",
-        $"LIVE-PLAYER ({count})",
-        $"LECTEURS EN DIRECT ({count})",
-        $"ライブプレーヤー ({count})",
-        $"실시간 플레이어 ({count})",
-        $"PLAYERS ATIVOS ({count})",
-        $"LETTORI ATTIVI ({count})",
-        $"AKTYWNE ODTWARZACZE ({count})",
-        $"AKTIIVISET SOITTIMET ({count})");
+    private static (AppLanguage Lang, int Count, string Text) _secLivePlayersCache;
+    private static (AppLanguage Lang, int Browsers, int Tabs, string Text) _bridgeConnectedCache;
+    private static readonly string[] PercentTr = BuildPercentTable(prefix: true);
+    private static readonly string[] PercentOther = BuildPercentTable(prefix: false);
+    private static string[] BuildPercentTable(bool prefix)
+    {
+        var arr = new string[101];
+        for (int i = 0; i <= 100; i++)
+            arr[i] = prefix ? $"%{i}" : $"{i}%";
+        return arr;
+    }
+
+    public static string SecLivePlayersCount(int count)
+    {
+        var lang = Current;
+        var cached = _secLivePlayersCache;
+        if (cached.Text != null && cached.Lang == lang && cached.Count == count)
+            return cached.Text;
+
+        string text = lang switch
+        {
+            AppLanguage.En => $"LIVE PLAYERS ({count})",
+            AppLanguage.Zh => $"实时播放器 ({count})",
+            AppLanguage.Es => $"REPRODUCTORES EN VIVO ({count})",
+            AppLanguage.Ru => $"АКТИВНЫЕ ПЛЕЕРЫ ({count})",
+            AppLanguage.De => $"LIVE-PLAYER ({count})",
+            AppLanguage.Fr => $"LECTEURS EN DIRECT ({count})",
+            AppLanguage.Ja => $"ライブプレーヤー ({count})",
+            AppLanguage.Ko => $"실시간 플레이어 ({count})",
+            AppLanguage.Pt => $"PLAYERS ATIVOS ({count})",
+            AppLanguage.It => $"LETTORI ATTIVI ({count})",
+            AppLanguage.Pl => $"AKTYWNE ODTWARZACZE ({count})",
+            AppLanguage.Fi => $"AKTIIVISET SOITTIMET ({count})",
+            _ => $"CANLI OYNATICILAR ({count})"
+        };
+        _secLivePlayersCache = (lang, count, text);
+        return text;
+    }
     public static string SecNowPlaying => T("EN SON OYNATILAN", "LAST PLAYED", "最近播放", "ÚLTIMA REPRODUCCIÓN", "ПОСЛЕДНЕЕ ВОСПРОИЗВЕДЕНИЕ", "ZULETZT GESPIELT", "DERNIÈRE LECTURE", "最近の再生", "최근 재생", "ÚLTIMA REPRODUÇÃO", "ULTIMA RIPRODUZIONE", "OSTATNIO ODTWARZANE", "VIIMEKSI TOISTETTU");
     public static string NoNowPlayingTitle => T("Henüz Oynatılan Medya Yok", "No Recent Playback", "暂无播放记录", "Sin reproducción reciente", "Пока ничего не воспроизводилось", "Noch keine Wiedergabe", "Aucune lecture récente", "再生履歴はまだありません", "최근 재생 기록 없음", "Nenhuma reprodução recente", "Nessuna riproduzione recente", "Brak ostatnich odtworzeń", "Ei äskettäistä toistoa");
     public static string NoNowPlayingSub => T(
@@ -352,12 +376,25 @@ internal static class Strings
         "Valitse mieluisa väripaletti sovellukselle, otsikkopalkille ja OSD-ilmoituksille");
     public static string ThemeName(string themeId)
     {
+        if (TryGetBuiltInThemeName(themeId, out string builtIn))
+            return builtIn;
+
         var custom = UI.Theme.FindById(themeId);
         if (custom?.CustomName != null)
             return custom.CustomName;
 
-        return themeId.ToLowerInvariant() switch
+        string lower = themeId.ToLowerInvariant();
+        if (TryGetBuiltInThemeName(lower, out builtIn))
+            return builtIn;
+
+        return T("Koyu", "Dark", "深色", "Oscuro", "Тёмная", "Dunkel", "Sombre", "ダーク", "다크", "Escuro", "Scuro", "Ciemny", "Tumma");
+    }
+
+    private static bool TryGetBuiltInThemeName(string id, out string name)
+    {
+        name = id switch
         {
+            "dark" => T("Koyu", "Dark", "深色", "Oscuro", "Тёмная", "Dunkel", "Sombre", "ダーク", "다크", "Escuro", "Scuro", "Ciemny", "Tumma"),
             "light" => T("Açık", "Light", "浅色", "Claro", "Светлая", "Hell", "Clair", "ライト", "라이트", "Claro", "Chiaro", "Jasny", "Vaalea"),
             "midnight" => "AMOLED Black",
             "amoled_crimson" => T("Kırmızı AMOLED", "AMOLED Crimson", "深红 AMOLED", "AMOLED Carmesí", "AMOLED Кармин", "AMOLED Karmin", "AMOLED Carmin", "AMOLED クリムゾン", "AMOLED 크림슨", "AMOLED Carmesim", "AMOLED Cremisi", "AMOLED Karmazyn", "AMOLED Karmiini"),
@@ -381,8 +418,9 @@ internal static class Strings
             "everforest_light" => "Everforest Light",
             "ayu_light" => "Ayu Light",
             "gruvbox_light" => "Gruvbox Light Soft",
-            _ => T("Koyu", "Dark", "深色", "Oscuro", "Тёмная", "Dunkel", "Sombre", "ダーク", "다크", "Escuro", "Scuro", "Ciemny", "Tumma")
+            _ => string.Empty
         };
+        return name.Length > 0;
     }
 
     public static string BtnCustomTheme => T("+ Özel", "+ Custom", "+ 自定义", "+ Propio", "+ Своя", "+ Eigene", "+ Perso", "+ カスタム", "+ 커스텀", "+ Novo", "+ Nuovo", "+ Własny", "+ Oma");
@@ -442,34 +480,38 @@ internal static class Strings
     public static string VolBarStyleMinimal => T("Minimal Ray", "Minimal", "极简", "Minimal", "Минимал", "Minimal", "Minimal", "ミニマル", "미니멀", "Minimal", "Minimal", "Minimalny", "Minimal");
     public static string VolBarStyleCustom => T("Özel Renk", "Custom", "自定义", "Propio", "Свои", "Eigene", "Perso", "カスタム", "사용자", "Próprio", "Pers.", "Własny", "Oma");
     public static string BtnResetStyle => T("Sıfırla", "Reset", "重置", "Restablecer", "Сброс", "Zurücksetzen", "Réinit.", "リセット", "초기화", "Redefinir", "Ripristina", "Resetuj", "Nollaa");
-    public static string MsgCustomThemeSaved(string name) => T(
-        $"\"{name}\" teması kaydedildi ve uygulandı.",
-        $"Theme \"{name}\" saved and applied.",
-        $"主题“{name}”已保存并应用。",
-        $"Tema \"{name}\" guardado y aplicado.",
-        $"Тема «{name}» сохранена и применена.",
-        $"Design \"{name}\" gespeichert und aktiviert.",
-        $"Thème « {name} » enregistré et appliqué.",
-        $"テーマ「{name}」を保存して適用しました。",
-        $"테마 \"{name}\" 저장 및 적용 완료.",
-        $"Tema \"{name}\" salvo e aplicado.",
-        $"Tema \"{name}\" salvato e applicato.",
-        $"Motyw \"{name}\" został zapisany i zastosowany.",
-        $"Teema \"{name}\" tallennettu ja otettu käyttöön.");
-    public static string MsgCustomThemeDeleted(string name) => T(
-        $"\"{name}\" özel teması silindi.",
-        $"Custom theme \"{name}\" deleted.",
-        $"自定义主题“{name}”已删除。",
-        $"Tema personalizado \"{name}\" eliminado.",
-        $"Тема «{name}» удалена.",
-        $"Design \"{name}\" gelöscht.",
-        $"Thème « {name} » supprimé.",
-        $"テーマ「{name}」を削除しました。",
-        $"사용자 테마 \"{name}\" 삭제됨.",
-        $"Tema personalizado \"{name}\" excluído.",
-        $"Tema personalizzato \"{name}\" eliminato.",
-        $"Usunięto własny motyw \"{name}\".",
-        $"Oma teema \"{name}\" poistettu.");
+    public static string MsgCustomThemeSaved(string name) => Current switch
+    {
+        AppLanguage.En => $"Theme \"{name}\" saved and applied.",
+        AppLanguage.Zh => $"主题“{name}”已保存并应用。",
+        AppLanguage.Es => $"Tema \"{name}\" guardado y aplicado.",
+        AppLanguage.Ru => $"Тема «{name}» сохранена и применена.",
+        AppLanguage.De => $"Design \"{name}\" gespeichert und aktiviert.",
+        AppLanguage.Fr => $"Thème « {name} » enregistré et appliqué.",
+        AppLanguage.Ja => $"テーマ「{name}」を保存して適用しました。",
+        AppLanguage.Ko => $"테마 \"{name}\" 저장 및 적용 완료.",
+        AppLanguage.Pt => $"Tema \"{name}\" salvo e aplicado.",
+        AppLanguage.It => $"Tema \"{name}\" salvato e applicato.",
+        AppLanguage.Pl => $"Motyw \"{name}\" został zapisany i zastosowany.",
+        AppLanguage.Fi => $"Teema \"{name}\" tallennettu ja otettu käyttöön.",
+        _ => $"\"{name}\" teması kaydedildi ve uygulandı."
+    };
+    public static string MsgCustomThemeDeleted(string name) => Current switch
+    {
+        AppLanguage.En => $"Custom theme \"{name}\" deleted.",
+        AppLanguage.Zh => $"自定义主题“{name}”已删除。",
+        AppLanguage.Es => $"Tema personalizado \"{name}\" eliminado.",
+        AppLanguage.Ru => $"Тема «{name}» удалена.",
+        AppLanguage.De => $"Design \"{name}\" gelöscht.",
+        AppLanguage.Fr => $"Thème « {name} » supprimé.",
+        AppLanguage.Ja => $"テーマ「{name}」を削除しました。",
+        AppLanguage.Ko => $"사용자 테마 \"{name}\" 삭제됨.",
+        AppLanguage.Pt => $"Tema personalizado \"{name}\" excluído.",
+        AppLanguage.It => $"Tema personalizzato \"{name}\" eliminato.",
+        AppLanguage.Pl => $"Usunięto własny motyw \"{name}\".",
+        AppLanguage.Fi => $"Oma teema \"{name}\" poistettu.",
+        _ => $"\"{name}\" özel teması silindi."
+    };
 
     public static string SecSystemStartup => T("SİSTEM VE BAŞLANGIÇ", "SYSTEM & STARTUP", "系统与启动", "SISTEMA E INICIO", "СИСТЕМА И ЗАПУСК", "SYSTEM & AUTOSTART", "SYSTÈME & DÉMARRAGE", "システムと起動", "시스템 및 시작", "SISTEMA E INICIALIZAÇÃO", "SISTEMA E AVVIO", "SYSTEM I URUCHAMIANIE", "JÄRJESTELMÄ JA KÄYNNISTYS");
     public static string SetStartupTitle => T("Windows ile Başlat", "Start with Windows", "开机自动启动", "Iniciar con Windows", "Запускать с Windows", "Mit Windows starten", "Démarrer avec Windows", "Windows 起動時に自動起動", "Windows 시작 시 자동 실행", "Iniciar com o Windows", "Avvia con Windows", "Uruchamiaj z systemem Windows", "Käynnistä Windowsin mukana");
@@ -1275,22 +1317,32 @@ internal static class Strings
         "Controlla le normali schede dello stesso browser in modo indipendente senza rubare il focus",
         "Steruje zwykłymi kartami w tej samej przeglądarce niezależnie, bez odbierania fokusu",
         "Hallitsee saman selaimen välilehtiä itsenäisesti viemättä ikkunan kohdistusta");
-    public static string BadgeBridgeConnected(int browsers, int tabs) => Current switch
+    public static string BadgeBridgeConnected(int browsers, int tabs)
     {
-        AppLanguage.En => $"Connected ({browsers} • {tabs} {(tabs == 1 ? "tab" : "tabs")})",
-        AppLanguage.Zh => $"已连接 ({browsers} 浏览器 • {tabs} 标签页)",
-        AppLanguage.Es => $"Conectado ({browsers} • {tabs} {(tabs == 1 ? "pestaña" : "pestañas")})",
-        AppLanguage.Ru => $"Подкл. ({browsers} • {tabs} вкл.)",
-        AppLanguage.De => $"Verbunden ({browsers} • {tabs} {(tabs == 1 ? "Tab" : "Tabs")})",
-        AppLanguage.Fr => $"Connecté ({browsers} • {tabs} {(tabs == 1 ? "onglet" : "onglets")})",
-        AppLanguage.Ja => $"接続済み ({browsers} • {tabs} タブ)",
-        AppLanguage.Ko => $"연결됨 ({browsers} • {tabs}개 탭)",
-        AppLanguage.Pt => $"Conectado ({browsers} • {tabs} {(tabs == 1 ? "aba" : "abas")})",
-        AppLanguage.It => $"Connesso ({browsers} • {tabs} {(tabs == 1 ? "scheda" : "schede")})",
-        AppLanguage.Pl => $"Połączono ({browsers} • {tabs} {(tabs == 1 ? "karta" : (tabs % 10 is >= 2 and <= 4 && tabs % 100 is not (>= 12 and <= 14) ? "karty" : "kart"))})",
-        AppLanguage.Fi => $"Yhdistetty ({browsers} • {tabs} {(tabs == 1 ? "välilehti" : "välilehteä")})",
-        _ => $"Bağlı ({browsers} tarayıcı • {tabs} sekme)"
-    };
+        var lang = Current;
+        var cached = _bridgeConnectedCache;
+        if (cached.Text != null && cached.Lang == lang && cached.Browsers == browsers && cached.Tabs == tabs)
+            return cached.Text;
+
+        string text = lang switch
+        {
+            AppLanguage.En => $"Connected ({browsers} • {tabs} {(tabs == 1 ? "tab" : "tabs")})",
+            AppLanguage.Zh => $"已连接 ({browsers} 浏览器 • {tabs} 标签页)",
+            AppLanguage.Es => $"Conectado ({browsers} • {tabs} {(tabs == 1 ? "pestaña" : "pestañas")})",
+            AppLanguage.Ru => $"Подкл. ({browsers} • {tabs} вкл.)",
+            AppLanguage.De => $"Verbunden ({browsers} • {tabs} {(tabs == 1 ? "Tab" : "Tabs")})",
+            AppLanguage.Fr => $"Connecté ({browsers} • {tabs} {(tabs == 1 ? "onglet" : "onglets")})",
+            AppLanguage.Ja => $"接続済み ({browsers} • {tabs} タブ)",
+            AppLanguage.Ko => $"연결됨 ({browsers} • {tabs}개 탭)",
+            AppLanguage.Pt => $"Conectado ({browsers} • {tabs} {(tabs == 1 ? "aba" : "abas")})",
+            AppLanguage.It => $"Connesso ({browsers} • {tabs} {(tabs == 1 ? "scheda" : "schede")})",
+            AppLanguage.Pl => $"Połączono ({browsers} • {tabs} {(tabs == 1 ? "karta" : (tabs % 10 is >= 2 and <= 4 && tabs % 100 is not (>= 12 and <= 14) ? "karty" : "kart"))})",
+            AppLanguage.Fi => $"Yhdistetty ({browsers} • {tabs} {(tabs == 1 ? "välilehti" : "välilehteä")})",
+            _ => $"Bağlı ({browsers} tarayıcı • {tabs} sekme)"
+        };
+        _bridgeConnectedCache = (lang, browsers, tabs, text);
+        return text;
+    }
     public static string BadgeBridgeDisconnected => T("Bağlı Değil", "Not Connected", "未连接", "Desconectado", "Не подключено", "Nicht verbunden", "Non connecté", "未接続", "연결 안 됨", "Desconectado", "Non connesso", "Niepołączono", "Ei yhteyttä");
     public static string BtnInstallEdge => T("Edge (Mağaza)", "Edge Add-ons", "Edge 商店", "Edge Add-ons", "Edge Add-ons", "Edge Add-ons", "Edge Add-ons", "Edge アドオン", "Edge 추가 기능", "Edge Add-ons", "Edge Add-ons", "Dodatki Edge", "Edge-lisäosat");
     public static string BtnInstallChromium => T("Chrome (Mağaza)", "Chrome Web Store", "Chrome 商店", "Chrome Web Store", "Chrome Web Store", "Chrome Web Store", "Chrome Web Store", "Chrome ウェブストア", "Chrome 웹 스토어", "Chrome Web Store", "Chrome Web Store", "Chrome Web Store", "Chrome Web Store");
@@ -1443,7 +1495,12 @@ internal static class Strings
     };
     public static string OsdMuted => T("Sessize alındı", "Muted", "已静音", "Silenciado", "Без звука", "Stummgeschaltet", "Son coupé", "ミュートしました", "음소거됨", "Silenciado", "Audio disattivato", "Wyciszono", "Mykistetty");
     public static string OsdUnmuted => T("Ses açıldı", "Unmuted", "已取消静音", "Sonido activado", "Звук включён", "Stummschaltung aus", "Son réactivé", "ミュート解除", "음소거 해제됨", "Som reativado", "Audio riattivato", "Odciszono", "Mykistys poistettu");
-    public static string FormatPercent(int pct) => Current == AppLanguage.Tr ? $"%{pct}" : $"{pct}%";
+    public static string FormatPercent(int pct)
+    {
+        if ((uint)pct <= 100u)
+            return Current == AppLanguage.Tr ? PercentTr[pct] : PercentOther[pct];
+        return Current == AppLanguage.Tr ? $"%{pct}" : $"{pct}%";
+    }
 
     // Auto-Updater & In-App Release Banner
     public static string UpdateBadgeNew => T("YENİ", "NEW", "新版", "NUEVO", "НОВОЕ", "NEU", "NOUVEAU", "新着", "새 버전", "NOVO", "NUOVO", "NOWOŚĆ", "UUSI");
@@ -1969,22 +2026,35 @@ internal static class Strings
         "İptal Et", "Cancel", "取消", "Cancelar", "Отмена",
         "Abbrechen", "Annuler", "解除", "취소",
         "Cancelar", "Annulla", "Anuluj", "Peruuta");
-    public static string FlyoutSleepMinutes(int m) => Current switch
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(AppLanguage, int), string> FlyoutSleepMinCache = new();
+
+    public static string FlyoutSleepMinutes(int m)
     {
-        AppLanguage.En => $"{m}m",
-        AppLanguage.Zh => $"{m}分",
-        AppLanguage.Es => $"{m} min",
-        AppLanguage.Ru => $"{m}м",
-        AppLanguage.De => $"{m} Min.",
-        AppLanguage.Fr => $"{m} min",
-        AppLanguage.Ja => $"{m}分",
-        AppLanguage.Ko => $"{m}분",
-        AppLanguage.Pt => $"{m} min",
-        AppLanguage.It => $"{m}m",
-        AppLanguage.Pl => $"{m} min",
-        AppLanguage.Fi => $"{m} min",
-        _ => $"{m} dk"
-    };
+        var lang = Current;
+        var key = (lang, m);
+        if (FlyoutSleepMinCache.TryGetValue(key, out string? cached))
+            return cached;
+
+        string text = lang switch
+        {
+            AppLanguage.En => $"{m}m",
+            AppLanguage.Zh => $"{m}分",
+            AppLanguage.Es => $"{m} min",
+            AppLanguage.Ru => $"{m}м",
+            AppLanguage.De => $"{m} Min.",
+            AppLanguage.Fr => $"{m} min",
+            AppLanguage.Ja => $"{m}分",
+            AppLanguage.Ko => $"{m}분",
+            AppLanguage.Pt => $"{m} min",
+            AppLanguage.It => $"{m}m",
+            AppLanguage.Pl => $"{m} min",
+            AppLanguage.Fi => $"{m} min",
+            _ => $"{m} dk"
+        };
+        if (FlyoutSleepMinCache.Count < 128)
+            FlyoutSleepMinCache[key] = text;
+        return text;
+    }
 
     public static string TrayMenuSleepTimer => T(
         "Uyku Zamanlayıcısı", "Sleep Timer", "睡眠定时器", "Temporizador", "Таймер сна",

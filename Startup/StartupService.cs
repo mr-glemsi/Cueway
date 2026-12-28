@@ -19,6 +19,7 @@ internal sealed class StartupService
     private volatile bool _isScheduledTaskInstalled;
     private volatile bool _isScheduledTaskElevated;
     private volatile bool _isMsixStartupEnabled;
+    private volatile bool _isRegistryStartupEnabled;
     private int _initialTaskStatusQueried;
     private readonly bool _isElevated;
     private readonly bool _isMsixPackaged;
@@ -27,7 +28,7 @@ internal sealed class StartupService
     public bool IsMsixPackaged => _isMsixPackaged;
     public bool IsScheduledTaskInstalled => _isScheduledTaskInstalled;
     public bool IsScheduledTaskElevated => _isScheduledTaskElevated;
-    public bool IsStartupEnabled => (_isMsixPackaged ? _isMsixStartupEnabled : IsRegistryStartupEnabled()) || _isScheduledTaskInstalled;
+    public bool IsStartupEnabled => (_isMsixPackaged ? _isMsixStartupEnabled : _isRegistryStartupEnabled) || _isScheduledTaskInstalled;
 
     public event Action? StatusChanged;
 
@@ -68,10 +69,15 @@ internal sealed class StartupService
 
         string? cmd = TryReadRegistryRunCommand();
         if (string.IsNullOrWhiteSpace(cmd))
+        {
+            _isRegistryStartupEnabled = false;
             return false;
+        }
 
         string? exe = ExtractExecutablePath(cmd);
-        return !string.IsNullOrWhiteSpace(exe) && File.Exists(exe) && IsRegistryStartupApproved();
+        bool enabled = !string.IsNullOrWhiteSpace(exe) && File.Exists(exe) && IsRegistryStartupApproved();
+        _isRegistryStartupEnabled = enabled;
+        return enabled;
     }
 
     private static unsafe string? TryReadRegistryRunCommand()
@@ -197,71 +203,7 @@ internal sealed class StartupService
             return;
         }
 
-        string? cmd = TryReadRegistryRunCommand();
-        string? currentExe = Environment.ProcessPath;
-        if (!string.IsNullOrWhiteSpace(cmd) &&
-            !string.IsNullOrWhiteSpace(currentExe) &&
-            File.Exists(currentExe) &&
-            IsRegistryStartupApproved())
-        {
-            string? registeredExe = ExtractExecutablePath(cmd);
-            if (!string.Equals(registeredExe, currentExe, StringComparison.OrdinalIgnoreCase))
-            {
-                SetRegistryRun(true, cmd.Contains("--minimized", StringComparison.OrdinalIgnoreCase));
-            }
-        }
-    }
-
-    public async Task RefreshScheduledTaskStatusAsync()
-    {
-        Interlocked.Exchange(ref _initialTaskStatusQueried, 1);
-        var (installed, elevated) = await Task.Run(() =>
-        {
-            try
-            {
-                var psi = new ProcessStartInfo("schtasks.exe", $"/Query /TN \"{TaskName}\" /XML")
-                {
-                    CreateNoWindow = true,
-                    UseShellExecute = false,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = false
-                };
-                using var p = Process.Start(psi);
-                if (p == null) return (false, false);
-                string xml = p.StandardOutput.ReadToEnd();
-                if (!p.WaitForExit(3000))
-                {
-                    try { p.Kill(); } catch { }
-                    return (false, false);
-                }
-                bool ok = p.ExitCode == 0;
-                bool isHighest = ok && xml.Contains("HighestAvailable", StringComparison.OrdinalIgnoreCase);
-                return (ok, isHighest);
-            }
-            catch
-            {
-                return (false, false);
-            }
-        }).ConfigureAwait(false);
-
-        bool msixStartupChanged = false;
-        if (_isMsixPackaged)
-        {
-            try
-            {
-                var task = await StartupTask.GetAsync(MsixStartupTaskId);
-                bool enabled = task.State is StartupTaskState.Enabled or StartupTaskState.EnabledByPolicy;
-                if (_isMsixStartupEnabled != enabled)
-                {
-                    _isMsixStartupEnabled = enabled;
-                    msixStartupChanged = true;
-                }
-            }
-            catch
-            {
-            }
-        }
-        else
+        bool regEnabled = await Task.Run(() =>
         {
             string? cmd = TryReadRegistryRunCommand();
             string? currentExe = Environment.ProcessPath;
@@ -275,10 +217,104 @@ internal sealed class StartupService
                 {
                     SetRegistryRun(true, cmd.Contains("--minimized", StringComparison.OrdinalIgnoreCase));
                 }
+                return true;
+            }
+            return IsRegistryStartupEnabled();
+        }).ConfigureAwait(false);
+
+        if (_isRegistryStartupEnabled != regEnabled)
+        {
+            _isRegistryStartupEnabled = regEnabled;
+            StatusChanged?.Invoke();
+        }
+    }
+
+    public async Task RefreshScheduledTaskStatusAsync()
+    {
+        Interlocked.Exchange(ref _initialTaskStatusQueried, 1);
+        var (installed, elevated, regEnabled) = await Task.Run(() =>
+        {
+            bool taskOk = false;
+            bool taskHighest = false;
+            try
+            {
+                var psi = new ProcessStartInfo("schtasks.exe", $"/Query /TN \"{TaskName}\" /XML")
+                {
+                    CreateNoWindow = true,
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = false
+                };
+                using var p = Process.Start(psi);
+                if (p != null)
+                {
+                    var readTask = p.StandardOutput.ReadToEndAsync();
+                    if (!p.WaitForExit(3000))
+                    {
+                        try { p.Kill(); } catch { }
+                    }
+                    else
+                    {
+                        string xml = readTask.Wait(500) ? readTask.Result : string.Empty;
+                        taskOk = p.ExitCode == 0;
+                        taskHighest = taskOk && xml.Contains("HighestAvailable", StringComparison.OrdinalIgnoreCase);
+                    }
+                }
+            }
+            catch
+            {
+            }
+
+            bool regOk = false;
+            if (!_isMsixPackaged)
+            {
+                string? cmd = TryReadRegistryRunCommand();
+                string? currentExe = Environment.ProcessPath;
+                if (!string.IsNullOrWhiteSpace(cmd) &&
+                    !string.IsNullOrWhiteSpace(currentExe) &&
+                    File.Exists(currentExe) &&
+                    IsRegistryStartupApproved())
+                {
+                    string? registeredExe = ExtractExecutablePath(cmd);
+                    if (!string.Equals(registeredExe, currentExe, StringComparison.OrdinalIgnoreCase))
+                    {
+                        SetRegistryRun(true, cmd.Contains("--minimized", StringComparison.OrdinalIgnoreCase));
+                    }
+                    regOk = true;
+                }
+                else
+                {
+                    regOk = IsRegistryStartupEnabled();
+                }
+            }
+
+            return (taskOk, taskHighest, regOk);
+        }).ConfigureAwait(false);
+
+        bool startupStateChanged = false;
+        if (_isMsixPackaged)
+        {
+            try
+            {
+                var task = await StartupTask.GetAsync(MsixStartupTaskId);
+                bool enabled = task.State is StartupTaskState.Enabled or StartupTaskState.EnabledByPolicy;
+                if (_isMsixStartupEnabled != enabled)
+                {
+                    _isMsixStartupEnabled = enabled;
+                    startupStateChanged = true;
+                }
+            }
+            catch
+            {
             }
         }
+        else if (_isRegistryStartupEnabled != regEnabled)
+        {
+            _isRegistryStartupEnabled = regEnabled;
+            startupStateChanged = true;
+        }
 
-        if (_isScheduledTaskInstalled != installed || _isScheduledTaskElevated != elevated || msixStartupChanged)
+        if (_isScheduledTaskInstalled != installed || _isScheduledTaskElevated != elevated || startupStateChanged)
         {
             _isScheduledTaskInstalled = installed;
             _isScheduledTaskElevated = elevated;
@@ -361,12 +397,14 @@ internal sealed class StartupService
             }
 
             bool ok = SetRegistryRun(true, startMinimized);
+            if (ok) _isRegistryStartupEnabled = true;
             StatusChanged?.Invoke();
             return ok;
         }
         else
         {
             bool ok = SetRegistryRun(false, false);
+            if (ok) _isRegistryStartupEnabled = false;
             if (_isScheduledTaskInstalled)
             {
                 _ = RemoveScheduledTaskAsync();
@@ -381,9 +419,13 @@ internal sealed class StartupService
 
     public void SyncStartupArgumentsIfEnabled(bool startMinimized)
     {
-        if (!_isMsixPackaged && IsRegistryStartupEnabled())
+        if (!_isMsixPackaged && _isRegistryStartupEnabled)
         {
-            SetRegistryRun(true, startMinimized);
+            _ = Task.Run(() =>
+            {
+                if (IsRegistryStartupEnabled())
+                    SetRegistryRun(true, startMinimized);
+            });
         }
         if (_isScheduledTaskInstalled && (!_isScheduledTaskElevated || _isElevated))
         {

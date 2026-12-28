@@ -37,9 +37,11 @@ internal sealed unsafe class D2DRenderer : IDisposable
     private nint _renderTarget;
     private nint _solidBrush;
     private nint _speakerBodyGeo;
+    private nint _unitTriangleGeo;
     private nint _boundHwnd;
     private int _rtW;
     private int _rtH;
+    private bool _factoriesInitAttempted;
     private bool _disposed;
 
     private int _clipStackDepth;
@@ -50,14 +52,24 @@ internal sealed unsafe class D2DRenderer : IDisposable
 
     private readonly Dictionary<TextFormatKey, (nint Format, nint TrimSign)> _textFormatCache = new();
     private readonly Dictionary<(string Text, int PtSize, int Weight, uint Dpi, AppLanguage Lang), int> _textWidthCache = new();
+    private readonly Dictionary<(string Text, int MaxW, int PtSize, int Weight, uint Dpi, AppLanguage Lang), int> _wrappedHeightCache = new();
     private readonly Dictionary<(nint HIcon, int Size), nint> _iconBitmapCache = new();
     private readonly Dictionary<(uint StartRgb, byte StartA, uint EndRgb, byte EndA), (nint StopCol, nint Brush)> _linearGradCache = new();
-    private readonly Dictionary<(uint AccentRgb, uint SecondaryRgb, byte PeakA), (nint StopCol, nint Brush)> _specularRimCache = new();
-    private readonly Dictionary<(uint Rgb, byte CenterA), (nint StopCol, nint Brush)> _radialAuraCache = new();
+    private readonly Dictionary<(uint AccentRgb, uint SecondaryRgb), (nint StopCol, nint Brush)> _specularRimCache = new();
+    private readonly Dictionary<uint, (nint StopCol, nint Brush)> _radialAuraCache = new();
     private readonly Dictionary<(int StartDeg, int EndDeg, int HalfPxRadius), nint> _arcGeoCache = new();
 
     public D2DRenderer()
     {
+    }
+
+    private bool EnsureFactories()
+    {
+        if (_disposed) return false;
+        if (_d2dFactory != 0 && _dwFactory != 0) return true;
+        if (_factoriesInitAttempted) return false;
+        _factoriesInitAttempted = true;
+
         var guidD2d = Direct2D.IID_ID2D1Factory;
         Direct2D.D2D1CreateFactory(Direct2D.D2D1_FACTORY_TYPE_SINGLE_THREADED, in guidD2d, 0, out _d2dFactory);
 
@@ -76,13 +88,14 @@ internal sealed unsafe class D2DRenderer : IDisposable
             };
             Direct2D.Factory_CreateStrokeStyle(_d2dFactory, in strokeProps, null, 0, out _roundStrokeStyle);
         }
+        return _d2dFactory != 0 && _dwFactory != 0;
     }
 
-    public bool IsAvailable => _d2dFactory != 0 && _dwFactory != 0;
+    public bool IsAvailable => EnsureFactories();
 
     public bool BeginFrame(nint hwnd, int width, int height)
     {
-        if (_disposed || hwnd == 0 || !IsAvailable)
+        if (_disposed || hwnd == 0 || !EnsureFactories())
             return false;
 
         int w = Math.Max(1, width);
@@ -243,6 +256,7 @@ internal sealed unsafe class D2DRenderer : IDisposable
         }
         _textFormatCache.Clear();
         _textWidthCache.Clear();
+        _wrappedHeightCache.Clear();
     }
 
     private nint SetSolidBrush(uint rgb, float alpha = 1f)
@@ -493,20 +507,18 @@ internal sealed unsafe class D2DRenderer : IDisposable
 
     public void FillSpecularRim(float x, float y, float w, float h, uint accentRgb, uint secondaryRgb, float peakAlpha = 0.65f)
     {
-        if (_renderTarget == 0 || w <= 0f || h <= 0f) return;
+        if (_renderTarget == 0 || w <= 0f || h <= 0f || peakAlpha <= 0f) return;
 
-        byte pA = (byte)Math.Clamp((int)MathF.Round(peakAlpha * 255f), 0, 255);
-        var key = (accentRgb, secondaryRgb, pA);
+        var key = (accentRgb, secondaryRgb);
         if (!_specularRimCache.TryGetValue(key, out var entry) || entry.Brush == 0)
         {
             if (_specularRimCache.Count >= 24)
                 ClearBrushCache(_specularRimCache);
 
-            float aNorm = pA / 255f;
             var stops = stackalloc Direct2D.D2D1_GRADIENT_STOP[4];
             stops[0] = new Direct2D.D2D1_GRADIENT_STOP { position = 0.04f, color = Direct2D.D2D1_COLOR_F.FromRgb(accentRgb, 0f) };
-            stops[1] = new Direct2D.D2D1_GRADIENT_STOP { position = 0.35f, color = Direct2D.D2D1_COLOR_F.FromRgb(accentRgb, aNorm) };
-            stops[2] = new Direct2D.D2D1_GRADIENT_STOP { position = 0.65f, color = Direct2D.D2D1_COLOR_F.FromRgb(secondaryRgb, aNorm * 0.85f) };
+            stops[1] = new Direct2D.D2D1_GRADIENT_STOP { position = 0.35f, color = Direct2D.D2D1_COLOR_F.FromRgb(accentRgb, 1f) };
+            stops[2] = new Direct2D.D2D1_GRADIENT_STOP { position = 0.65f, color = Direct2D.D2D1_COLOR_F.FromRgb(secondaryRgb, 0.85f) };
             stops[3] = new Direct2D.D2D1_GRADIENT_STOP { position = 0.96f, color = Direct2D.D2D1_COLOR_F.FromRgb(secondaryRgb, 0f) };
 
             if (Direct2D.RenderTarget_CreateGradientStopCollection(
@@ -532,6 +544,7 @@ internal sealed unsafe class D2DRenderer : IDisposable
             Direct2D.LinearGradientBrush_SetEndPoint(entry.Brush, new Direct2D.D2D1_POINT_2F { x = x + w, y = y });
         }
 
+        Direct2D.Brush_SetOpacity(entry.Brush, Math.Clamp(peakAlpha, 0f, 1f));
         var r = new Direct2D.D2D1_RECT_F { left = x, top = y, right = x + w, bottom = y + h };
         Direct2D.RenderTarget_FillRectangle(_renderTarget, in r, entry.Brush);
     }
@@ -540,17 +553,14 @@ internal sealed unsafe class D2DRenderer : IDisposable
     {
         if (_renderTarget == 0 || radiusX <= 1f || radiusY <= 1f || centerAlpha <= 0f) return;
 
-        byte cA = (byte)Math.Clamp((int)MathF.Round(centerAlpha * 255f), 0, 255);
-        var key = (rgb, cA);
-        if (!_radialAuraCache.TryGetValue(key, out var entry) || entry.Brush == 0)
+        if (!_radialAuraCache.TryGetValue(rgb, out var entry) || entry.Brush == 0)
         {
             if (_radialAuraCache.Count >= 24)
                 ClearBrushCache(_radialAuraCache);
 
-            float aNorm = cA / 255f;
             var stops = stackalloc Direct2D.D2D1_GRADIENT_STOP[3];
-            stops[0] = new Direct2D.D2D1_GRADIENT_STOP { position = 0f, color = Direct2D.D2D1_COLOR_F.FromRgb(rgb, aNorm) };
-            stops[1] = new Direct2D.D2D1_GRADIENT_STOP { position = 0.45f, color = Direct2D.D2D1_COLOR_F.FromRgb(rgb, aNorm * 0.45f) };
+            stops[0] = new Direct2D.D2D1_GRADIENT_STOP { position = 0f, color = Direct2D.D2D1_COLOR_F.FromRgb(rgb, 1f) };
+            stops[1] = new Direct2D.D2D1_GRADIENT_STOP { position = 0.45f, color = Direct2D.D2D1_COLOR_F.FromRgb(rgb, 0.45f) };
             stops[2] = new Direct2D.D2D1_GRADIENT_STOP { position = 1f, color = Direct2D.D2D1_COLOR_F.FromRgb(rgb, 0f) };
 
             if (Direct2D.RenderTarget_CreateGradientStopCollection(
@@ -570,7 +580,7 @@ internal sealed unsafe class D2DRenderer : IDisposable
                 return;
             }
             entry = (stopCol, radBrush);
-            _radialAuraCache[key] = entry;
+            _radialAuraCache[rgb] = entry;
         }
         else
         {
@@ -579,6 +589,7 @@ internal sealed unsafe class D2DRenderer : IDisposable
             Direct2D.RadialGradientBrush_SetRadiusY(entry.Brush, radiusY);
         }
 
+        Direct2D.Brush_SetOpacity(entry.Brush, Math.Clamp(centerAlpha, 0f, 1f));
         var ellipse = new Direct2D.D2D1_ELLIPSE
         {
             point = new Direct2D.D2D1_POINT_2F { x = cx, y = cy },
@@ -606,7 +617,7 @@ internal sealed unsafe class D2DRenderer : IDisposable
 
     private nint GetOrCreateTextFormat(int ptSize, int weight, uint dpi, TextAlign hAlign, VerticalAlign vAlign, bool wrap, bool ellipsis)
     {
-        if (_dwFactory == 0) return 0;
+        if (!EnsureFactories() || _dwFactory == 0) return 0;
 
         string family = Strings.ResolveDirectWriteFontFamily();
         string locale = Strings.ResolveDirectWriteLocale();
@@ -685,16 +696,28 @@ internal sealed unsafe class D2DRenderer : IDisposable
         if (string.IsNullOrEmpty(text))
             return 0;
 
+        int maxWKey = (int)MathF.Round(MathF.Max(16f, maxWidth));
+        var cacheKey = (text, maxWKey, ptSize, weight, dpi, Strings.Current);
+        if (_wrappedHeightCache.TryGetValue(cacheKey, out int cachedH))
+            return cachedH;
+
+        if (_wrappedHeightCache.Count >= 128)
+            _wrappedHeightCache.Clear();
+
         nint fmt = GetOrCreateTextFormat(ptSize, weight, dpi, TextAlign.Left, VerticalAlign.Top, wrap: true, ellipsis: false);
         if (fmt == 0 || _dwFactory == 0)
             return (int)MathF.Ceiling(Theme.ScaleF(ptSize * 1.7f, dpi));
 
-        if (Direct2D.DWrite_CreateTextLayout(_dwFactory, text, fmt, MathF.Max(16f, maxWidth), 4000f, out nint layout) == 0 && layout != 0)
+        if (Direct2D.DWrite_CreateTextLayout(_dwFactory, text, fmt, maxWKey, 4000f, out nint layout) == 0 && layout != 0)
         {
             try
             {
                 if (Direct2D.TextLayout_GetMetrics(layout, out var m) == 0)
-                    return Math.Max(1, (int)MathF.Ceiling(m.height));
+                {
+                    int h = Math.Max(1, (int)MathF.Ceiling(m.height));
+                    _wrappedHeightCache[cacheKey] = h;
+                    return h;
+                }
             }
             finally
             {
@@ -848,27 +871,57 @@ internal sealed unsafe class D2DRenderer : IDisposable
         }
     }
 
-    public void FillTriangle(float x1, float y1, float x2, float y2, float x3, float y3, uint rgb, float alpha = 1f)
+    private nint GetOrCreateUnitTriangleGeo()
     {
-        if (_renderTarget == 0 || _d2dFactory == 0) return;
-        if (Direct2D.Factory_CreatePathGeometry(_d2dFactory, out nint geo) < 0 || geo == 0) return;
+        if (_unitTriangleGeo != 0) return _unitTriangleGeo;
+        if (_d2dFactory == 0) return 0;
+        if (Direct2D.Factory_CreatePathGeometry(_d2dFactory, out nint geo) < 0 || geo == 0) return 0;
 
         nint sink = 0;
         try
         {
-            if (Direct2D.PathGeometry_Open(geo, out sink) < 0 || sink == 0) return;
-            Direct2D.Sink_BeginFigure(sink, new Direct2D.D2D1_POINT_2F { x = x1, y = y1 }, Direct2D.D2D1_FIGURE_BEGIN_FILLED);
-            Direct2D.Sink_AddLine(sink, new Direct2D.D2D1_POINT_2F { x = x2, y = y2 });
-            Direct2D.Sink_AddLine(sink, new Direct2D.D2D1_POINT_2F { x = x3, y = y3 });
+            if (Direct2D.PathGeometry_Open(geo, out sink) < 0 || sink == 0)
+            {
+                Direct2D.Release(geo);
+                return 0;
+            }
+            Direct2D.Sink_BeginFigure(sink, new Direct2D.D2D1_POINT_2F { x = 0f, y = 0f }, Direct2D.D2D1_FIGURE_BEGIN_FILLED);
+            Direct2D.Sink_AddLine(sink, new Direct2D.D2D1_POINT_2F { x = 1f, y = 0f });
+            Direct2D.Sink_AddLine(sink, new Direct2D.D2D1_POINT_2F { x = 0f, y = 1f });
             Direct2D.Sink_EndFigure(sink, Direct2D.D2D1_FIGURE_END_CLOSED);
             Direct2D.Sink_Close(sink);
-            Direct2D.RenderTarget_FillGeometry(_renderTarget, geo, SetSolidBrush(rgb, alpha));
+            _unitTriangleGeo = geo;
+            return geo;
+        }
+        catch
+        {
+            Direct2D.Release(geo);
+            return 0;
         }
         finally
         {
             if (sink != 0) Direct2D.Release(sink);
-            Direct2D.Release(geo);
         }
+    }
+
+    public void FillTriangle(float x1, float y1, float x2, float y2, float x3, float y3, uint rgb, float alpha = 1f)
+    {
+        if (_renderTarget == 0 || _d2dFactory == 0) return;
+        nint geo = GetOrCreateUnitTriangleGeo();
+        if (geo == 0) return;
+
+        var triMatrix = new Direct2D.D2D1_MATRIX_3X2_F
+        {
+            m11 = x2 - x1,
+            m12 = y2 - y1,
+            m21 = x3 - x1,
+            m22 = y3 - y1,
+            dx = x1,
+            dy = y1
+        };
+        PushTransform(triMatrix);
+        Direct2D.RenderTarget_FillGeometry(_renderTarget, geo, SetSolidBrush(rgb, alpha));
+        PopTransform();
     }
 
     private nint GetOrCreateSpeakerBodyGeo()
@@ -1179,6 +1232,15 @@ internal sealed unsafe class D2DRenderer : IDisposable
 
     public void TrimIdleCaches()
     {
+        // Release heavy GPU render target, swapchain, VRAM bitmaps, and device-dependent brushes;
+        // retain tiny device-independent DirectWrite formats, metrics, and geometries for instant reopen.
+        ReleaseDeviceResources();
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
         ReleaseDeviceResources();
         ClearTextFormatCache();
         if (_speakerBodyGeo != 0)
@@ -1186,18 +1248,16 @@ internal sealed unsafe class D2DRenderer : IDisposable
             Direct2D.Release(_speakerBodyGeo);
             _speakerBodyGeo = 0;
         }
+        if (_unitTriangleGeo != 0)
+        {
+            Direct2D.Release(_unitTriangleGeo);
+            _unitTriangleGeo = 0;
+        }
         foreach (nint g in _arcGeoCache.Values)
         {
             if (g != 0) Direct2D.Release(g);
         }
         _arcGeoCache.Clear();
-    }
-
-    public void Dispose()
-    {
-        if (_disposed) return;
-        _disposed = true;
-        TrimIdleCaches();
         if (_roundStrokeStyle != 0)
         {
             Direct2D.Release(_roundStrokeStyle);

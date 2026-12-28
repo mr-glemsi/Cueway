@@ -28,11 +28,14 @@ internal sealed class CoreAudioService : IDisposable
     private long _defaultSwitchSeq;
     private int _perAppRoutingSupported = -1;
     private List<AudioOutputDevice>? _cachedOutputDevices;
+    private string? _cachedDefaultOutputDeviceId;
     private string? _pendingOptimisticDefaultId;
     private long _cachedOutputDevicesTick;
     private int _devicesRefreshInFlight;
+    private int _endpointRefreshTrailing;
     private volatile HashSet<uint> _lastKnownAudioPids = [];
     private volatile HashSet<uint> _lastKnownActiveAudioPids = [];
+    private volatile Dictionary<uint, string> _pidToDeviceId = new();
     private long _lastAudioStatesTick;
     private readonly object _pidOutCacheLock = new();
     private readonly Dictionary<int, string?> _cachedPidOutputDevices = new();
@@ -141,11 +144,27 @@ internal sealed class CoreAudioService : IDisposable
             return;
 
         long now = Environment.TickCount64;
+        InvalidateAppOutputDeviceCache();
+        lock (_devicesCacheLock)
+        {
+            _cachedDefaultOutputDeviceId = null;
+        }
         if (TryAtomicThrottle(ref _lastListEventTick, now, 300))
         {
-            InvalidateAppOutputDeviceCache();
             _ = Task.Run(() =>
             {
+                RefreshOutputDevicesCache();
+                if (!_disposed)
+                    OutputDevicesChanged?.Invoke();
+            });
+        }
+        else if (Interlocked.CompareExchange(ref _endpointRefreshTrailing, 1, 0) == 0)
+        {
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(350).ConfigureAwait(false);
+                Interlocked.Exchange(ref _endpointRefreshTrailing, 0);
+                if (_disposed) return;
                 RefreshOutputDevicesCache();
                 if (!_disposed)
                     OutputDevicesChanged?.Invoke();
@@ -236,6 +255,15 @@ internal sealed class CoreAudioService : IDisposable
             changed = !AreDeviceListsEqual(_cachedOutputDevices, list);
             _cachedOutputDevices = list;
             _cachedOutputDevicesTick = Environment.TickCount64;
+            _cachedDefaultOutputDeviceId = null;
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (list[i].IsDefault && !string.IsNullOrWhiteSpace(list[i].Id))
+                {
+                    _cachedDefaultOutputDeviceId = list[i].Id;
+                    break;
+                }
+            }
         }
 
         if (notifyIfChanged && changed && !_disposed)
@@ -253,19 +281,43 @@ internal sealed class CoreAudioService : IDisposable
 
     public string? GetDefaultOutputDeviceIdCached()
     {
+        bool hasEndpointWatch = Volatile.Read(ref _notificationEnumerator) != 0;
         lock (_devicesCacheLock)
         {
+            if (!string.IsNullOrWhiteSpace(_pendingOptimisticDefaultId))
+                return _pendingOptimisticDefaultId;
+
+            if (!string.IsNullOrWhiteSpace(_cachedDefaultOutputDeviceId) &&
+                (hasEndpointWatch || Environment.TickCount64 - _cachedOutputDevicesTick <= 30_000))
+            {
+                return _cachedDefaultOutputDeviceId;
+            }
+
             if (_cachedOutputDevices != null &&
-                Environment.TickCount64 - _cachedOutputDevicesTick <= 30_000)
+                (hasEndpointWatch || Environment.TickCount64 - _cachedOutputDevicesTick <= 30_000))
             {
                 foreach (var d in _cachedOutputDevices)
                 {
                     if (d.IsDefault && !string.IsNullOrWhiteSpace(d.Id))
+                    {
+                        _cachedDefaultOutputDeviceId = d.Id;
                         return d.Id;
+                    }
                 }
             }
         }
-        return GetDefaultOutputDeviceId();
+
+        string? fresh = GetDefaultOutputDeviceId();
+        if (!string.IsNullOrWhiteSpace(fresh))
+        {
+            lock (_devicesCacheLock)
+            {
+                _cachedDefaultOutputDeviceId = fresh;
+                if (_cachedOutputDevicesTick == 0)
+                    _cachedOutputDevicesTick = Environment.TickCount64;
+            }
+        }
+        return fresh;
     }
 
     public string? GetDefaultOutputDeviceId()
@@ -422,6 +474,7 @@ internal sealed class CoreAudioService : IDisposable
         {
             previousSnapshot = _cachedOutputDevices;
             _pendingOptimisticDefaultId = deviceId;
+            _cachedDefaultOutputDeviceId = deviceId;
             if (_cachedOutputDevices != null &&
                 _cachedOutputDevices.Exists(d => string.Equals(d.Id, deviceId, StringComparison.OrdinalIgnoreCase)))
             {
@@ -516,33 +569,27 @@ internal sealed class CoreAudioService : IDisposable
 
     public Dictionary<int, string?> GetAppOutputDeviceIds(IReadOnlyCollection<int> pids)
     {
-        var result = new Dictionary<int, string?>();
+        var result = new Dictionary<int, string?>(pids.Count);
         if (pids.Count == 0 || !IsPerAppAudioRoutingSupported())
             return result;
 
         long now = Environment.TickCount64;
+        List<int>? missingPids = null;
         lock (_pidOutCacheLock)
         {
-            if (_cachedPidOutputDevicesTick != 0 && now - _cachedPidOutputDevicesTick <= 15_000)
+            bool cacheValid = _cachedPidOutputDevicesTick != 0 && now - _cachedPidOutputDevicesTick <= 15_000;
+            if (cacheValid)
             {
-                bool allCached = true;
                 foreach (int p in pids)
                 {
-                    if (p > 0 && !_cachedPidOutputDevices.ContainsKey(p))
-                    {
-                        allCached = false;
-                        break;
-                    }
+                    if (p <= 0) continue;
+                    if (_cachedPidOutputDevices.TryGetValue(p, out string? cachedDev))
+                        result[p] = cachedDev;
+                    else
+                        (missingPids ??= new List<int>(4)).Add(p);
                 }
-                if (allCached)
-                {
-                    foreach (int p in pids)
-                    {
-                        if (p > 0)
-                            result[p] = _cachedPidOutputDevices[p];
-                    }
+                if (missingPids == null)
                     return result;
-                }
             }
         }
 
@@ -550,16 +597,33 @@ internal sealed class CoreAudioService : IDisposable
         bool mustUninit = coHr == 0 || coHr == 1;
         nint factory = 0;
         bool queried = false;
+        var newlyQueried = new Dictionary<int, string?>();
         try
         {
             if (!CoreAudio.TryCreateAudioPolicyConfigFactory(out factory) || factory == 0)
                 return result;
 
-            foreach (int p in pids)
+            if (missingPids != null)
             {
-                if (p <= 0 || result.ContainsKey(p))
-                    continue;
-                result[p] = CoreAudio.AudioPolicyConfig_GetPersistedDefaultAudioEndpoint(factory, (uint)p);
+                foreach (int p in missingPids)
+                {
+                    if (p <= 0 || newlyQueried.ContainsKey(p))
+                        continue;
+                    string? dev = CoreAudio.AudioPolicyConfig_GetPersistedDefaultAudioEndpoint(factory, (uint)p);
+                    newlyQueried[p] = dev;
+                    result[p] = dev;
+                }
+            }
+            else
+            {
+                foreach (int p in pids)
+                {
+                    if (p <= 0 || result.ContainsKey(p))
+                        continue;
+                    string? dev = CoreAudio.AudioPolicyConfig_GetPersistedDefaultAudioEndpoint(factory, (uint)p);
+                    newlyQueried[p] = dev;
+                    result[p] = dev;
+                }
             }
             queried = true;
         }
@@ -578,11 +642,15 @@ internal sealed class CoreAudioService : IDisposable
             long cachedNow = Environment.TickCount64;
             lock (_pidOutCacheLock)
             {
-                if (_cachedPidOutputDevices.Count > 256 || cachedNow - _cachedPidOutputDevicesTick > 15_000)
+                if (missingPids == null || _cachedPidOutputDevices.Count > 256 || cachedNow - _cachedPidOutputDevicesTick > 15_000)
+                {
                     _cachedPidOutputDevices.Clear();
-                foreach (var kv in result)
+                    _cachedPidOutputDevicesTick = cachedNow;
+                }
+                foreach (var kv in newlyQueried)
                     _cachedPidOutputDevices[kv.Key] = kv.Value;
-                _cachedPidOutputDevicesTick = cachedNow;
+                if (_cachedPidOutputDevicesTick == 0)
+                    _cachedPidOutputDevicesTick = cachedNow;
             }
         }
 
@@ -837,11 +905,14 @@ internal sealed class CoreAudioService : IDisposable
         var result = new Dictionary<uint, AudioProcessState>();
         var seenPids = new HashSet<uint>();
         var activePids = new HashSet<uint>();
-        ForEachAudioSession((pid, isActive, volPtr, peak) =>
+        var pidDevices = new Dictionary<uint, string>();
+        ForEachAudioSession((pid, isActive, volPtr, peak, deviceId) =>
         {
             seenPids.Add(pid);
             if (isActive)
                 activePids.Add(pid);
+            if (!string.IsNullOrEmpty(deviceId) && (isActive || !pidDevices.ContainsKey(pid)))
+                pidDevices[pid] = deviceId;
             if (CoreAudio.SimpleAudioVolume_GetMute(volPtr, out bool isMuted) != 0)
                 return;
             if (CoreAudio.SimpleAudioVolume_GetMasterVolume(volPtr, out float level) != 0 || !float.IsFinite(level))
@@ -877,9 +948,10 @@ internal sealed class CoreAudioService : IDisposable
             {
                 result[pid] = new AudioProcessState(true, isActive, isMuted, level, peak);
             }
-        }, includePeak: true);
+        }, includePeak: true, recordDeviceIds: true);
         _lastKnownAudioPids = seenPids;
         _lastKnownActiveAudioPids = activePids;
+        _pidToDeviceId = pidDevices;
         Interlocked.Exchange(ref _lastAudioStatesTick, Environment.TickCount64);
         return result;
     }
@@ -898,7 +970,7 @@ internal sealed class CoreAudioService : IDisposable
             return null;
 
         float? updatedLevel = null;
-        ForEachAudioSession((_, _, volPtr, _) =>
+        ForEachAudioSession((_, _, volPtr, _, _) =>
         {
             if (CoreAudio.SimpleAudioVolume_GetMasterVolume(volPtr, out float current) != 0)
                 return;
@@ -932,7 +1004,7 @@ internal sealed class CoreAudioService : IDisposable
 
         float clamped = Math.Clamp(level, 0f, 1f);
         bool anyUpdated = false;
-        ForEachAudioSession((_, _, volPtr, _) =>
+        ForEachAudioSession((_, _, volPtr, _, _) =>
         {
             if (CoreAudio.SimpleAudioVolume_SetMasterVolume(volPtr, clamped) == 0)
             {
@@ -969,7 +1041,7 @@ internal sealed class CoreAudioService : IDisposable
 
         try
         {
-            ForEachAudioSession((_, _, volPtr, _) =>
+            ForEachAudioSession((_, _, volPtr, _, _) =>
             {
                 if (CoreAudio.SimpleAudioVolume_GetMute(volPtr, out bool muted) == 0)
                 {
@@ -1008,10 +1080,11 @@ internal sealed class CoreAudioService : IDisposable
         }
     }
 
-    private static void ForEachAudioSession(
-        Action<uint, bool, nint, float> callback,
+    private void ForEachAudioSession(
+        Action<uint, bool, nint, float, string?> callback,
         bool includePeak = false,
-        HashSet<uint>? filterPids = null)
+        HashSet<uint>? filterPids = null,
+        bool recordDeviceIds = false)
     {
         int coHr = Win32.CoInitializeEx(0, Win32.COINIT_MULTITHREADED);
         bool mustUninit = coHr == 0 || coHr == 1;
@@ -1023,6 +1096,44 @@ internal sealed class CoreAudioService : IDisposable
         {
             if (CoreAudio.CreateDeviceEnumerator(out enumerator) != 0 || enumerator == 0)
                 return;
+
+            // Fast targeted path: when controlling specific PIDs, probe their known owning render endpoint(s) first
+            if (filterPids != null && filterPids.Count > 0)
+            {
+                var knownMap = _pidToDeviceId;
+                if (knownMap.Count > 0)
+                {
+                    HashSet<string>? targetDevIds = null;
+                    foreach (uint pid in filterPids)
+                    {
+                        if (knownMap.TryGetValue(pid, out string? devId) && !string.IsNullOrEmpty(devId))
+                            (targetDevIds ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase)).Add(devId);
+                    }
+
+                    if (targetDevIds != null && targetDevIds.Count > 0)
+                    {
+                        bool anyHit = false;
+                        foreach (string devId in targetDevIds)
+                        {
+                            nint targetDev = 0;
+                            try
+                            {
+                                if (CoreAudio.Enumerator_GetDevice(enumerator, devId, out targetDev) == 0 && targetDev != 0)
+                                {
+                                    if (EnumerateDeviceSessions(targetDev, callback, includePeak, filterPids, devId))
+                                        anyHit = true;
+                                }
+                            }
+                            finally
+                            {
+                                if (targetDev != 0) CoreAudio.Release(targetDev);
+                            }
+                        }
+                        if (anyHit)
+                            return;
+                    }
+                }
+            }
 
             if (CoreAudio.Enumerator_EnumAudioEndpoints(enumerator, CoreAudio.eRender, CoreAudio.DEVICE_STATE_ACTIVE, out collection) == 0 &&
                 collection != 0 &&
@@ -1037,7 +1148,10 @@ internal sealed class CoreAudioService : IDisposable
                     {
                         if (CoreAudio.DeviceCollection_Item(collection, d, out device) == 0 && device != 0)
                         {
-                            EnumerateDeviceSessions(device, callback, includePeak, filterPids);
+                            string? devId = null;
+                            if (recordDeviceIds && CoreAudio.Device_GetId(device, out string rawId) == 0)
+                                devId = rawId;
+                            EnumerateDeviceSessions(device, callback, includePeak, filterPids, devId);
                         }
                     }
                     finally
@@ -1054,7 +1168,10 @@ internal sealed class CoreAudioService : IDisposable
                     if (CoreAudio.Enumerator_GetDefaultAudioEndpoint(enumerator, CoreAudio.eRender, CoreAudio.eMultimedia, out device) == 0 &&
                         device != 0)
                     {
-                        EnumerateDeviceSessions(device, callback, includePeak, filterPids);
+                        string? devId = null;
+                        if (recordDeviceIds && CoreAudio.Device_GetId(device, out string rawId) == 0)
+                            devId = rawId;
+                        EnumerateDeviceSessions(device, callback, includePeak, filterPids, devId);
                     }
                 }
                 finally
@@ -1075,25 +1192,27 @@ internal sealed class CoreAudioService : IDisposable
         }
     }
 
-    private static void EnumerateDeviceSessions(
+    private static bool EnumerateDeviceSessions(
         nint device,
-        Action<uint, bool, nint, float> callback,
+        Action<uint, bool, nint, float, string?> callback,
         bool includePeak,
-        HashSet<uint>? filterPids)
+        HashSet<uint>? filterPids,
+        string? deviceId)
     {
         nint mgr = 0;
         nint sessionEnum = 0;
+        bool matchedAny = false;
 
         try
         {
             if (CoreAudio.Device_Activate(device, in CoreAudio.IID_IAudioSessionManager2, CoreAudio.CLSCTX_ALL, out mgr) != 0 || mgr == 0)
-                return;
+                return false;
 
             if (CoreAudio.SessionManager2_GetSessionEnumerator(mgr, out sessionEnum) != 0 || sessionEnum == 0)
-                return;
+                return false;
 
             if (CoreAudio.SessionEnumerator_GetCount(sessionEnum, out int count) != 0 || count <= 0)
-                return;
+                return false;
 
             for (int i = 0; i < count; i++)
             {
@@ -1135,7 +1254,8 @@ internal sealed class CoreAudioService : IDisposable
                             peak = Math.Clamp(p, 0f, 1f);
                     }
 
-                    callback(pid, isActive, vol, peak);
+                    matchedAny = true;
+                    callback(pid, isActive, vol, peak, deviceId);
                 }
                 finally
                 {
@@ -1155,6 +1275,8 @@ internal sealed class CoreAudioService : IDisposable
             if (sessionEnum != 0) CoreAudio.Release(sessionEnum);
             if (mgr != 0) CoreAudio.Release(mgr);
         }
+
+        return matchedAny;
     }
 
     public void Dispose()

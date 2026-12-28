@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Cueway Companion",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "description": "Controls individual browser media tabs directly from Cueway without stealing focus.",
   "permissions": [
     "tabs",

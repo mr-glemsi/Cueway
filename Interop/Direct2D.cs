@@ -584,6 +584,13 @@ internal static unsafe partial class Direct2D
         return ((delegate* unmanaged[Stdcall]<nint, D2D1_SIZE_U*, int>)vtbl[58])(rt, &size);
     }
 
+    // ID2D1Brush (+0 [4]): SetOpacity
+    public static void Brush_SetOpacity(nint brush, float opacity)
+    {
+        nint* vtbl = *(nint**)brush;
+        ((delegate* unmanaged[Stdcall]<nint, float, void>)vtbl[4])(brush, opacity);
+    }
+
     // ID2D1SolidColorBrush (+0 [8]): SetColor
     public static void SolidBrush_SetColor(nint brush, in D2D1_COLOR_F color)
     {

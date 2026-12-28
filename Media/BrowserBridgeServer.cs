@@ -112,10 +112,33 @@ internal sealed class BrowserBridgeServer : IDisposable
         }
     }
 
+    private sealed class BridgeSnapshots
+    {
+        public static readonly BridgeSnapshots Empty = new(
+            (0, 0),
+            [],
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+
+        public readonly (int ConnectedBrowsers, int TabCount) Status;
+        public readonly List<BridgeTabRecord> AllTabs;
+        public readonly HashSet<string> ConnectedBrowsers;
+
+        public BridgeSnapshots(
+            (int ConnectedBrowsers, int TabCount) status,
+            List<BridgeTabRecord> allTabs,
+            HashSet<string> connectedBrowsers)
+        {
+            Status = status;
+            AllTabs = allTabs;
+            ConnectedBrowsers = connectedBrowsers;
+        }
+    }
+
     private readonly int _port;
     private readonly object _lifecycleLock = new();
     private readonly object _connLock = new();
     private readonly Dictionary<string, BridgeClientConnection> _connections = new(StringComparer.Ordinal);
+    private volatile BridgeSnapshots _snapshots = BridgeSnapshots.Empty;
     private CancellationTokenSource? _cts;
     private TcpListener? _listener;
     private volatile bool _isListening;
@@ -209,46 +232,36 @@ internal sealed class BrowserBridgeServer : IDisposable
         }
     }
 
-    public (int ConnectedBrowsers, int TabCount) GetStatusSnapshot()
+    private void RebuildSnapshotsLocked()
     {
-        lock (_connLock)
+        if (_connections.Count == 0)
         {
-            int tabs = 0;
-            foreach (var c in _connections.Values)
-                tabs += c.Tabs.Count;
-            return (_connections.Count, tabs);
+            _snapshots = BridgeSnapshots.Empty;
+            return;
         }
+
+        int tabCount = 0;
+        foreach (var c in _connections.Values)
+            tabCount += c.Tabs.Count;
+
+        var allTabs = new List<BridgeTabRecord>(tabCount);
+        var browsers = new HashSet<string>(_connections.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (var conn in _connections.Values)
+        {
+            if (!string.IsNullOrWhiteSpace(conn.BrowserKey))
+                browsers.Add(conn.BrowserKey.Trim().ToLowerInvariant());
+            foreach (var tab in conn.Tabs)
+                allTabs.Add(new BridgeTabRecord(conn.Id, conn.BrowserKey, tab));
+        }
+
+        _snapshots = new BridgeSnapshots((_connections.Count, tabCount), allTabs, browsers);
     }
 
-    public List<BridgeTabRecord> GetAllTabsSnapshot()
-    {
-        lock (_connLock)
-        {
-            var list = new List<BridgeTabRecord>();
-            foreach (var conn in _connections.Values)
-            {
-                foreach (var tab in conn.Tabs)
-                {
-                    list.Add(new BridgeTabRecord(conn.Id, conn.BrowserKey, tab));
-                }
-            }
-            return list;
-        }
-    }
+    public (int ConnectedBrowsers, int TabCount) GetStatusSnapshot() => _snapshots.Status;
 
-    public HashSet<string> GetConnectedBrowsersSnapshot()
-    {
-        lock (_connLock)
-        {
-            var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var conn in _connections.Values)
-            {
-                if (!string.IsNullOrWhiteSpace(conn.BrowserKey))
-                    set.Add(conn.BrowserKey.Trim().ToLowerInvariant());
-            }
-            return set;
-        }
-    }
+    public List<BridgeTabRecord> GetAllTabsSnapshot() => _snapshots.AllTabs;
+
+    public HashSet<string> GetConnectedBrowsersSnapshot() => _snapshots.ConnectedBrowsers;
 
     public bool? TryGetTabIsPlaying(string connectionId, int tabId)
     {
@@ -461,6 +474,7 @@ internal sealed class BrowserBridgeServer : IDisposable
                     return;
                 }
                 _connections[connId] = conn;
+                RebuildSnapshotsLocked();
             }
             SessionsChanged?.Invoke();
 
@@ -478,6 +492,8 @@ internal sealed class BrowserBridgeServer : IDisposable
                 lock (_connLock)
                 {
                     removed = _connections.Remove(conn.Id);
+                    if (removed)
+                        RebuildSnapshotsLocked();
                 }
                 conn.Dispose();
                 if (removed)
@@ -629,66 +645,87 @@ internal sealed class BrowserBridgeServer : IDisposable
 
     private async Task HandleParsedMessageAsync(BridgeClientConnection conn, BridgeIncomingMessage msg)
     {
-        string? normalizedBrowser = string.IsNullOrWhiteSpace(msg.Browser)
-            ? null
-            : msg.Browser.Trim().ToLowerInvariant();
+        string type = msg.Type ?? string.Empty;
 
-        switch ((msg.Type ?? string.Empty).ToLowerInvariant())
+        if (string.Equals(type, "ping", StringComparison.OrdinalIgnoreCase))
         {
-            case "hello":
+            bool browserDiffers = !string.IsNullOrWhiteSpace(msg.Browser) &&
+                !string.Equals(conn.BrowserKey, msg.Browser.Trim(), StringComparison.OrdinalIgnoreCase);
+            bool versionDiffers = msg.Version > 0 && conn.ProtocolVersion != msg.Version;
+            if (browserDiffers || versionDiffers)
+            {
+                string? normalizedBrowser = browserDiffers ? msg.Browser!.Trim().ToLowerInvariant() : null;
                 lock (_connLock)
                 {
                     if (normalizedBrowser != null)
                         conn.BrowserKey = normalizedBrowser;
                     if (msg.Version > 0)
                         conn.ProtocolVersion = msg.Version;
+                    if (browserDiffers)
+                        RebuildSnapshotsLocked();
                 }
-                SessionsChanged?.Invoke();
-                await conn.SendFrameAsync(0x1, PongPayload).ConfigureAwait(false);
-                break;
+            }
+            await conn.SendFrameAsync(0x1, PongPayload).ConfigureAwait(false);
+            return;
+        }
 
-            case "ping":
-                lock (_connLock)
+        if (string.Equals(type, "tabs", StringComparison.OrdinalIgnoreCase))
+        {
+            string? normalizedBrowser = string.IsNullOrWhiteSpace(msg.Browser)
+                ? null
+                : (string.Equals(conn.BrowserKey, msg.Browser.Trim(), StringComparison.OrdinalIgnoreCase)
+                    ? conn.BrowserKey
+                    : msg.Browser.Trim().ToLowerInvariant());
+            bool changed = false;
+            lock (_connLock)
+            {
+                if (normalizedBrowser != null && !string.Equals(conn.BrowserKey, normalizedBrowser, StringComparison.Ordinal))
                 {
-                    if (normalizedBrowser != null)
-                        conn.BrowserKey = normalizedBrowser;
-                    if (msg.Version > 0)
-                        conn.ProtocolVersion = msg.Version;
+                    conn.BrowserKey = normalizedBrowser;
+                    changed = true;
                 }
-                await conn.SendFrameAsync(0x1, PongPayload).ConfigureAwait(false);
-                break;
-
-            case "tabs":
-                bool changed = false;
-                lock (_connLock)
+                if (msg.Version > 0 && conn.ProtocolVersion != msg.Version)
                 {
-                    if (normalizedBrowser != null && !string.Equals(conn.BrowserKey, normalizedBrowser, StringComparison.Ordinal))
-                    {
-                        conn.BrowserKey = normalizedBrowser;
-                        changed = true;
-                    }
-                    if (msg.Version > 0 && conn.ProtocolVersion != msg.Version)
-                    {
-                        conn.ProtocolVersion = msg.Version;
-                        changed = true;
-                    }
-                    List<BridgeTabDto> nextTabs;
-                    if (msg.Tabs != null)
-                    {
-                        int cap = Math.Min(msg.Tabs.Count, MaxTabsPerConnection);
-                        nextTabs = msg.Tabs.GetRange(0, cap);
-                    }
-                    else
-                    {
-                        nextTabs = [];
-                    }
-                    if (!changed && !AreTabListsEquivalent(conn.Tabs, nextTabs))
-                        changed = true;
-                    conn.Tabs = nextTabs;
+                    conn.ProtocolVersion = msg.Version;
+                    changed = true;
                 }
+                List<BridgeTabDto> nextTabs;
+                if (msg.Tabs != null)
+                {
+                    nextTabs = msg.Tabs.Count <= MaxTabsPerConnection
+                        ? msg.Tabs
+                        : msg.Tabs.GetRange(0, MaxTabsPerConnection);
+                }
+                else
+                {
+                    nextTabs = [];
+                }
+                if (!changed && !AreTabListsEquivalent(conn.Tabs, nextTabs))
+                    changed = true;
+                conn.Tabs = nextTabs;
                 if (changed)
-                    SessionsChanged?.Invoke();
-                break;
+                    RebuildSnapshotsLocked();
+            }
+            if (changed)
+                SessionsChanged?.Invoke();
+            return;
+        }
+
+        if (string.Equals(type, "hello", StringComparison.OrdinalIgnoreCase))
+        {
+            string? normalizedBrowser = string.IsNullOrWhiteSpace(msg.Browser)
+                ? null
+                : msg.Browser.Trim().ToLowerInvariant();
+            lock (_connLock)
+            {
+                if (normalizedBrowser != null)
+                    conn.BrowserKey = normalizedBrowser;
+                if (msg.Version > 0)
+                    conn.ProtocolVersion = msg.Version;
+                RebuildSnapshotsLocked();
+            }
+            SessionsChanged?.Invoke();
+            await conn.SendFrameAsync(0x1, PongPayload).ConfigureAwait(false);
         }
     }
 
@@ -835,6 +872,7 @@ internal sealed class BrowserBridgeServer : IDisposable
         {
             snapshot = [.. _connections.Values];
             _connections.Clear();
+            _snapshots = BridgeSnapshots.Empty;
         }
 
         foreach (var c in snapshot)

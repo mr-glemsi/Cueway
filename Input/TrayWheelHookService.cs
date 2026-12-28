@@ -14,6 +14,7 @@ internal sealed unsafe class TrayWheelHookService : IDisposable
     private readonly Func<Win32.RECT?> _getTrayIconRect;
     private readonly MediaRouterEngine _engine;
     private readonly Action<Action> _dispatchToUiThread;
+    private readonly Action _refreshRectAction;
     private nint _hookHandle;
     private volatile bool _trayWheelVolumeEnabled;
     private volatile int _volumeStepPercent;
@@ -34,6 +35,7 @@ internal sealed unsafe class TrayWheelHookService : IDisposable
         _getTrayIconRect = getTrayIconRect;
         _engine = engine;
         _dispatchToUiThread = dispatchToUiThread;
+        _refreshRectAction = PerformRectRefreshOnUiThread;
         _instance = this;
         var s = _stateStore.GetSettingsSnapshot();
         _trayWheelVolumeEnabled = s.TrayWheelVolumeEnabled;
@@ -90,18 +92,24 @@ internal sealed unsafe class TrayWheelHookService : IDisposable
     {
         if (_disposed || Interlocked.CompareExchange(ref _rectRefreshPending, 1, 0) != 0)
             return;
-        _dispatchToUiThread(() =>
+        _dispatchToUiThread(_refreshRectAction);
+    }
+
+    private void PerformRectRefreshOnUiThread()
+    {
+        Interlocked.Exchange(ref _rectRefreshPending, 0);
+        if (_disposed || !_trayWheelVolumeEnabled)
+            return;
+        var maybeRect = _getTrayIconRect();
+        if (maybeRect.HasValue)
         {
-            Interlocked.Exchange(ref _rectRefreshPending, 0);
-            if (_disposed || !_trayWheelVolumeEnabled)
-                return;
-            var maybeRect = _getTrayIconRect();
-            if (maybeRect.HasValue)
-            {
-                _cachedRect = maybeRect.Value;
-                _hasCachedRect = true;
-            }
-        });
+            _cachedRect = maybeRect.Value;
+            _hasCachedRect = true;
+        }
+        else
+        {
+            _hasCachedRect = false;
+        }
     }
 
     private void UninstallHook()
@@ -154,16 +162,27 @@ internal sealed unsafe class TrayWheelHookService : IDisposable
             return false;
 
         long now = Environment.TickCount64;
-        if (now - _lastQueryTick >= 1500)
+        if (!_hasCachedRect)
+        {
+            if (now - _lastQueryTick >= 5000)
+            {
+                _lastQueryTick = now;
+                QueueRectRefresh();
+            }
+            return false;
+        }
+
+        var rect = _cachedRect;
+        int midX = (rect.Left + rect.Right) >> 1;
+        int midY = (rect.Top + rect.Bottom) >> 1;
+        bool nearTaskbar = Math.Abs(ms.pt.Y - midY) <= 120 || Math.Abs(ms.pt.X - midX) <= 120;
+        long refreshInterval = nearTaskbar ? 1500 : 30_000;
+        if (now - _lastQueryTick >= refreshInterval)
         {
             _lastQueryTick = now;
             QueueRectRefresh();
         }
 
-        if (!_hasCachedRect)
-            return false;
-
-        var rect = _cachedRect;
         const int pad = 4;
         bool inside =
             ms.pt.X >= rect.Left - pad && ms.pt.X <= rect.Right + pad &&

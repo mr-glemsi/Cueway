@@ -386,7 +386,23 @@ internal static unsafe class ProcessResolver
 
     public static string NormalizeExeKey(string exeOrName)
     {
-        string file = Path.GetFileNameWithoutExtension(exeOrName.Trim());
+        if (string.IsNullOrEmpty(exeOrName))
+            return string.Empty;
+
+        ReadOnlySpan<char> span = exeOrName.AsSpan().Trim();
+        if (span.IndexOfAny('\\', '/', '.') < 0)
+        {
+            bool allLower = true;
+            for (int i = 0; i < span.Length; i++)
+            {
+                if (char.IsUpper(span[i])) { allLower = false; break; }
+            }
+            if (allLower && span.Length == exeOrName.Length)
+                return exeOrName;
+            return span.ToString().ToLowerInvariant();
+        }
+
+        string file = Path.GetFileNameWithoutExtension(span.ToString());
         return file.ToLowerInvariant();
     }
 
@@ -484,7 +500,8 @@ internal static unsafe class ProcessResolver
         string? aumid,
         string? mediaTitle,
         IReadOnlyList<RunningProcessInfo> snapshot,
-        Func<IReadOnlyList<Win32.VisibleWindowInfo>>? getVisibleWindows = null)
+        Func<IReadOnlyList<Win32.VisibleWindowInfo>>? getVisibleWindows = null,
+        Dictionary<string, List<RunningProcessInfo>>? procsByName = null)
     {
         string raw = (aumid ?? string.Empty).Trim();
         if (string.IsNullOrEmpty(raw))
@@ -496,7 +513,7 @@ internal static unsafe class ProcessResolver
         if (raw.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || raw.Contains('\\') || raw.Contains('/'))
         {
             string key = NormalizeExeKey(raw);
-            var matches = FindByProcessName(snapshot, key);
+            var matches = FindByProcessName(snapshot, key, procsByName);
             if (matches.Count > 0)
             {
                 string path = SelectBestPath(matches);
@@ -515,7 +532,7 @@ internal static unsafe class ProcessResolver
         // Firefox & Zen register AppUserModelIds such as:
         // - "308046B0AF4A39CB" (standard Firefox CityHash) or another 12-20 hex hash for Zen Browser
         // - "MozillaFirefox-308046B0AF4A39CB", "Zen-...", "Mozilla.Firefox..."
-        if (TryResolveBrowserAumid(raw, mediaTitle, snapshot, out var browserInfo, getVisibleWindows))
+        if (TryResolveBrowserAumid(raw, mediaTitle, snapshot, out var browserInfo, getVisibleWindows, procsByName))
         {
             return browserInfo;
         }
@@ -628,7 +645,7 @@ internal static unsafe class ProcessResolver
         {
             string token = tokens[i];
             if (token.Length < 3) continue;
-            var tokenMatches = FindByProcessName(snapshot, token);
+            var tokenMatches = FindByProcessName(snapshot, token, procsByName);
             if (tokenMatches.Count > 0)
             {
                 string path = SelectBestPath(tokenMatches);
@@ -646,7 +663,8 @@ internal static unsafe class ProcessResolver
         string? mediaTitle,
         IReadOnlyList<RunningProcessInfo> snapshot,
         out ResolvedAppInfo resolved,
-        Func<IReadOnlyList<Win32.VisibleWindowInfo>>? getVisibleWindows = null)
+        Func<IReadOnlyList<Win32.VisibleWindowInfo>>? getVisibleWindows = null,
+        Dictionary<string, List<RunningProcessInfo>>? procsByName = null)
     {
         resolved = default;
 
@@ -675,7 +693,7 @@ internal static unsafe class ProcessResolver
 
         if (explicitBrowser != null)
         {
-            var matches = FindByProcessName(snapshot, explicitBrowser);
+            var matches = FindByProcessName(snapshot, explicitBrowser, procsByName);
             if (matches.Count > 0)
             {
                 string path = SelectBestPath(matches);
@@ -702,10 +720,23 @@ internal static unsafe class ProcessResolver
         // Check for Gecko hex hash AUMID (e.g. "308046B0AF4A39CB", "E7CF176E110C211B", etc.)
         if (IsHexHashAumid(raw))
         {
-            var runningGeckoBrowsers = snapshot
-                .Where(p => GeckoBrowserExeNames.Contains(p.Name))
-                .GroupBy(p => p.Name.ToLowerInvariant())
-                .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, List<RunningProcessInfo>> runningGeckoBrowsers;
+            if (procsByName != null)
+            {
+                runningGeckoBrowsers = new Dictionary<string, List<RunningProcessInfo>>(2, StringComparer.OrdinalIgnoreCase);
+                foreach (string gName in GeckoBrowserExeNames)
+                {
+                    if (procsByName.TryGetValue(gName, out var gList) && gList.Count > 0)
+                        runningGeckoBrowsers[gName] = gList;
+                }
+            }
+            else
+            {
+                runningGeckoBrowsers = snapshot
+                    .Where(p => GeckoBrowserExeNames.Contains(p.Name))
+                    .GroupBy(p => p.Name.ToLowerInvariant())
+                    .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+            }
 
             if (runningGeckoBrowsers.Count == 0)
             {
@@ -790,6 +821,12 @@ internal static unsafe class ProcessResolver
         return false;
     }
 
+    public static bool IsAmbiguousGeckoAumid(string? aumid)
+    {
+        if (string.IsNullOrWhiteSpace(aumid)) return false;
+        return IsHexHashAumid(aumid.Trim());
+    }
+
     private static bool IsHexHashAumid(string aumid)
     {
         string core = aumid;
@@ -810,9 +847,30 @@ internal static unsafe class ProcessResolver
         return true;
     }
 
-    private static List<RunningProcessInfo> FindByProcessName(IReadOnlyList<RunningProcessInfo> snapshot, string name)
+    private static List<RunningProcessInfo> FindByProcessName(
+        IReadOnlyList<RunningProcessInfo> snapshot,
+        string name,
+        Dictionary<string, List<RunningProcessInfo>>? procsByName = null)
     {
+        if (procsByName != null && procsByName.TryGetValue(name, out var direct) && direct.Count > 0)
+            return direct;
+
         string targetGroup = NormalizeAppGroupKey(name);
+        if (procsByName != null)
+        {
+            if (procsByName.TryGetValue(targetGroup, out var grp) && grp.Count > 0)
+                return grp;
+
+            // Check sibling names only across unique keys (~50) instead of 300 processes
+            var grouped = new List<RunningProcessInfo>();
+            foreach (var kv in procsByName)
+            {
+                if (NormalizeAppGroupKey(kv.Key).Equals(targetGroup, StringComparison.OrdinalIgnoreCase))
+                    grouped.AddRange(kv.Value);
+            }
+            return grouped;
+        }
+
         var result = new List<RunningProcessInfo>();
         foreach (var p in snapshot)
         {

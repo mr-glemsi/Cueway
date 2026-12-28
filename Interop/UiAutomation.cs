@@ -8,6 +8,12 @@ internal static unsafe partial class UiAutomation
     private const uint CLSCTX_INPROC_SERVER = 1;
     private const uint COINIT_MULTITHREADED = 0x0;
     private const int UIA_ControlTypePropertyId = 30003;
+    private const int UIA_NamePropertyId = 30005;
+    private const int UIA_IsEnabledPropertyId = 30010;
+    private const int UIA_AutomationIdPropertyId = 30011;
+    private const int UIA_ClassNamePropertyId = 30012;
+    private const int UIA_HelpTextPropertyId = 30013;
+    private const int UIA_IsOffscreenPropertyId = 30022;
     private const int UIA_ButtonControlTypeId = 50000;
     private const int UIA_HyperlinkControlTypeId = 50005;
     private const int UIA_TabItemControlTypeId = 50019;
@@ -16,6 +22,7 @@ internal static unsafe partial class UiAutomation
     private const int UIA_LegacyIAccessiblePatternId = 10018;
     private const int TreeScope_Descendants = 4;
     private const ushort VT_I4 = 3;
+    private const ushort VT_BOOL = 11;
 
     private static readonly Guid CLSID_CUIAutomation = new("ff48dba4-60ef-4201-aa87-54103eef594e");
     private static readonly Guid IID_IUIAutomation = new("30cbe57d-d9d0-452a-ab13-7ac5ac4825ee");
@@ -45,6 +52,27 @@ internal static unsafe partial class UiAutomation
         ((delegate* unmanaged[Stdcall]<nint, uint>)vtbl[2])(comPtr);
     }
 
+    private static nint CreateCacheRequestWithProperties(nint uia, ReadOnlySpan<int> propIds)
+    {
+        nint* uiaVtbl = *(nint**)uia;
+        nint cacheReq = 0;
+        // IUIAutomation::CreateCacheRequest (slot 20)
+        if (((delegate* unmanaged[Stdcall]<nint, nint*, int>)uiaVtbl[20])(uia, &cacheReq) != 0 || cacheReq == 0)
+            return 0;
+
+        nint* reqVtbl = *(nint**)cacheReq;
+        for (int i = 0; i < propIds.Length; i++)
+        {
+            // IUIAutomationCacheRequest::AddProperty (slot 3)
+            if (((delegate* unmanaged[Stdcall]<nint, int, int>)reqVtbl[3])(cacheReq, propIds[i]) != 0)
+            {
+                Release(cacheReq);
+                return 0;
+            }
+        }
+        return cacheReq;
+    }
+
     public static List<string> GetTabNamesForWindows(IReadOnlyList<nint> hwnds)
     {
         var names = new List<string>();
@@ -56,6 +84,7 @@ internal static unsafe partial class UiAutomation
 
         nint uia = 0;
         nint tabCondition = 0;
+        nint cacheReq = 0;
 
         try
         {
@@ -77,6 +106,8 @@ internal static unsafe partial class UiAutomation
             if (hrCond != 0 || tabCondition == 0)
                 return names;
 
+            cacheReq = CreateCacheRequestWithProperties(uia, [UIA_NamePropertyId]);
+
             int winCount = Math.Min(hwnds.Count, 8);
             for (int w = 0; w < winCount; w++)
             {
@@ -93,11 +124,18 @@ internal static unsafe partial class UiAutomation
                         continue;
 
                     nint* elVtbl = *(nint**)rootEl;
-                    // IUIAutomationElement::FindAll (slot 6)
-                    int hrFind = ((delegate* unmanaged[Stdcall]<nint, int, nint, nint*, int>)elVtbl[6])(
-                        rootEl, TreeScope_Descendants, tabCondition, &elArray);
-                    if (hrFind != 0 || elArray == 0)
-                        continue;
+                    bool usedCache = cacheReq != 0 &&
+                        // IUIAutomationElement::FindAllBuildCache (slot 8)
+                        ((delegate* unmanaged[Stdcall]<nint, int, nint, nint, nint*, int>)elVtbl[8])(
+                            rootEl, TreeScope_Descendants, tabCondition, cacheReq, &elArray) == 0 &&
+                        elArray != 0;
+                    if (!usedCache)
+                    {
+                        // Fallback: IUIAutomationElement::FindAll (slot 6)
+                        if (((delegate* unmanaged[Stdcall]<nint, int, nint, nint*, int>)elVtbl[6])(
+                                rootEl, TreeScope_Descendants, tabCondition, &elArray) != 0 || elArray == 0)
+                            continue;
+                    }
 
                     nint* arrVtbl = *(nint**)elArray;
                     int len = 0;
@@ -106,6 +144,7 @@ internal static unsafe partial class UiAutomation
                         continue;
 
                     int cap = Math.Min(len, 80);
+                    int nameSlot = usedCache ? 55 : 23; // get_CachedName (55) / get_CurrentName (23)
                     for (int i = 0; i < cap; i++)
                     {
                         nint itemEl = 0;
@@ -117,8 +156,7 @@ internal static unsafe partial class UiAutomation
 
                             nint* itemVtbl = *(nint**)itemEl;
                             nint bstr = 0;
-                            // IUIAutomationElement::get_CurrentName (slot 23)
-                            if (((delegate* unmanaged[Stdcall]<nint, nint*, int>)itemVtbl[23])(itemEl, &bstr) == 0 && bstr != 0)
+                            if (((delegate* unmanaged[Stdcall]<nint, nint*, int>)itemVtbl[nameSlot])(itemEl, &bstr) == 0 && bstr != 0)
                             {
                                 try
                                 {
@@ -151,6 +189,7 @@ internal static unsafe partial class UiAutomation
         }
         finally
         {
+            if (cacheReq != 0) Release(cacheReq);
             if (tabCondition != 0) Release(tabCondition);
             if (uia != 0) Release(uia);
             if (mustUninit) Win32.CoUninitialize();
@@ -173,6 +212,7 @@ internal static unsafe partial class UiAutomation
 
         nint uia = 0;
         nint tabCondition = 0;
+        nint cacheReq = 0;
         nint bestEl = 0;
         nint bestHwnd = 0;
         int bestScore = 0;
@@ -196,6 +236,8 @@ internal static unsafe partial class UiAutomation
             if (hrCond != 0 || tabCondition == 0)
                 return 0;
 
+            cacheReq = CreateCacheRequestWithProperties(uia, [UIA_NamePropertyId]);
+
             int winCount = Math.Min(hwnds.Count, 8);
             for (int w = 0; w < winCount; w++)
             {
@@ -210,9 +252,16 @@ internal static unsafe partial class UiAutomation
                         continue;
 
                     nint* elVtbl = *(nint**)rootEl;
-                    if (((delegate* unmanaged[Stdcall]<nint, int, nint, nint*, int>)elVtbl[6])(
-                        rootEl, TreeScope_Descendants, tabCondition, &elArray) != 0 || elArray == 0)
-                        continue;
+                    bool usedCache = cacheReq != 0 &&
+                        ((delegate* unmanaged[Stdcall]<nint, int, nint, nint, nint*, int>)elVtbl[8])(
+                            rootEl, TreeScope_Descendants, tabCondition, cacheReq, &elArray) == 0 &&
+                        elArray != 0;
+                    if (!usedCache)
+                    {
+                        if (((delegate* unmanaged[Stdcall]<nint, int, nint, nint*, int>)elVtbl[6])(
+                                rootEl, TreeScope_Descendants, tabCondition, &elArray) != 0 || elArray == 0)
+                            continue;
+                    }
 
                     nint* arrVtbl = *(nint**)elArray;
                     int len = 0;
@@ -220,6 +269,7 @@ internal static unsafe partial class UiAutomation
                         continue;
 
                     int cap = Math.Min(len, 120);
+                    int nameSlot = usedCache ? 55 : 23;
                     for (int i = 0; i < cap; i++)
                     {
                         nint itemEl = 0;
@@ -230,7 +280,7 @@ internal static unsafe partial class UiAutomation
 
                             nint* itemVtbl = *(nint**)itemEl;
                             nint bstr = 0;
-                            if (((delegate* unmanaged[Stdcall]<nint, nint*, int>)itemVtbl[23])(itemEl, &bstr) != 0 || bstr == 0)
+                            if (((delegate* unmanaged[Stdcall]<nint, nint*, int>)itemVtbl[nameSlot])(itemEl, &bstr) != 0 || bstr == 0)
                                 continue;
 
                             string? rawName;
@@ -318,6 +368,7 @@ internal static unsafe partial class UiAutomation
         finally
         {
             if (bestEl != 0) Release(bestEl);
+            if (cacheReq != 0) Release(cacheReq);
             if (tabCondition != 0) Release(tabCondition);
             if (uia != 0) Release(uia);
             if (mustUninit) Win32.CoUninitialize();
@@ -409,29 +460,48 @@ internal static unsafe partial class UiAutomation
         if (string.IsNullOrWhiteSpace(raw))
             return string.Empty;
 
-        return raw.Trim()
-            .Replace('İ', 'i')
-            .Replace('I', 'i')
-            .Replace('ı', 'i')
-            .Replace('Ö', 'o')
-            .Replace('ö', 'o')
-            .Replace('Ü', 'u')
-            .Replace('ü', 'u')
-            .Replace('Ş', 's')
-            .Replace('ş', 's')
-            .Replace('Ç', 'c')
-            .Replace('ç', 'c')
-            .Replace('Ğ', 'g')
-            .Replace('ğ', 'g')
-            .ToLowerInvariant()
-            .Replace("\u0307", "");
+        ReadOnlySpan<char> src = raw.AsSpan().Trim();
+        if (src.Length == 0)
+            return string.Empty;
+
+        char[]? rented = null;
+        Span<char> dst = src.Length <= 128
+            ? stackalloc char[128]
+            : (rented = System.Buffers.ArrayPool<char>.Shared.Rent(src.Length));
+        try
+        {
+            int len = 0;
+            for (int i = 0; i < src.Length; i++)
+            {
+                char c = src[i];
+                if (c == '\u0307')
+                    continue;
+                dst[len++] = c switch
+                {
+                    'İ' or 'I' or 'ı' => 'i',
+                    'Ö' or 'ö' => 'o',
+                    'Ü' or 'ü' => 'u',
+                    'Ş' or 'ş' => 's',
+                    'Ç' or 'ç' => 'c',
+                    'Ğ' or 'ğ' => 'g',
+                    >= 'A' and <= 'Z' => (char)(c + 32),
+                    _ => char.ToLowerInvariant(c)
+                };
+            }
+            return len == 0 ? string.Empty : new string(dst[..len]);
+        }
+        finally
+        {
+            if (rented != null)
+                System.Buffers.ArrayPool<char>.Shared.Return(rented);
+        }
     }
 
-    private static bool ContainsAny(string text, ReadOnlySpan<string> terms)
+    private static bool ContainsAny(ReadOnlySpan<char> text, ReadOnlySpan<string> terms)
     {
         foreach (string t in terms)
         {
-            if (text.Contains(t, StringComparison.Ordinal))
+            if (text.Contains(t.AsSpan(), StringComparison.Ordinal))
                 return true;
         }
         return false;
@@ -451,7 +521,8 @@ internal static unsafe partial class UiAutomation
             norm = norm[..bracketIdx].TrimEnd();
 
         ReadOnlySpan<char> trimChars = [' ', '\t', '\r', '\n', '>', '<', '›', '‹', '»', '«', '→', '←', '|', '•', '-', '–', '—'];
-        return norm.AsSpan().Trim(trimChars).ToString();
+        ReadOnlySpan<char> trimmed = norm.AsSpan().Trim(trimChars);
+        return trimmed.Length == norm.Length ? norm : trimmed.ToString();
     }
 
     private static bool MatchesMediaNavClassName(string normClassName, bool next)
@@ -474,23 +545,39 @@ internal static unsafe partial class UiAutomation
             "prevchapter", "previouschapter", "prevsong", "previoussong"
         ];
 
-        string[] tokens = normClassName.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        foreach (string tok in tokens)
+        ReadOnlySpan<char> span = normClassName.AsSpan();
+        int idx = 0;
+        while (idx < span.Length)
         {
-            string[] parts = tok.Split(['-', '_'], StringSplitOptions.RemoveEmptyEntries);
+            while (idx < span.Length && span[idx] == ' ') idx++;
+            if (idx >= span.Length) break;
+            int start = idx;
+            while (idx < span.Length && span[idx] != ' ') idx++;
+            ReadOnlySpan<char> tok = span[start..idx];
+
             bool hasNext = false;
             bool hasPrev = false;
             bool hasCompanion = false;
 
-            foreach (string part in parts)
+            int p = 0;
+            while (p < tok.Length)
             {
-                if (part == "next")
+                while (p < tok.Length && (tok[p] == '-' || tok[p] == '_')) p++;
+                if (p >= tok.Length) break;
+                int pStart = p;
+                while (p < tok.Length && tok[p] != '-' && tok[p] != '_') p++;
+                ReadOnlySpan<char> part = tok[pStart..p];
+
+                if (part.SequenceEqual("next"))
                     hasNext = true;
-                else if (part is "prev" or "previous")
+                else if (part.SequenceEqual("prev") || part.SequenceEqual("previous"))
                     hasPrev = true;
-                else if (part is "icon" or "btn" or "button" or "control" or "ctrl" or "skip"
-                    or "episode" or "ep" or "track" or "song" or "video" or "chapter"
-                    or "media" or "player" or "bolum" or "parca" or "sarki")
+                else if (part.SequenceEqual("icon") || part.SequenceEqual("btn") || part.SequenceEqual("button") ||
+                         part.SequenceEqual("control") || part.SequenceEqual("ctrl") || part.SequenceEqual("skip") ||
+                         part.SequenceEqual("episode") || part.SequenceEqual("ep") || part.SequenceEqual("track") ||
+                         part.SequenceEqual("song") || part.SequenceEqual("video") || part.SequenceEqual("chapter") ||
+                         part.SequenceEqual("media") || part.SequenceEqual("player") || part.SequenceEqual("bolum") ||
+                         part.SequenceEqual("parca") || part.SequenceEqual("sarki"))
                     hasCompanion = true;
             }
 
@@ -513,9 +600,8 @@ internal static unsafe partial class UiAutomation
         return false;
     }
 
-    private static int ScoreMediaNavCandidate(string? rawName, string? rawHelp, string? rawAutoId, string? rawClassName, bool isOffscreen, bool next)
+    private static int ScoreMediaNavCandidate(string name, string? rawHelp, string? rawAutoId, string? rawClassName, bool isOffscreen, bool next)
     {
-        string name = NormalizeNavToken(rawName);
         string help = NormalizeNavToken(rawHelp);
         string autoId = NormalizeNavToken(rawAutoId);
         string className = NormalizeNavToken(rawClassName);
@@ -755,39 +841,61 @@ internal static unsafe partial class UiAutomation
         return end == text.Length || !char.IsAsciiDigit(text[end]);
     }
 
-    // Returns: 0 = no match, 1 = bare "<ep>", 2 = "<ep> - <title>" / "<ep>: <title>", 3 = explicit "<ep>. bolum" / "episode <ep>"
-    private static int ClassifyEpisodeListItem(string normName, int ep)
+    private readonly struct EpisodePatterns
     {
-        if (ep <= 0 || normName.Length == 0)
+        public readonly string EpStr;
+        public readonly string DotSpaceBolum;
+        public readonly string DotBolum;
+        public readonly string BolumPrefix;
+        public readonly string EpisodePrefix;
+        public readonly string EpDotPrefix;
+        public readonly string EpPrefix;
+
+        public EpisodePatterns(int ep)
+        {
+            EpStr = ep.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            DotSpaceBolum = $"{EpStr}. bolum";
+            DotBolum = $"{EpStr}.bolum";
+            BolumPrefix = $"bolum {EpStr}";
+            EpisodePrefix = $"episode {EpStr}";
+            EpDotPrefix = $"ep. {EpStr}";
+            EpPrefix = $"ep {EpStr}";
+        }
+    }
+
+    // Returns: 0 = no match, 1 = bare "<ep>", 2 = "<ep> - <title>" / "<ep>: <title>", 3 = explicit "<ep>. bolum" / "episode <ep>"
+    private static int ClassifyEpisodeListItem(string normName, in EpisodePatterns p)
+    {
+        if (normName.Length == 0)
             return 0;
 
-        string epStr = ep.ToString(System.Globalization.CultureInfo.InvariantCulture);
         ReadOnlySpan<char> s = normName.AsSpan();
+        string epStr = p.EpStr;
 
         if (s.SequenceEqual(epStr))
             return 1;
 
-        if (s.StartsWith($"{epStr}. bolum", StringComparison.Ordinal) ||
-            s.StartsWith($"{epStr}.bolum", StringComparison.Ordinal) ||
-            StartsWithNumberPrefix(s, $"bolum {epStr}") ||
-            StartsWithNumberPrefix(s, $"episode {epStr}") ||
-            StartsWithNumberPrefix(s, $"ep. {epStr}") ||
-            StartsWithNumberPrefix(s, $"ep {epStr}"))
+        if (s.StartsWith(p.DotSpaceBolum, StringComparison.Ordinal) ||
+            s.StartsWith(p.DotBolum, StringComparison.Ordinal) ||
+            StartsWithNumberPrefix(s, p.BolumPrefix) ||
+            StartsWithNumberPrefix(s, p.EpisodePrefix) ||
+            StartsWithNumberPrefix(s, p.EpDotPrefix) ||
+            StartsWithNumberPrefix(s, p.EpPrefix))
         {
             return 3;
         }
 
         if (s.StartsWith(epStr, StringComparison.Ordinal) && s.Length > epStr.Length + 2)
         {
-            int p = epStr.Length;
-            if (!char.IsAsciiDigit(s[p]))
+            int pos = epStr.Length;
+            if (!char.IsAsciiDigit(s[pos]))
             {
-                while (p < s.Length && s[p] == ' ')
-                    p++;
-                if (p < s.Length && s[p] is '-' or '–' or '—' or ':')
+                while (pos < s.Length && s[pos] == ' ')
+                    pos++;
+                if (pos < s.Length && s[pos] is '-' or '–' or '—' or ':')
                 {
-                    p++;
-                    if (p < s.Length && s[p] == ' ')
+                    pos++;
+                    if (pos < s.Length && s[pos] == ' ')
                         return 2;
                 }
             }
@@ -842,6 +950,8 @@ internal static unsafe partial class UiAutomation
         if (currentEp <= 0)
             currentEp = TryExtractEpisodeNumber(Win32.GetWindowText(hwnd));
         int targetEp = currentEp > 0 ? (next ? currentEp + 1 : currentEp - 1) : 0;
+        EpisodePatterns curEpPat = currentEp > 0 ? new EpisodePatterns(currentEp) : default;
+        EpisodePatterns tgtEpPat = targetEp > 0 ? new EpisodePatterns(targetEp) : default;
 
         int coHr = Win32.CoInitializeEx(0, COINIT_MULTITHREADED);
         bool mustUninit = coHr == 0 || coHr == 1;
@@ -850,6 +960,9 @@ internal static unsafe partial class UiAutomation
         nint btnCond = 0;
         nint lnkCond = 0;
         nint orCond = 0;
+        nint enabledCond = 0;
+        nint searchCond = 0;
+        nint cacheReq = 0;
         nint rootEl = 0;
         nint bestEl = 0;
         nint targetEpEl = 0;
@@ -878,6 +991,28 @@ internal static unsafe partial class UiAutomation
                     uia, btnCond, lnkCond, &orCond) != 0 || orCond == 0)
                 return false;
 
+            // Narrow server-side search to enabled controls when possible
+            var enVar = new VARIANT { vt = VT_BOOL, lVal = -1 };
+            if (((delegate* unmanaged[Stdcall]<nint, int, VARIANT, nint*, int>)uiaVtbl[23])(
+                    uia, UIA_IsEnabledPropertyId, enVar, &enabledCond) == 0 && enabledCond != 0)
+            {
+                // IUIAutomation::CreateAndCondition (slot 25)
+                if (((delegate* unmanaged[Stdcall]<nint, nint, nint, nint*, int>)uiaVtbl[25])(
+                        uia, orCond, enabledCond, &searchCond) != 0)
+                    searchCond = 0;
+            }
+            nint effectiveCond = searchCond != 0 ? searchCond : orCond;
+
+            cacheReq = CreateCacheRequestWithProperties(uia,
+            [
+                UIA_IsEnabledPropertyId,
+                UIA_IsOffscreenPropertyId,
+                UIA_NamePropertyId,
+                UIA_AutomationIdPropertyId,
+                UIA_ClassNamePropertyId,
+                UIA_HelpTextPropertyId
+            ]);
+
             // IUIAutomation::ElementFromHandle (slot 6)
             if (((delegate* unmanaged[Stdcall]<nint, nint, nint*, int>)uiaVtbl[6])(uia, hwnd, &rootEl) != 0 || rootEl == 0)
                 return false;
@@ -904,10 +1039,18 @@ internal static unsafe partial class UiAutomation
                 try
                 {
                     nint* rootVtbl = *(nint**)rootEl;
-                    // IUIAutomationElement::FindAll (slot 6)
-                    if (((delegate* unmanaged[Stdcall]<nint, int, nint, nint*, int>)rootVtbl[6])(
-                            rootEl, TreeScope_Descendants, orCond, &elArray) != 0 || elArray == 0)
-                        break;
+                    bool usedCache = cacheReq != 0 &&
+                        // IUIAutomationElement::FindAllBuildCache (slot 8)
+                        ((delegate* unmanaged[Stdcall]<nint, int, nint, nint, nint*, int>)rootVtbl[8])(
+                            rootEl, TreeScope_Descendants, effectiveCond, cacheReq, &elArray) == 0 &&
+                        elArray != 0;
+                    if (!usedCache)
+                    {
+                        // Fallback: IUIAutomationElement::FindAll (slot 6)
+                        if (((delegate* unmanaged[Stdcall]<nint, int, nint, nint*, int>)rootVtbl[6])(
+                                rootEl, TreeScope_Descendants, effectiveCond, &elArray) != 0 || elArray == 0)
+                            break;
+                    }
 
                     nint* arrVtbl = *(nint**)elArray;
                     // IUIAutomationElementArray::get_Length (slot 3)
@@ -915,6 +1058,13 @@ internal static unsafe partial class UiAutomation
                         break;
 
                     int cap = Math.Min(len, 1200);
+                    int enSlot = usedCache ? 60 : 28;
+                    int offSlot = usedCache ? 70 : 38;
+                    int nameSlot = usedCache ? 55 : 23;
+                    int autoSlot = usedCache ? 61 : 29;
+                    int classSlot = usedCache ? 62 : 30;
+                    int helpSlot = usedCache ? 63 : 31;
+
                     for (int i = 0; i < cap; i++)
                     {
                         nint itemEl = 0;
@@ -926,39 +1076,39 @@ internal static unsafe partial class UiAutomation
 
                             nint* itemVtbl = *(nint**)itemEl;
                             int isEnabled = 1;
-                            // IUIAutomationElement::get_CurrentIsEnabled (slot 28)
-                            if (((delegate* unmanaged[Stdcall]<nint, int*, int>)itemVtbl[28])(itemEl, &isEnabled) == 0 && isEnabled == 0)
+                            if (((delegate* unmanaged[Stdcall]<nint, int*, int>)itemVtbl[enSlot])(itemEl, &isEnabled) == 0 && isEnabled == 0)
                                 continue;
 
                             int isOffscreen = 0;
-                            // IUIAutomationElement::get_CurrentIsOffscreen (slot 38)
-                            ((delegate* unmanaged[Stdcall]<nint, int*, int>)itemVtbl[38])(itemEl, &isOffscreen);
+                            ((delegate* unmanaged[Stdcall]<nint, int*, int>)itemVtbl[offSlot])(itemEl, &isOffscreen);
 
-                            string? name = ReadElementBstr(itemEl, 23);
-                            string? autoId = ReadElementBstr(itemEl, 29);
-                            string? className = ReadElementBstr(itemEl, 30);
-                            string? help = ReadElementBstr(itemEl, 31);
+                            string? name = ReadElementBstr(itemEl, nameSlot);
+                            string? autoId = ReadElementBstr(itemEl, autoSlot);
+                            string? className = ReadElementBstr(itemEl, classSlot);
+                            string? help = ReadElementBstr(itemEl, helpSlot);
 
-                            int score = ScoreMediaNavCandidate(name, help, autoId, className, isOffscreen != 0, next);
+                            string normName = NormalizeNavToken(name);
+                            int score = ScoreMediaNavCandidate(normName, help, autoId, className, isOffscreen != 0, next);
                             if (score > bestScore && score >= 75)
                             {
                                 if (bestEl != 0) Release(bestEl);
                                 bestEl = itemEl;
                                 bestScore = score;
                                 itemEl = 0;
+                                if (bestScore >= 115)
+                                    break;
                                 continue;
                             }
 
-                            if (currentEp > 0 && !string.IsNullOrWhiteSpace(name))
+                            if (currentEp > 0 && normName.Length > 0)
                             {
-                                string normName = NormalizeNavToken(name);
-                                int curKind = ClassifyEpisodeListItem(normName, currentEp);
+                                int curKind = ClassifyEpisodeListItem(normName, in curEpPat);
                                 if (curKind >= 2) sawCurrentRow = true;
                                 else if (curKind == 1) sawCurrentBare = true;
 
                                 if (targetEp > 0)
                                 {
-                                    int tgtKind = ClassifyEpisodeListItem(normName, targetEp);
+                                    int tgtKind = ClassifyEpisodeListItem(normName, in tgtEpPat);
                                     if (tgtKind > bestEpKind)
                                     {
                                         if (targetEpEl != 0) Release(targetEpEl);
@@ -1012,6 +1162,9 @@ internal static unsafe partial class UiAutomation
             if (targetEpEl != 0) Release(targetEpEl);
             if (bestEl != 0) Release(bestEl);
             if (rootEl != 0) Release(rootEl);
+            if (cacheReq != 0) Release(cacheReq);
+            if (searchCond != 0) Release(searchCond);
+            if (enabledCond != 0) Release(enabledCond);
             if (orCond != 0) Release(orCond);
             if (lnkCond != 0) Release(lnkCond);
             if (btnCond != 0) Release(btnCond);

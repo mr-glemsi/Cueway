@@ -30,6 +30,8 @@ internal sealed class MediaSessionInfo
     public bool IsPassiveTab { get; init; }
     public bool IsActiveTab { get; init; }
 
+    private string? _cachedFormattedTitle;
+
     public string FormattedMediaTitle
     {
         get
@@ -38,9 +40,12 @@ internal sealed class MediaSessionInfo
                 return string.IsNullOrWhiteSpace(Artist) ? Strings.MediaPlayingFallback : Artist;
             if (string.IsNullOrWhiteSpace(Artist))
                 return Title;
-            if (Title.Contains(Artist, StringComparison.OrdinalIgnoreCase))
-                return Title;
-            return $"{Artist} — {Title}";
+            if (_cachedFormattedTitle != null)
+                return _cachedFormattedTitle;
+            _cachedFormattedTitle = Title.Contains(Artist, StringComparison.OrdinalIgnoreCase)
+                ? Title
+                : $"{Artist} — {Title}";
+            return _cachedFormattedTitle;
         }
     }
 }

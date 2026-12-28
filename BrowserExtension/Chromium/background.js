@@ -11,6 +11,7 @@ const activeTabsByWindow = new Map();
 const hostIconCache = new Map();
 const hostIconPending = new Set();
 const hostIconAttempts = new Map();
+const sentIconHosts = new Set();
 let lastFocusedWindowId = -1;
 let ws = null;
 let connected = false;
@@ -22,6 +23,8 @@ let heartbeatTimer = null;
 let flushTimer = null;
 let probeEpoch = 0;
 let connectInFlight = false;
+let scanInFlight = false;
+let lastScanAt = 0;
 let connectWaiters = [];
 let lastSentTabsSig = null;
 
@@ -56,13 +59,31 @@ function syncTrackedActiveFlags() {
   }
 }
 
-function ensureConnected() {
-  if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
-    connect();
+function ensureConnected(urgent = false) {
+  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+    return;
   }
+  if (!urgent && (reconnectTimer || connectInFlight)) {
+    return;
+  }
+  if (urgent) {
+    reconnectDelayMs = 350;
+  }
+  connect(urgent);
 }
 
-function serializeTabState(st) {
+function serializeTabState(st, forWs = false, pendingIconHosts = null) {
+  let iconDataUrl = st.iconDataUrl || "";
+  if (forWs && iconDataUrl) {
+    const host = normHost(st.url);
+    if (host) {
+      if (sentIconHosts.has(host)) {
+        iconDataUrl = "";
+      } else if (pendingIconHosts) {
+        pendingIconHosts.push(host);
+      }
+    }
+  }
   return {
     tabId: st.tabId,
     windowId: st.windowId,
@@ -70,7 +91,7 @@ function serializeTabState(st) {
     title: st.title,
     artist: st.artist,
     siteName: st.siteName || "",
-    iconDataUrl: st.iconDataUrl || "",
+    iconDataUrl,
     isPlaying: Boolean(st.isPlaying),
     isPaused: Boolean(st.isPaused),
     isMuted: Boolean(st.isMuted),
@@ -114,11 +135,13 @@ function tabStateSig(st) {
 }
 
 function sendTabsNow(force = false) {
-  const tabs = Array.from(tabStates.values(), serializeTabState);
-  const sig = tabs.map(tabStateSig).join("\n");
+  const values = Array.from(tabStates.values());
+  const sig = values.map(tabStateSig).join("\n");
   if (!force && sig === lastSentTabsSig) {
     return false;
   }
+  const pendingIconHosts = [];
+  const tabs = values.map((st) => serializeTabState(st, true, pendingIconHosts));
   const ok = sendWs({
     type: "tabs",
     browser: BROWSER_KEY,
@@ -127,6 +150,9 @@ function sendTabsNow(force = false) {
   });
   if (ok) {
     lastSentTabsSig = sig;
+    for (const host of pendingIconHosts) {
+      sentIconHosts.add(host);
+    }
   }
   return ok;
 }
@@ -166,15 +192,8 @@ function removeTabTracking(tabId) {
   return had;
 }
 
-async function pruneClosedTabs() {
+function pruneClosedTabsFromList(allTabs) {
   if (tabStates.size === 0 && tabFrames.size === 0 && tabMeta.size === 0) return;
-  let allTabs = [];
-  try {
-    allTabs = await api.tabs.query({});
-  } catch {
-    return;
-  }
-
   const liveIds = new Set();
   for (const t of allTabs) {
     if (t?.id && !t.discarded && typeof t.url === "string" &&
@@ -192,53 +211,75 @@ async function pruneClosedTabs() {
   if (removed) scheduleFlush();
 }
 
-async function scanAndInjectTabs(forceInject = false) {
-  await pruneClosedTabs();
-  let tabs = [];
+async function pruneClosedTabs() {
+  if (tabStates.size === 0 && tabFrames.size === 0 && tabMeta.size === 0) return;
+  let allTabs = [];
   try {
-    tabs = await api.tabs.query({ url: ["http://*/*", "https://*/*"] });
+    allTabs = await api.tabs.query({});
   } catch {
     return;
   }
+  pruneClosedTabsFromList(allTabs);
+}
 
-  const candidateTabs = tabs
-    .filter((t) => Boolean(t?.id) && t.discarded !== true)
-    .sort((a, b) => (b.audible ? 1 : 0) - (a.audible ? 1 : 0));
-
-  await Promise.allSettled(candidateTabs.map(async (tab) => {
-    if (tab.active && typeof tab.windowId === "number") {
-      activeTabsByWindow.set(tab.windowId, tab.id);
+async function scanAndInjectTabs(forceInject = false) {
+  const now = Date.now();
+  if (scanInFlight && !forceInject) return;
+  if (!forceInject && now - lastScanAt < 1500) return;
+  scanInFlight = true;
+  lastScanAt = now;
+  try {
+    let allTabs = [];
+    try {
+      allTabs = await api.tabs.query({});
+    } catch {
+      return;
     }
-    const meta = getEffectiveMeta(tab.id, tab);
-    if (tab.audible === true) {
-      meta.audible = true;
-      recomputeTabState(tab.id, tab);
-    }
-    if (forceInject) {
-      try {
-        await injectContentScript(tab.id);
-      } catch {
-        // Restricted pages (edge://, chrome://, extension stores) throw cleanly
-      }
 
-      try {
-        await api.tabs.sendMessage(tab.id, { type: "query_state" });
-      } catch {
-        // Tab without injectable content script
+    pruneClosedTabsFromList(allTabs);
+
+    const candidateTabs = allTabs
+      .filter((t) => Boolean(t?.id) && t.discarded !== true && typeof t.url === "string" &&
+        (t.url.startsWith("http://") || t.url.startsWith("https://")))
+      .sort((a, b) => (b.audible ? 1 : 0) - (a.audible ? 1 : 0));
+
+    await Promise.allSettled(candidateTabs.map(async (tab) => {
+      if (tab.active && typeof tab.windowId === "number") {
+        activeTabsByWindow.set(tab.windowId, tab.id);
       }
-    } else {
-      try {
-        await api.tabs.sendMessage(tab.id, { type: "query_state" });
-      } catch {
+      if (tab.audible === true) {
+        const meta = getEffectiveMeta(tab.id, tab);
+        meta.audible = true;
+        recomputeTabState(tab.id, tab);
+      }
+      if (forceInject) {
         try {
           await injectContentScript(tab.id);
+        } catch {
+          // Restricted pages (edge://, chrome://, extension stores) throw cleanly
+        }
+
+        try {
           await api.tabs.sendMessage(tab.id, { type: "query_state" });
         } catch {
           // Tab without injectable content script
         }
+      } else {
+        try {
+          await api.tabs.sendMessage(tab.id, { type: "query_state" });
+        } catch {
+          try {
+            await injectContentScript(tab.id);
+            await api.tabs.sendMessage(tab.id, { type: "query_state" });
+          } catch {
+            // Tab without injectable content script
+          }
+        }
       }
-    }
-  }));
+    }));
+  } finally {
+    scanInFlight = false;
+  }
 }
 
 async function focusTab(tabId) {
@@ -492,6 +533,7 @@ function teardownSocket(socket) {
     ws = null;
     connected = false;
     lastSentTabsSig = null;
+    sentIconHosts.clear();
     clearConnectTimeout();
     stopHeartbeat();
   }
@@ -530,6 +572,7 @@ function openWebSocket() {
     clearConnectTimeout();
     connected = true;
     lastSentTabsSig = null;
+    sentIconHosts.clear();
     reconnectDelayMs = 350;
     lastPongAt = Date.now();
     sendWs({ type: "hello", browser: BROWSER_KEY, version: BRIDGE_PROTOCOL_VERSION });
@@ -543,13 +586,13 @@ function openWebSocket() {
 
     stopHeartbeat();
     heartbeatTimer = setInterval(() => {
-      if (ws !== socket || socket.readyState !== WebSocket.OPEN || Date.now() - lastPongAt > 7500) {
+      if (ws !== socket || socket.readyState !== WebSocket.OPEN || Date.now() - lastPongAt > 25000) {
         teardownSocket(socket);
         scheduleReconnect();
         return;
       }
       sendWs({ type: "ping", browser: BROWSER_KEY, version: BRIDGE_PROTOCOL_VERSION });
-    }, 3000);
+    }, 15000);
   };
 
   socket.onmessage = (event) => {
@@ -624,7 +667,7 @@ async function connect(forceImmediate = false) {
 function scheduleReconnect() {
   if (reconnectTimer) return;
   const delay = reconnectDelayMs;
-  reconnectDelayMs = Math.min(1000, Math.round(reconnectDelayMs * 1.4));
+  reconnectDelayMs = Math.min(5000, Math.round(reconnectDelayMs * 2));
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null;
     connect();
@@ -884,10 +927,10 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   if (msg.type === "media_state" && sender.tab?.id) {
-    ensureConnected();
+    const st = msg.state;
+    ensureConnected(Boolean(st && st.hasMedia && st.isPlaying));
     const tabId = sender.tab.id;
     const frameId = typeof sender.frameId === "number" ? sender.frameId : 0;
-    const st = msg.state;
     getEffectiveMeta(tabId, sender.tab);
 
     let frames = tabFrames.get(tabId);
@@ -908,6 +951,9 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         updatedAt: Date.now()
       });
       recomputeTabState(tabId, sender.tab);
+      if (frameId > 0 && meta && !meta.siteName) {
+        api.tabs.sendMessage(tabId, { type: "query_state", needMeta: true }, { frameId: 0 }).catch(() => {});
+      }
     } else if (frames.has(frameId) && st?.keepSticky) {
       const existing = frames.get(frameId);
       existing.isPlaying = false;
@@ -1011,13 +1057,19 @@ api.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
     return;
   }
 
-  ensureConnected();
   if (changeInfo.discarded === true) {
     if (removeTabTracking(tabId)) {
       scheduleFlush();
     }
     return;
   }
+
+  const isTracked = tabStates.has(tabId) || tabFrames.has(tabId) || tabMeta.has(tabId);
+  if (!isTracked && changeInfo.audible !== true) {
+    return;
+  }
+
+  ensureConnected(changeInfo.audible === true);
 
   if (changeInfo.url) {
     const newUrl = changeInfo.url;
@@ -1035,7 +1087,7 @@ api.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
       if (removeTabTracking(tabId)) {
         scheduleFlush();
       }
-    } else {
+    } else if (isTracked) {
       getEffectiveMeta(tabId, tab);
       api.tabs.sendMessage(tabId, { type: "query_state" }).catch(() => {});
     }
@@ -1044,7 +1096,7 @@ api.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   const tabUrl = tab?.url || "";
   const isHttp = tabUrl.startsWith("http://") || tabUrl.startsWith("https://");
 
-  if (isHttp && (changeInfo.favIconUrl || changeInfo.title)) {
+  if (isTracked && isHttp && (changeInfo.favIconUrl || changeInfo.title)) {
     getEffectiveMeta(tabId, tab);
     if (tabStates.has(tabId)) {
       const host = normHost(tabUrl);
@@ -1055,7 +1107,7 @@ api.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
     }
   }
 
-  if (changeInfo.status === "complete" && isHttp) {
+  if (isTracked && changeInfo.status === "complete" && isHttp) {
     getEffectiveMeta(tabId, tab);
     if (tabStates.has(tabId)) {
       recomputeTabState(tabId, tab);
@@ -1082,9 +1134,9 @@ api.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
     recomputeTabState(tabId, tab);
 
     if (changeInfo.audible === true) {
-      api.tabs.sendMessage(tabId, { type: "query_state" }).catch(() => {
+      api.tabs.sendMessage(tabId, { type: "query_state", needMeta: true }).catch(() => {
         injectContentScript(tabId)
-          .then(() => api.tabs.sendMessage(tabId, { type: "query_state" }))
+          .then(() => api.tabs.sendMessage(tabId, { type: "query_state", needMeta: true }))
           .catch(() => {});
       });
     }
@@ -1107,9 +1159,9 @@ if (api.alarms) {
     if (alarm.name === "wmr_keepalive") {
       pruneClosedTabs();
       if (!ws || (ws.readyState !== WebSocket.OPEN && ws.readyState !== WebSocket.CONNECTING)) {
-        connect();
+        ensureConnected();
       } else if (ws.readyState === WebSocket.OPEN) {
-        if (Date.now() - lastPongAt > 8500) {
+        if (Date.now() - lastPongAt > 26000) {
           teardownSocket(ws);
           connect();
         } else {

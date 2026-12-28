@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -19,6 +20,7 @@ internal static unsafe partial class BrowserSiteScanner
     private static readonly object CacheLock = new();
 
     private static readonly Dictionary<string, ResolvedSiteInfo> StickySiteCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<string, long> NegativeStickySiteCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly object StickyLock = new();
 
     private static readonly Dictionary<string, ResolvedSiteInfo> PwaAumidCache = new(StringComparer.OrdinalIgnoreCase);
@@ -304,6 +306,35 @@ internal static unsafe partial class BrowserSiteScanner
         return s;
     }
 
+    public static string? DetectSiteFromUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return null;
+        if (Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
+            uri.Scheme is "http" or "https")
+        {
+            string host = uri.Host;
+            if (host.EndsWith("music.youtube.com", StringComparison.OrdinalIgnoreCase)) return "youtubemusic";
+            if (host.EndsWith("youtube.com", StringComparison.OrdinalIgnoreCase) || host.Equals("youtu.be", StringComparison.OrdinalIgnoreCase) || host.EndsWith(".youtu.be", StringComparison.OrdinalIgnoreCase)) return "youtube";
+            if (host.Equals("x.com", StringComparison.OrdinalIgnoreCase) || host.EndsWith(".x.com", StringComparison.OrdinalIgnoreCase) || host.Equals("twitter.com", StringComparison.OrdinalIgnoreCase) || host.EndsWith(".twitter.com", StringComparison.OrdinalIgnoreCase)) return "x";
+            if (host.Equals("twitch.tv", StringComparison.OrdinalIgnoreCase) || host.EndsWith(".twitch.tv", StringComparison.OrdinalIgnoreCase)) return "twitch";
+            if (host.Equals("kick.com", StringComparison.OrdinalIgnoreCase) || host.EndsWith(".kick.com", StringComparison.OrdinalIgnoreCase)) return "kick";
+            if (host.Equals("spotify.com", StringComparison.OrdinalIgnoreCase) || host.EndsWith(".spotify.com", StringComparison.OrdinalIgnoreCase)) return "spotifyweb";
+            if (host.Equals("soundcloud.com", StringComparison.OrdinalIgnoreCase) || host.EndsWith(".soundcloud.com", StringComparison.OrdinalIgnoreCase)) return "soundcloud";
+            if (host.Equals("netflix.com", StringComparison.OrdinalIgnoreCase) || host.EndsWith(".netflix.com", StringComparison.OrdinalIgnoreCase)) return "netflix";
+            if (host.Equals("instagram.com", StringComparison.OrdinalIgnoreCase) || host.EndsWith(".instagram.com", StringComparison.OrdinalIgnoreCase)) return "instagram";
+            if (host.Equals("tiktok.com", StringComparison.OrdinalIgnoreCase) || host.EndsWith(".tiktok.com", StringComparison.OrdinalIgnoreCase)) return "tiktok";
+            if (host.Equals("reddit.com", StringComparison.OrdinalIgnoreCase) || host.EndsWith(".reddit.com", StringComparison.OrdinalIgnoreCase)) return "reddit";
+            if (host.Equals("facebook.com", StringComparison.OrdinalIgnoreCase) || host.EndsWith(".facebook.com", StringComparison.OrdinalIgnoreCase) || host.Equals("fb.watch", StringComparison.OrdinalIgnoreCase)) return "facebook";
+            if (host.Equals("disneyplus.com", StringComparison.OrdinalIgnoreCase) || host.EndsWith(".disneyplus.com", StringComparison.OrdinalIgnoreCase)) return "disneyplus";
+            if (host.Equals("primevideo.com", StringComparison.OrdinalIgnoreCase) || host.EndsWith(".primevideo.com", StringComparison.OrdinalIgnoreCase)) return "primevideo";
+            if (host.Equals("vimeo.com", StringComparison.OrdinalIgnoreCase) || host.EndsWith(".vimeo.com", StringComparison.OrdinalIgnoreCase)) return "vimeo";
+            if (host.Equals("dailymotion.com", StringComparison.OrdinalIgnoreCase) || host.EndsWith(".dailymotion.com", StringComparison.OrdinalIgnoreCase)) return "dailymotion";
+            if (host.Equals("bilibili.com", StringComparison.OrdinalIgnoreCase) || host.EndsWith(".bilibili.com", StringComparison.OrdinalIgnoreCase)) return "bilibili";
+            return null;
+        }
+        return DetectSiteCore(url, allowStandaloneX: false);
+    }
+
     public static string? DetectSite(string? text, bool allowStandaloneX = false)
     {
         if (string.IsNullOrWhiteSpace(text)) return null;
@@ -466,9 +497,9 @@ internal static unsafe partial class BrowserSiteScanner
         string? smtcAlbum,
         bool sessionIsPlaying,
         IReadOnlyList<RunningProcessInfo> browserProcs,
-        IReadOnlyList<Win32.VisibleWindowInfo>? allVisibleWindows = null)
+        Func<IReadOnlyList<Win32.VisibleWindowInfo>>? getVisibleWindows = null)
     {
-        // 0. Chromium PWA AUMID check & direct SMTC metadata check (zero disk/UIA)
+        // 0. Chromium PWA AUMID check & direct SMTC metadata check (zero disk/UIA/EnumWindows)
         var pwaSite = TryResolvePwaSiteFromAumid(browserAppKey, aumid);
         if (pwaSite.HasValue)
             return pwaSite.Value;
@@ -483,8 +514,17 @@ internal static unsafe partial class BrowserSiteScanner
             return info;
         }
 
-        // Gather visible top-level browser windows from existing snapshot when available
-        var pids = browserProcs.Select(p => p.Pid).Where(p => p > 0).ToList();
+        // Fast negative sticky check before EnumWindows / UIA / disk scan
+        if (!isPwaAumid && IsNegativeSticky(browserAppKey, smtcTitle))
+            return null;
+
+        // Gather visible top-level browser windows lazily only after Step 0 misses
+        var allVisibleWindows = getVisibleWindows?.Invoke();
+        var pids = new List<int>(browserProcs.Count);
+        for (int i = 0; i < browserProcs.Count; i++)
+        {
+            if (browserProcs[i].Pid > 0) pids.Add(browserProcs[i].Pid);
+        }
         var visibleWindows = GetVisibleBrowserWindows(pids, allVisibleWindows);
 
         // 1. Live top-level browser window titles via snapshot + MainWindowTitle (zero disk/UIA)
@@ -502,7 +542,8 @@ internal static unsafe partial class BrowserSiteScanner
         foreach (string rawWinTitle in windowTitles)
         {
             string normWinTitle = NormalizeBrowserWindowTitle(rawWinTitle);
-            string? winSite = DetectSite(rawWinTitle, allowStandaloneX: true) ?? DetectSite(normWinTitle, allowStandaloneX: true);
+            string? winSite = DetectSiteCore(rawWinTitle, allowStandaloneX: true) ??
+                              (!string.IsNullOrEmpty(normWinTitle) ? DetectSiteCore(normWinTitle, allowStandaloneX: true) : null);
             if (string.IsNullOrEmpty(winSite))
                 continue;
 
@@ -591,6 +632,9 @@ internal static unsafe partial class BrowserSiteScanner
                 return new ResolvedSiteInfo(soundTab.SiteKey, soundTab.DisplayName);
         }
 
+        if (!isPwaAumid)
+            RememberNegativeSticky(browserAppKey, smtcTitle);
+
         return null;
     }
 
@@ -603,13 +647,17 @@ internal static unsafe partial class BrowserSiteScanner
         if (string.IsNullOrWhiteSpace(siteKey) || browserProcs.Count == 0)
             return false;
 
-        var pids = browserProcs.Select(p => p.Pid).Where(p => p > 0).ToList();
+        var pids = new List<int>(browserProcs.Count);
+        for (int i = 0; i < browserProcs.Count; i++)
+        {
+            if (browserProcs[i].Pid > 0) pids.Add(browserProcs[i].Pid);
+        }
         var visibleWindows = GetVisibleBrowserWindows(pids, allVisibleWindows);
 
         foreach (var w in visibleWindows)
         {
-            string? ws = DetectSite(w.Title, allowStandaloneX: true) ??
-                         DetectSite(NormalizeBrowserWindowTitle(w.Title), allowStandaloneX: true);
+            string? ws = DetectSiteCore(w.Title, allowStandaloneX: true) ??
+                         DetectSiteCore(NormalizeBrowserWindowTitle(w.Title), allowStandaloneX: true);
             if (!string.IsNullOrEmpty(ws) && ws.Equals(siteKey, StringComparison.OrdinalIgnoreCase))
                 return true;
         }
@@ -638,9 +686,44 @@ internal static unsafe partial class BrowserSiteScanner
         string key = $"{browserAppKey.ToLowerInvariant()}|{trimmed}";
         lock (StickyLock)
         {
+            NegativeStickySiteCache.Remove(key);
             if (StickySiteCache.Count >= 256 && !StickySiteCache.ContainsKey(key))
                 StickySiteCache.Clear();
             StickySiteCache[key] = info;
+        }
+    }
+
+    private static void RememberNegativeSticky(string browserAppKey, string? smtcTitle)
+    {
+        if (string.IsNullOrWhiteSpace(smtcTitle)) return;
+        string trimmed = smtcTitle.Trim();
+        if (trimmed.Length < 5) return;
+
+        string key = $"{browserAppKey.ToLowerInvariant()}|{trimmed}";
+        lock (StickyLock)
+        {
+            if (NegativeStickySiteCache.Count >= 128 && !NegativeStickySiteCache.ContainsKey(key))
+                NegativeStickySiteCache.Clear();
+            NegativeStickySiteCache[key] = Environment.TickCount64 + 20_000;
+        }
+    }
+
+    private static bool IsNegativeSticky(string browserAppKey, string? smtcTitle)
+    {
+        if (string.IsNullOrWhiteSpace(smtcTitle)) return false;
+        string trimmed = smtcTitle.Trim();
+        if (trimmed.Length < 5) return false;
+
+        string key = $"{browserAppKey.ToLowerInvariant()}|{trimmed}";
+        lock (StickyLock)
+        {
+            if (NegativeStickySiteCache.TryGetValue(key, out long until))
+            {
+                if (Environment.TickCount64 < until)
+                    return true;
+                NegativeStickySiteCache.Remove(key);
+            }
+            return false;
         }
     }
 
@@ -822,7 +905,8 @@ internal static unsafe partial class BrowserSiteScanner
                     rawTab.Contains("正在播放聲音", StringComparison.OrdinalIgnoreCase);
 
                 string cleanTitle = NormalizeBrowserWindowTitle(rawTab);
-                string? site = DetectSite(rawTab, allowStandaloneX: true) ?? DetectSite(cleanTitle, allowStandaloneX: true);
+                string? site = DetectSiteCore(rawTab, allowStandaloneX: true) ??
+                               (!string.IsNullOrEmpty(cleanTitle) ? DetectSiteCore(cleanTitle, allowStandaloneX: true) : null);
                 if (!string.IsNullOrEmpty(site))
                 {
                     combined.Add(new OpenTabInfo(site, FormatSiteDisplayName(site), cleanTitle, string.Empty, soundPlaying));
@@ -900,15 +984,21 @@ internal static unsafe partial class BrowserSiteScanner
             string sessionsDir = Path.Combine(profileDir, "Sessions");
             try
             {
-                var files = new DirectoryInfo(sessionsDir).GetFiles();
-                var latestTabs = files
-                    .Where(f => f.Name.StartsWith("Tabs_", StringComparison.OrdinalIgnoreCase))
-                    .OrderByDescending(f => f.LastWriteTimeUtc)
-                    .FirstOrDefault();
-                var latestSession = files
-                    .Where(f => f.Name.StartsWith("Session_", StringComparison.OrdinalIgnoreCase))
-                    .OrderByDescending(f => f.LastWriteTimeUtc)
-                    .FirstOrDefault();
+                FileInfo? latestTabs = null;
+                FileInfo? latestSession = null;
+                foreach (var f in new DirectoryInfo(sessionsDir).EnumerateFiles())
+                {
+                    if (f.Name.StartsWith("Tabs_", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (latestTabs == null || f.LastWriteTimeUtc > latestTabs.LastWriteTimeUtc)
+                            latestTabs = f;
+                    }
+                    else if (f.Name.StartsWith("Session_", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (latestSession == null || f.LastWriteTimeUtc > latestSession.LastWriteTimeUtc)
+                            latestSession = f;
+                    }
+                }
 
                 if (latestTabs != null)
                 {
@@ -952,7 +1042,7 @@ internal static unsafe partial class BrowserSiteScanner
 
         foreach (var entry in tabMap.Values)
         {
-            string? site = DetectSite(entry.Url) ?? DetectSite(entry.Title, allowStandaloneX: true);
+            string? site = DetectSiteFromUrl(entry.Url) ?? DetectSite(entry.Title, allowStandaloneX: true);
             if (!string.IsNullOrEmpty(site))
             {
                 result.Add(new OpenTabInfo(site, FormatSiteDisplayName(site), entry.Title, entry.Url, SoundPlaying: false));
@@ -969,9 +1059,9 @@ internal static unsafe partial class BrowserSiteScanner
 
     private static void ParseSnssFile(string path, byte expectedCommandId, Dictionary<int, (string Url, string Title)> tabMap)
     {
+        byte[]? rented = null;
         try
         {
-            byte[] data;
             int readTotal = 0;
             using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
             {
@@ -979,10 +1069,11 @@ internal static unsafe partial class BrowserSiteScanner
                 if (len < 12 || len > 16 * 1024 * 1024)
                     return;
 
-                data = new byte[(int)len];
-                while (readTotal < data.Length)
+                int targetLen = (int)len;
+                rented = ArrayPool<byte>.Shared.Rent(targetLen);
+                while (readTotal < targetLen)
                 {
-                    int n = fs.Read(data, readTotal, data.Length - readTotal);
+                    int n = fs.Read(rented, readTotal, targetLen - readTotal);
                     if (n <= 0) break;
                     readTotal += n;
                 }
@@ -990,21 +1081,21 @@ internal static unsafe partial class BrowserSiteScanner
                     return;
             }
 
-            if (data[0] != (byte)'S' || data[1] != (byte)'N' || data[2] != (byte)'S' || data[3] != (byte)'S')
+            if (rented[0] != (byte)'S' || rented[1] != (byte)'N' || rented[2] != (byte)'S' || rented[3] != (byte)'S')
                 return;
 
             int pos = 8;
             while (pos + 2 <= readTotal)
             {
-                ushort size = (ushort)(data[pos] | (data[pos + 1] << 8));
+                ushort size = (ushort)(rented[pos] | (rented[pos + 1] << 8));
                 pos += 2;
                 if (size == 0 || pos + size > readTotal)
                     break;
 
-                byte cmdId = data[pos];
+                byte cmdId = rented[pos];
                 if (cmdId == expectedCommandId && size > 13)
                 {
-                    TryParseUpdateTabNavigation(data.AsSpan(pos + 1, size - 1), tabMap);
+                    TryParseUpdateTabNavigation(rented.AsSpan(pos + 1, size - 1), tabMap);
                 }
 
                 pos += size;
@@ -1013,6 +1104,11 @@ internal static unsafe partial class BrowserSiteScanner
         catch
         {
             // Ignore transient reads while Chromium appends to Sessions file
+        }
+        finally
+        {
+            if (rented != null)
+                ArrayPool<byte>.Shared.Return(rented);
         }
     }
 
@@ -1116,59 +1212,69 @@ internal static unsafe partial class BrowserSiteScanner
             if (bestLength <= 12 || bestLength > 16 * 1024 * 1024)
                 return result;
 
-            byte[] raw;
-            using (var fs = new FileStream(bestFile.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            byte[]? rawRented = null;
+            byte[]? jsonRented = null;
+            try
             {
-                long len = fs.Length;
-                if (len <= 12 || len > 16 * 1024 * 1024) return result;
-                raw = new byte[(int)len];
-                int read = 0;
-                while (read < raw.Length)
+                int rawLen = 0;
+                using (var fs = new FileStream(bestFile.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
                 {
-                    int n = fs.Read(raw, read, raw.Length - read);
-                    if (n <= 0) break;
-                    read += n;
-                }
-            }
-
-            byte[]? jsonBytes = DecompressMozLz4(raw);
-            if (jsonBytes == null) return result;
-
-            using var doc = JsonDocument.Parse(jsonBytes);
-            if (!doc.RootElement.TryGetProperty("windows", out var windows) || windows.ValueKind != JsonValueKind.Array)
-                return result;
-
-            foreach (var win in windows.EnumerateArray())
-            {
-                if (!win.TryGetProperty("tabs", out var tabs) || tabs.ValueKind != JsonValueKind.Array)
-                    continue;
-
-                foreach (var tab in tabs.EnumerateArray())
-                {
-                    if (!tab.TryGetProperty("entries", out var entries) || entries.ValueKind != JsonValueKind.Array)
-                        continue;
-
-                    int count = entries.GetArrayLength();
-                    if (count == 0) continue;
-
-                    int idx = tab.TryGetProperty("index", out var idxProp) && idxProp.TryGetInt32(out int i)
-                        ? Math.Clamp(i - 1, 0, count - 1)
-                        : count - 1;
-
-                    var entry = entries[idx];
-                    string url = entry.TryGetProperty("url", out var u) ? u.GetString() ?? "" : "";
-                    string title = entry.TryGetProperty("title", out var t) ? t.GetString() ?? "" : "";
-                    bool soundPlaying = tab.TryGetProperty("soundPlaying", out var sp) && sp.ValueKind == JsonValueKind.True;
-
-                    string? site = DetectSite(url) ?? DetectSite(title, allowStandaloneX: true);
-                    if (string.IsNullOrEmpty(site) && soundPlaying)
-                        site = ExtractHostSiteKey(url);
-
-                    if (!string.IsNullOrEmpty(site))
+                    long len = fs.Length;
+                    if (len <= 12 || len > 16 * 1024 * 1024) return result;
+                    int targetLen = (int)len;
+                    rawRented = ArrayPool<byte>.Shared.Rent(targetLen);
+                    while (rawLen < targetLen)
                     {
-                        result.Add(new OpenTabInfo(site, FormatSiteDisplayName(site), title, url, soundPlaying));
+                        int n = fs.Read(rawRented, rawLen, targetLen - rawLen);
+                        if (n <= 0) break;
+                        rawLen += n;
                     }
                 }
+
+                if (!TryDecompressMozLz4(rawRented.AsSpan(0, rawLen), out jsonRented, out int jsonLen) || jsonRented == null)
+                    return result;
+
+                using var doc = JsonDocument.Parse(jsonRented.AsMemory(0, jsonLen));
+                if (!doc.RootElement.TryGetProperty("windows", out var windows) || windows.ValueKind != JsonValueKind.Array)
+                    return result;
+
+                foreach (var win in windows.EnumerateArray())
+                {
+                    if (!win.TryGetProperty("tabs", out var tabs) || tabs.ValueKind != JsonValueKind.Array)
+                        continue;
+
+                    foreach (var tab in tabs.EnumerateArray())
+                    {
+                        if (!tab.TryGetProperty("entries", out var entries) || entries.ValueKind != JsonValueKind.Array)
+                            continue;
+
+                        int count = entries.GetArrayLength();
+                        if (count == 0) continue;
+
+                        int idx = tab.TryGetProperty("index", out var idxProp) && idxProp.TryGetInt32(out int i)
+                            ? Math.Clamp(i - 1, 0, count - 1)
+                            : count - 1;
+
+                        var entry = entries[idx];
+                        string url = entry.TryGetProperty("url", out var u) ? u.GetString() ?? "" : "";
+                        string title = entry.TryGetProperty("title", out var t) ? t.GetString() ?? "" : "";
+                        bool soundPlaying = tab.TryGetProperty("soundPlaying", out var sp) && sp.ValueKind == JsonValueKind.True;
+
+                        string? site = DetectSiteFromUrl(url) ?? DetectSite(title, allowStandaloneX: true);
+                        if (string.IsNullOrEmpty(site) && soundPlaying)
+                            site = ExtractHostSiteKey(url);
+
+                        if (!string.IsNullOrEmpty(site))
+                        {
+                            result.Add(new OpenTabInfo(site, FormatSiteDisplayName(site), title, url, soundPlaying));
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                if (jsonRented != null) ArrayPool<byte>.Shared.Return(jsonRented);
+                if (rawRented != null) ArrayPool<byte>.Shared.Return(rawRented);
             }
 
             lock (CacheLock)
@@ -1202,24 +1308,26 @@ internal static unsafe partial class BrowserSiteScanner
         return label.Length >= 2 ? label : null;
     }
 
-    private static byte[]? DecompressMozLz4(byte[] src)
+    private static bool TryDecompressMozLz4(ReadOnlySpan<byte> src, out byte[]? rentedDst, out int outLen)
     {
+        rentedDst = null;
+        outLen = 0;
         if (src.Length < 12 ||
             src[0] != (byte)'m' || src[1] != (byte)'o' || src[2] != (byte)'z' ||
             src[3] != (byte)'L' || src[4] != (byte)'z' || src[5] != (byte)'4' ||
             src[6] != (byte)'0' || src[7] != 0)
         {
-            return null;
+            return false;
         }
 
-        int outLen = src[8] | (src[9] << 8) | (src[10] << 16) | (src[11] << 24);
-        if (outLen <= 0 || outLen > 64 * 1024 * 1024)
-            return null;
+        int targetLen = src[8] | (src[9] << 8) | (src[10] << 16) | (src[11] << 24);
+        if (targetLen <= 0 || targetLen > 64 * 1024 * 1024)
+            return false;
 
-        byte[] dst = new byte[outLen];
+        byte[] dst = ArrayPool<byte>.Shared.Rent(targetLen);
         int s = 12, d = 0;
 
-        while (s < src.Length && d < outLen)
+        while (s < src.Length && d < targetLen)
         {
             byte token = src[s++];
             int litLen = token >> 4;
@@ -1228,24 +1336,24 @@ internal static unsafe partial class BrowserSiteScanner
                 byte b;
                 do
                 {
-                    if (s >= src.Length) return null;
+                    if (s >= src.Length) { ArrayPool<byte>.Shared.Return(dst); return false; }
                     b = src[s++];
                     litLen += b;
-                    if (litLen > outLen - d) return null;
+                    if (litLen > targetLen - d) { ArrayPool<byte>.Shared.Return(dst); return false; }
                 } while (b == 255);
             }
 
-            if (s + litLen > src.Length || d + litLen > outLen) return null;
-            Buffer.BlockCopy(src, s, dst, d, litLen);
+            if (s + litLen > src.Length || d + litLen > targetLen) { ArrayPool<byte>.Shared.Return(dst); return false; }
+            src.Slice(s, litLen).CopyTo(dst.AsSpan(d, litLen));
             s += litLen;
             d += litLen;
 
-            if (s >= src.Length || d >= outLen) break;
+            if (s >= src.Length || d >= targetLen) break;
 
-            if (s + 2 > src.Length) return null;
+            if (s + 2 > src.Length) { ArrayPool<byte>.Shared.Return(dst); return false; }
             int offset = src[s] | (src[s + 1] << 8);
             s += 2;
-            if (offset <= 0 || d - offset < 0) return null;
+            if (offset <= 0 || d - offset < 0) { ArrayPool<byte>.Shared.Return(dst); return false; }
 
             int matchLen = (token & 0x0F) + 4;
             if (matchLen == 19)
@@ -1253,14 +1361,14 @@ internal static unsafe partial class BrowserSiteScanner
                 byte b;
                 do
                 {
-                    if (s >= src.Length) return null;
+                    if (s >= src.Length) { ArrayPool<byte>.Shared.Return(dst); return false; }
                     b = src[s++];
                     matchLen += b;
-                    if (matchLen > outLen - d) return null;
+                    if (matchLen > targetLen - d) { ArrayPool<byte>.Shared.Return(dst); return false; }
                 } while (b == 255);
             }
 
-            if (d + matchLen > outLen) return null;
+            if (d + matchLen > targetLen) { ArrayPool<byte>.Shared.Return(dst); return false; }
             for (int i = 0; i < matchLen; i++)
             {
                 dst[d] = dst[d - offset];
@@ -1268,6 +1376,8 @@ internal static unsafe partial class BrowserSiteScanner
             }
         }
 
-        return dst;
+        rentedDst = dst;
+        outLen = targetLen;
+        return true;
     }
 }

@@ -126,9 +126,12 @@ internal sealed unsafe class MainWindow : IDisposable
     private List<AudioOutputDevice> _openDropdownOutputDevices = [];
     private List<AudioOutputDevice> _outputDevices = [];
     private Dictionary<string, uint> _deviceColors = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, string> _shortDeviceNames = new(StringComparer.OrdinalIgnoreCase);
     private string? _defaultOutputDeviceId;
     private bool _deviceColorsForLight;
     private uint _deviceColorsAccent;
+    private long _lastIconRetireVersion;
+    private volatile bool _iconCacheDirty;
     private string? _statusBanner;
     private bool _statusBannerIsError;
     private long _statusBannerUntilTick;
@@ -235,6 +238,7 @@ internal sealed unsafe class MainWindow : IDisposable
     private bool _disposed;
 
     public nint Handle => _hwnd;
+    private bool IsRenderable => _hwnd != 0 && Win32.IsWindowVisible(_hwnd) && !Win32.IsIconic(_hwnd);
     public event Action<bool>? VisibilityChanged;
     public event Action? IdleResourcesReleased;
     public event Action? ExitRequested;
@@ -299,6 +303,13 @@ internal sealed unsafe class MainWindow : IDisposable
         _deviceColors = AudioDeviceColors.BuildDeviceColorMap(_outputDevices, Theme.IsLight, Theme.Accent);
         _deviceColorsForLight = Theme.IsLight;
         _deviceColorsAccent = Theme.Accent;
+        var shortNames = new Dictionary<string, string>(_outputDevices.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (var d in _outputDevices)
+        {
+            if (!string.IsNullOrWhiteSpace(d.Id))
+                shortNames[d.Id] = ShortenDeviceName(d.Name);
+        }
+        _shortDeviceNames = shortNames;
     }
 
     private uint GetEffectiveDeviceColor(string? deviceId)
@@ -316,13 +327,10 @@ internal sealed unsafe class MainWindow : IDisposable
     private string ResolveShortDeviceLabel(string? deviceId)
     {
         string? effective = string.IsNullOrWhiteSpace(deviceId) ? _defaultOutputDeviceId : deviceId;
-        if (!string.IsNullOrWhiteSpace(effective))
+        if (!string.IsNullOrWhiteSpace(effective) &&
+            _shortDeviceNames.TryGetValue(effective, out string? label))
         {
-            foreach (var d in _outputDevices)
-            {
-                if (string.Equals(d.Id, effective, StringComparison.OrdinalIgnoreCase))
-                    return ShortenDeviceName(d.Name);
-            }
+            return label;
         }
         return Strings.DockDefaultOutput;
     }
@@ -352,7 +360,7 @@ internal sealed unsafe class MainWindow : IDisposable
 
     public void RefreshOutputDevices()
     {
-        if (!Win32.IsWindowVisible(_hwnd))
+        if (!IsRenderable)
         {
             _uiDataDirty = true;
             return;
@@ -671,6 +679,13 @@ internal sealed unsafe class MainWindow : IDisposable
     {
         if (_hwnd == 0) return;
         Win32.KillTimer(_hwnd, TIMER_IDLE_RELEASE);
+        if (_iconCacheDirty)
+        {
+            _iconCacheDirty = false;
+            _d2d.ClearIconCache();
+            _iconRenderer.FlushRetiredIcons();
+            _lastIconRetireVersion = _iconRenderer.IconRetirementVersion;
+        }
         CloseOpenDropdown();
         RefreshOutputDevicesCache();
         if (settingsTab || appsTab)
@@ -1179,7 +1194,7 @@ internal sealed unsafe class MainWindow : IDisposable
 
     private void EnsureUiAnimTimerState()
     {
-        if (_hwnd != 0 && Win32.IsWindowVisible(_hwnd) && HasActiveUiAnimation(NowMs()))
+        if (IsRenderable && HasActiveUiAnimation(NowMs()))
             KickAnimations();
         else
             StopUiAnimTimer();
@@ -1187,7 +1202,7 @@ internal sealed unsafe class MainWindow : IDisposable
 
     private void StartUiAnimTimer()
     {
-        if (_hwnd != 0 && Win32.IsWindowVisible(_hwnd) && !_uiAnimTimerActive)
+        if (IsRenderable && !_uiAnimTimerActive)
         {
             Win32.SetTimer(_hwnd, TIMER_UI_ANIM, UI_ANIM_FALLBACK_MS, 0);
             _uiAnimTimerActive = true;
@@ -1255,7 +1270,7 @@ internal sealed unsafe class MainWindow : IDisposable
     private void OnEngineStateChanged(RouterStateSnapshot snap)
     {
         if (_disposed || _hwnd == 0) return;
-        if (!Win32.IsWindowVisible(_hwnd))
+        if (!IsRenderable)
         {
             _uiDataDirty = true;
             return;
@@ -1265,7 +1280,7 @@ internal sealed unsafe class MainWindow : IDisposable
         {
             string? prevTargetId = _snapshot.ActiveTarget?.SessionId;
             _snapshot = snap;
-            if (!Win32.IsWindowVisible(_hwnd))
+            if (!IsRenderable)
             {
                 _uiDataDirty = true;
                 return;
@@ -1286,22 +1301,12 @@ internal sealed unsafe class MainWindow : IDisposable
     {
         BeginInvoke(() =>
         {
-            bool visible = Win32.IsWindowVisible(_hwnd);
-            var prevPriorityApps = _priorityApps;
-            _priorityApps = _stateStore.GetPriorityAppsSnapshot();
+            bool renderable = IsRenderable;
             var nextSettings = _stateStore.GetSettingsSnapshot();
             bool topChanged = _settings.AlwaysOnTop != nextSettings.AlwaysOnTop;
             bool langChanged = !string.Equals(_settings.Language, nextSettings.Language, StringComparison.OrdinalIgnoreCase);
             bool themeChanged = !string.Equals(_settings.Theme, nextSettings.Theme, StringComparison.OrdinalIgnoreCase);
             _settings = nextSettings;
-            if (visible &&
-                prevPriorityApps.Count > 1 &&
-                _priorityApps.Count == prevPriorityApps.Count &&
-                !string.Equals(prevPriorityApps[0].AppKey, _priorityApps[0].AppKey, StringComparison.OrdinalIgnoreCase) &&
-                NowMs() - _highlightPrioStartMs > 120.0)
-            {
-                TriggerPriorityMoveFeedback(_priorityApps[0].AppKey, movedUp: true);
-            }
             if (topChanged)
                 ApplyAlwaysOnTop(_settings.AlwaysOnTop);
             if (themeChanged)
@@ -1309,6 +1314,7 @@ internal sealed unsafe class MainWindow : IDisposable
                 _iconRenderer.InvalidateThemeDependentIcons();
                 _d2d.ClearIconCache();
                 _iconRenderer.FlushRetiredIcons();
+                _lastIconRetireVersion = _iconRenderer.IconRetirementVersion;
                 _themeEditorWindow?.RefreshLocalizationAndTheme();
             }
             if (langChanged && _hwnd != 0)
@@ -1318,10 +1324,19 @@ internal sealed unsafe class MainWindow : IDisposable
                 _themeEditorWindow?.RefreshLocalizationAndTheme();
                 _engine.Reevaluate();
             }
-            if (!visible)
+            if (!renderable)
             {
                 _uiDataDirty = true;
                 return;
+            }
+            var prevPriorityApps = _priorityApps;
+            _priorityApps = _stateStore.GetPriorityAppsSnapshot();
+            if (prevPriorityApps.Count > 1 &&
+                _priorityApps.Count == prevPriorityApps.Count &&
+                !string.Equals(prevPriorityApps[0].AppKey, _priorityApps[0].AppKey, StringComparison.OrdinalIgnoreCase) &&
+                NowMs() - _highlightPrioStartMs > 120.0)
+            {
+                TriggerPriorityMoveFeedback(_priorityApps[0].AppKey, movedUp: true);
             }
             SyncDwmThemeIfNeeded();
             if (themeChanged || _deviceColorsAccent != Theme.Accent)
@@ -1336,14 +1351,14 @@ internal sealed unsafe class MainWindow : IDisposable
 
     private void OnStartupStatusChanged()
     {
-        if (_disposed || _hwnd == 0 || !Win32.IsWindowVisible(_hwnd))
+        if (_disposed || !IsRenderable)
             return;
         BeginInvoke(RequestRepaint);
     }
 
     private void OnBridgeStatusChanged()
     {
-        if (_disposed || _hwnd == 0 || !Win32.IsWindowVisible(_hwnd))
+        if (_disposed || !IsRenderable)
             return;
         BeginInvoke(RequestRepaint);
     }
@@ -1353,7 +1368,7 @@ internal sealed unsafe class MainWindow : IDisposable
         BeginInvoke(() =>
         {
             _updateSnapshot = snap;
-            if (!Win32.IsWindowVisible(_hwnd))
+            if (!IsRenderable)
             {
                 _uiDataDirty = true;
                 return;
@@ -1422,12 +1437,28 @@ internal sealed unsafe class MainWindow : IDisposable
 
     public void InvalidateIconCache() => _d2d.ClearIconCache();
 
-    private void OnIconsUpdated() => BeginInvoke(() =>
+    private void OnIconsUpdated()
     {
-        _d2d.ClearIconCache();
-        _iconRenderer.FlushRetiredIcons();
-        RequestRepaint();
-    });
+        long ver = _iconRenderer.IconRetirementVersion;
+        bool retiredChanged = ver != _lastIconRetireVersion;
+        if (!IsRenderable)
+        {
+            if (retiredChanged)
+                _iconCacheDirty = true;
+            return;
+        }
+        BeginInvoke(() =>
+        {
+            long currentVer = _iconRenderer.IconRetirementVersion;
+            if (currentVer != _lastIconRetireVersion)
+            {
+                _lastIconRetireVersion = currentVer;
+                _d2d.ClearIconCache();
+                _iconRenderer.FlushRetiredIcons();
+            }
+            RequestRepaint();
+        });
+    }
 
     public void RefreshVisuals(bool clearIcons = true) => BeginInvoke(() =>
     {
@@ -1435,13 +1466,14 @@ internal sealed unsafe class MainWindow : IDisposable
         {
             _d2d.ClearIconCache();
             _iconRenderer.FlushRetiredIcons();
+            _lastIconRetireVersion = _iconRenderer.IconRetirementVersion;
         }
         RequestRepaint();
     });
 
     private void RequestRepaint()
     {
-        if (_hwnd != 0 && Win32.IsWindowVisible(_hwnd))
+        if (IsRenderable)
             Win32.InvalidateRect(_hwnd, null, false);
     }
 
@@ -1524,7 +1556,7 @@ internal sealed unsafe class MainWindow : IDisposable
                     if (wParam == TIMER_IDLE_RELEASE)
                     {
                         Win32.KillTimer(hwnd, TIMER_IDLE_RELEASE);
-                        if (!Win32.IsWindowVisible(hwnd))
+                        if (!inst.IsRenderable)
                         {
                             inst._d2d.TrimIdleCaches();
                             inst._iconRenderer.FlushRetiredIcons();
@@ -1555,11 +1587,29 @@ internal sealed unsafe class MainWindow : IDisposable
                     {
                         inst.StopUiAnimTimer();
                         inst.StopEqAnimTimer();
+                        Win32.SetTimer(hwnd, TIMER_IDLE_RELEASE, IDLE_RELEASE_MS, 0);
                         return 0;
                     }
+                    Win32.KillTimer(hwnd, TIMER_IDLE_RELEASE);
                     inst._clientW = Math.Max(1, (int)(lParam & 0xFFFF));
                     inst._clientH = Math.Max(1, (int)((lParam >> 16) & 0xFFFF));
                     inst._d2d.Resize(inst._clientW, inst._clientH);
+                    if (inst._iconCacheDirty)
+                    {
+                        inst._iconCacheDirty = false;
+                        inst._d2d.ClearIconCache();
+                        inst._iconRenderer.FlushRetiredIcons();
+                        inst._lastIconRetireVersion = inst._iconRenderer.IconRetirementVersion;
+                    }
+                    if (inst._uiDataDirty)
+                    {
+                        inst._snapshot = inst._engine.GetSnapshot();
+                        inst._priorityApps = inst._stateStore.GetPriorityAppsSnapshot();
+                        inst._settings = inst._stateStore.GetSettingsSnapshot();
+                        inst.RefreshOutputDevicesCache(fresh: false);
+                        inst.SyncDwmThemeIfNeeded();
+                        inst._uiDataDirty = false;
+                    }
                     inst.ClampScroll();
                     Win32.InvalidateRect(hwnd, null, false);
                     return 0;
@@ -2019,19 +2069,19 @@ internal sealed unsafe class MainWindow : IDisposable
         int h = Math.Max(1, _clientH);
         _renderedAnimatedEq = false;
 
-        double nowMs = NowMs();
-        if (_tabAnimStartMs < 0) _tabAnimStartMs = nowMs;
-        if (_navAnimStartMs < 0) _navAnimStartMs = nowMs;
-        if (_dropdownOpenMs < 0) _dropdownOpenMs = nowMs;
-        if (_whatsNewOpenMs < 0) _whatsNewOpenMs = nowMs;
-        float dt = _lastFrameMs > 0 ? Math.Clamp((float)((nowMs - _lastFrameMs) / 1000.0), 0.001f, 0.05f) : 0.016f;
-        _lastFrameMs = nowMs;
-        StepAnimations(dt, nowMs);
-
         try
         {
             if (!_d2d.BeginFrame(hwnd, w, h))
                 return;
+
+            double nowMs = NowMs();
+            if (_tabAnimStartMs < 0) _tabAnimStartMs = nowMs;
+            if (_navAnimStartMs < 0) _navAnimStartMs = nowMs;
+            if (_dropdownOpenMs < 0) _dropdownOpenMs = nowMs;
+            if (_whatsNewOpenMs < 0) _whatsNewOpenMs = nowMs;
+            float dt = _lastFrameMs > 0 ? Math.Clamp((float)((nowMs - _lastFrameMs) / 1000.0), 0.001f, 0.05f) : 0.016f;
+            _lastFrameMs = nowMs;
+            StepAnimations(dt, nowMs);
 
             _hitRegions.Clear();
             _sliderRegions.Clear();
@@ -5134,6 +5184,8 @@ internal sealed unsafe class MainWindow : IDisposable
         bool allowAnySingleKey = false)
     {
         int rowH = S(62);
+        if (y + rowH < _bodyClipTop || y > _bodyClipBottom)
+            return y + rowH;
         _d2d.FillAndStrokeRoundedRect(x, y, w, rowH, SF(10), Theme.BgCard, 1f, Theme.BorderSubtle, 1f);
 
         int pad = S(16);
@@ -5988,6 +6040,8 @@ internal sealed unsafe class MainWindow : IDisposable
         string title, string subtitle, bool value, Action onToggle)
     {
         int rowH = S(62);
+        if (y + rowH < _bodyClipTop || y > _bodyClipBottom)
+            return y + rowH;
         _d2d.FillAndStrokeRoundedRect(x, y, w, rowH, SF(10), Theme.BgCard, 1f, Theme.BorderSubtle, 1f);
 
         int pad = S(16);
@@ -6016,6 +6070,8 @@ internal sealed unsafe class MainWindow : IDisposable
     private int DrawSiteVolumeMemoryRow(int x, int y, int w, int headerH)
     {
         int rowH = S(62);
+        if (y + rowH < _bodyClipTop || y > _bodyClipBottom)
+            return y + rowH;
         const string rowId = "set_site_vol_mem";
         _d2d.FillAndStrokeRoundedRect(x, y, w, rowH, SF(10), Theme.BgCard, 1f, Theme.BorderSubtle, 1f);
 
@@ -6071,6 +6127,8 @@ internal sealed unsafe class MainWindow : IDisposable
         string title, string subtitle, string valueText, Action onDec, Action onInc)
     {
         int rowH = S(62);
+        if (y + rowH < _bodyClipTop || y > _bodyClipBottom)
+            return y + rowH;
         _d2d.FillAndStrokeRoundedRect(x, y, w, rowH, SF(10), Theme.BgCard, 1f, Theme.BorderSubtle, 1f);
 
         int pad = S(16);

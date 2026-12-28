@@ -16,7 +16,7 @@ internal static unsafe class FullscreenGameDetector
         return string.IsNullOrEmpty(exePath) ? string.Empty : Path.GetFileNameWithoutExtension(exePath);
     }
 
-    public static bool IsFullscreenGameActive(AppSettings settings)
+    public static bool IsFullscreenGameActive(AppSettings settings, StateStore? stateStore = null)
     {
         nint fg = Win32.GetForegroundWindow();
         if (fg == 0 || fg == Win32.GetShellWindow())
@@ -35,11 +35,19 @@ internal static unsafe class FullscreenGameDetector
             exeName = ResolveExeName(pid);
             if (!string.IsNullOrEmpty(exeName))
             {
-                foreach (string black in settings.GameBlacklistExes)
+                if (stateStore != null)
                 {
-                    string norm = Path.GetFileNameWithoutExtension(black.Trim());
-                    if (!string.IsNullOrEmpty(norm) && exeName.Equals(norm, StringComparison.OrdinalIgnoreCase))
+                    if (stateStore.IsGameBlacklisted(exeName))
                         return true;
+                }
+                else
+                {
+                    foreach (string black in settings.GameBlacklistExes)
+                    {
+                        string norm = Path.GetFileNameWithoutExtension(black.Trim());
+                        if (!string.IsNullOrEmpty(norm) && exeName.Equals(norm, StringComparison.OrdinalIgnoreCase))
+                            return true;
+                    }
                 }
             }
         }

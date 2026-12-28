@@ -160,6 +160,9 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
             Interlocked.Exchange(ref self._vsyncPending, 0);
     };
     private byte _lastAppliedAlpha = 255;
+    private long _lastIconRetireVersion;
+    private int _refreshPosted;
+    private int _pendingClearIcons;
     private volatile bool _iconCacheDirty;
     private bool _disposed;
 
@@ -180,7 +183,6 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
         _getTrayRect = getTrayRect;
         _snapshot = _engine.GetSnapshot();
         _settings = _stateStore.GetSettingsSnapshot();
-        _priorityApps = _stateStore.GetPriorityAppsSnapshot();
         _priorityApps = _stateStore.GetPriorityAppsSnapshot();
         _lastLanguage = _settings.Language;
         _instance = this;
@@ -305,6 +307,7 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
         {
             _iconCacheDirty = false;
             _d2d.ClearIconCache();
+            _lastIconRetireVersion = _iconRenderer.IconRetirementVersion;
         }
         _snapshot = _engine.GetSnapshot();
         _settings = _stateStore.GetSettingsSnapshot();
@@ -334,7 +337,7 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
         _flyCardLiftAnim.Clear();
         _anySpringAnimating = false;
 
-        ApplyDwmStyle();
+        SyncDwmStyleIfNeeded();
         PositionAndResize();
 
         if (!_settings.ReducedAnimations)
@@ -398,20 +401,18 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
 
     private void OnIconsUpdated()
     {
+        long ver = _iconRenderer.IconRetirementVersion;
+        bool retiredChanged = ver != _lastIconRetireVersion;
         if (!Win32.IsWindowVisible(_hwnd))
         {
-            _iconCacheDirty = true;
+            if (retiredChanged)
+                _iconCacheDirty = true;
             return;
         }
-        NotifyVisualRefresh(clearIcons: true);
+        NotifyVisualRefresh(clearIcons: retiredChanged);
     }
 
-    public void RefreshVisuals()
-    {
-        if (_disposed || _hwnd == 0) return;
-        if (Win32.IsWindowVisible(_hwnd))
-            Win32.PostMessageW(_hwnd, WM_APP_FLYOUT_REFRESH, 1, 0);
-    }
+    public void RefreshVisuals() => NotifyVisualRefresh(clearIcons: true);
 
     public void RefreshAudioDevices()
     {
@@ -429,17 +430,30 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
 
     private void NotifyVisualRefresh(bool clearIcons)
     {
-        if (!_disposed && _hwnd != 0 && Win32.IsWindowVisible(_hwnd))
-            Win32.PostMessageW(_hwnd, WM_APP_FLYOUT_REFRESH, clearIcons ? (nuint)1 : 0, 0);
+        if (_disposed || _hwnd == 0 || !Win32.IsWindowVisible(_hwnd))
+            return;
+        if (clearIcons)
+            Interlocked.Exchange(ref _pendingClearIcons, 1);
+        if (Interlocked.CompareExchange(ref _refreshPosted, 1, 0) == 0)
+        {
+            if (!Win32.PostMessageW(_hwnd, WM_APP_FLYOUT_REFRESH, 0, 0))
+                Interlocked.Exchange(ref _refreshPosted, 0);
+        }
     }
 
-    private void HandleAsyncRefresh(bool clearIcons)
+    private void HandleAsyncRefresh()
     {
+        Interlocked.Exchange(ref _refreshPosted, 0);
+        bool clearIcons = Interlocked.Exchange(ref _pendingClearIcons, 0) != 0;
         if (_disposed || _hwnd == 0 || !Win32.IsWindowVisible(_hwnd))
             return;
 
-        if (clearIcons)
+        long curRetireVer = _iconRenderer.IconRetirementVersion;
+        if (clearIcons || curRetireVer != _lastIconRetireVersion)
+        {
+            _lastIconRetireVersion = curRetireVer;
             _d2d.ClearIconCache();
+        }
 
         _settings = _stateStore.GetSettingsSnapshot();
         bool hadQuickPrio = _priorityApps.Count > 0;
@@ -916,7 +930,7 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
             switch (msg)
             {
                 case WM_APP_FLYOUT_REFRESH:
-                    inst.HandleAsyncRefresh(wParam != 0);
+                    inst.HandleAsyncRefresh();
                     return 0;
 
                 case WM_APP_ANIM_FRAME:
@@ -1331,26 +1345,26 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
 
         try
         {
-            double nowMs = NowMs();
-            if (_openAnimStartMs < 0) _openAnimStartMs = nowMs;
-            if (_drawerAnimStartMs < 0) _drawerAnimStartMs = nowMs;
-            float dt = _lastFrameMs > 0 ? Math.Clamp((float)((nowMs - _lastFrameMs) / 1000.0), 0.001f, 0.05f) : 0.016f;
-            _lastFrameMs = nowMs;
-            StepAnimations(dt, nowMs);
-
-            bool animatingOpen = !_settings.ReducedAnimations && _openAnimStartMs > 0;
-            if (animatingOpen)
-            {
-                float openEase = EaseOutCubic(_openAnimStartMs, nowMs, OPEN_ANIM_MS);
-                SetWindowAlpha((byte)Math.Clamp((int)MathF.Round(255f * openEase), 16, 255));
-            }
-            else
-            {
-                SetWindowAlpha(255);
-            }
-
             if (_d2d.BeginFrame(hwnd, w, h))
             {
+                double nowMs = NowMs();
+                if (_openAnimStartMs < 0) _openAnimStartMs = nowMs;
+                if (_drawerAnimStartMs < 0) _drawerAnimStartMs = nowMs;
+                float dt = _lastFrameMs > 0 ? Math.Clamp((float)((nowMs - _lastFrameMs) / 1000.0), 0.001f, 0.05f) : 0.016f;
+                _lastFrameMs = nowMs;
+                StepAnimations(dt, nowMs);
+
+                bool animatingOpen = !_settings.ReducedAnimations && _openAnimStartMs > 0;
+                if (animatingOpen)
+                {
+                    float openEase = EaseOutCubic(_openAnimStartMs, nowMs, OPEN_ANIM_MS);
+                    SetWindowAlpha((byte)Math.Clamp((int)MathF.Round(255f * openEase), 16, 255));
+                }
+                else
+                {
+                    SetWindowAlpha(255);
+                }
+
                 _hitRegions.Clear();
                 _sliderRegions.Clear();
 
