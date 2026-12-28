@@ -7,6 +7,7 @@ using Cueway.Input;
 using Cueway.Interop;
 using Cueway.Media;
 using Cueway.Routing;
+using Cueway.RustyFiles;
 using Cueway.Startup;
 using Cueway.Localization;
 using Cueway.UI;
@@ -21,6 +22,9 @@ internal static unsafe class Program
     private const uint POLL_INTERVAL_HIDDEN_ACTIVE_MS = 3500;
     private const uint POLL_INTERVAL_HIDDEN_IDLE_MS = 6000;
 
+    private static nint _discoveredExistingHwnd;
+    private static uint _discoveredExistingPid;
+
     [STAThread]
     private static int Main(string[] args)
     {
@@ -32,17 +36,19 @@ internal static unsafe class Program
             e.SetObserved();
         };
 
-        bool startMinimized = args.Any(a =>
-            a.Equals("--minimized", StringComparison.OrdinalIgnoreCase) ||
-            a.Equals("-minimized", StringComparison.OrdinalIgnoreCase));
-        bool forceShowSettings = args.Any(a =>
-            a.Equals("--show-settings", StringComparison.OrdinalIgnoreCase) ||
-            a.Equals("-show-settings", StringComparison.OrdinalIgnoreCase));
-        bool forceShow = forceShowSettings || args.Any(a =>
-            a.Equals("--show", StringComparison.OrdinalIgnoreCase) ||
-            a.Equals("-show", StringComparison.OrdinalIgnoreCase));
+        var launch = RustyFilesLaunchOptions.Parse(args);
+        if (DistributionInfo.IsRustyFiles && launch.Uninstall)
+        {
+            return UninstallService.RunRustyFilesUninstall();
+        }
 
-        EnsureSingleInstanceCleanly();
+        bool startMinimized = launch.StartMinimized;
+        bool forceShowSettings = launch.ForceShowSettings;
+        bool forceShow = launch.ForceShow;
+
+        if (!EnsureSingleInstanceOrHandoff(launch))
+            return 0;
+
         using var instanceMutex = new Mutex(true, @"Local\Cueway_SingleInstance_Mutex", out _);
 
         int coHr = Win32.CoInitializeEx(0, Win32.COINIT_APARTMENTTHREADED);
@@ -57,6 +63,18 @@ internal static unsafe class Program
             using var bridgeServer = new BrowserBridgeServer();
             bridgeServer.Start();
             using var stateStore = new StateStore();
+            using var rfLookWatcher = DistributionInfo.IsRustyFiles
+                ? new RustyFilesLookWatcher(launch)
+                : null;
+            if (rfLookWatcher != null && stateStore.GetSettingsSnapshot().FollowRustyFilesAppearance)
+            {
+                var initialLook = rfLookWatcher.Current;
+                Theme.SetRuntimeAppearance(initialLook);
+                Strings.SetRuntimeFontOverride(initialLook.FontFamily);
+                if (!string.IsNullOrWhiteSpace(initialLook.LanguageCode))
+                    Strings.SetRuntimeLanguageOverride(initialLook.LanguageCode);
+                Win32.SyncWin32DarkMenus(!Theme.IsLight);
+            }
             var startupService = new StartupService();
             if (startupService.IsMsixPackaged)
             {
@@ -84,6 +102,19 @@ internal static unsafe class Program
             using var tray = new TrayController(mainWindow.Handle, iconRenderer, stateStore, updateService, () => engine.GetSleepTimerRemaining());
             using var flyout = new TrayFlyoutWindow(stateStore, engine, iconRenderer, () => tray.TryGetIconRect());
             using var osd = new OsdOverlayWindow(iconRenderer);
+
+            if (rfLookWatcher != null)
+            {
+                mainWindow.RustyFilesAppearanceUpdated += look =>
+                {
+                    flyout.ApplyRustyFilesLook(look);
+                    tray.ForceRefresh(engine.GetSnapshot());
+                };
+                mainWindow.SystemSettingsChanged += () => rfLookWatcher.RefreshNow();
+                rfLookWatcher.LookChanged += look => mainWindow.BeginInvoke(() => mainWindow.SetRustyFilesLook(look));
+                mainWindow.SetRustyFilesLook(rfLookWatcher.Current, isInitial: true);
+                rfLookWatcher.Start();
+            }
             using var keyboardHook = new KeyboardHookService(mainWindow.Handle, stateStore, engine);
             mainWindow.ConfigureKeyboardHook(keyboardHook);
             keyboardHook.ToggleWindowRequested += () => mainWindow.BeginInvoke(() => mainWindow.ToggleVisibility());
@@ -323,18 +354,17 @@ internal static unsafe class Program
             }
 
 #if DEBUG
-            string? previewArg = args.FirstOrDefault(a =>
-                a.StartsWith("--preview-update=", StringComparison.OrdinalIgnoreCase));
-            if (previewArg != null)
+            string? previewArg = launch.DebugPreviewUpdateArg;
+            if (!DistributionInfo.IsRustyFiles && previewArg != null)
             {
-                updateService.ApplyDebugPreview(previewArg["--preview-update=".Length..]);
+                updateService.ApplyDebugPreview(previewArg);
             }
-            else if (stateStore.GetSettingsSnapshot().AutoCheckUpdates)
+            else if (!DistributionInfo.IsRustyFiles && stateStore.GetSettingsSnapshot().AutoCheckUpdates)
             {
                 _ = updateService.CheckForUpdatesAsync(silent: true, initialDelayMs: showAtStart ? 1200 : 5000);
             }
 #else
-            if (stateStore.GetSettingsSnapshot().AutoCheckUpdates)
+            if (!DistributionInfo.IsRustyFiles && stateStore.GetSettingsSnapshot().AutoCheckUpdates)
             {
                 _ = updateService.CheckForUpdatesAsync(silent: true, initialDelayMs: showAtStart ? 1200 : 5000);
             }
@@ -380,9 +410,7 @@ internal static unsafe class Program
     {
         try
         {
-            string dir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "Cueway");
+            string dir = DistributionInfo.GetCacheDirectory();
             Directory.CreateDirectory(dir);
             string path = Path.Combine(dir, "crash.log");
             string entry = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] [{source}] {ex?.ToString() ?? "Unknown error"}{Environment.NewLine}{Environment.NewLine}";
@@ -401,7 +429,7 @@ internal static unsafe class Program
         }
     }
 
-    private static void EnsureSingleInstanceCleanly()
+    private static bool EnsureSingleInstanceOrHandoff(RustyFilesLaunchOptions launch)
     {
         Mutex? startupMutex = null;
         bool mutexAcquired = false;
@@ -426,6 +454,115 @@ internal static unsafe class Program
         try
         {
             int currentPid = Environment.ProcessId;
+            string? currentExe = Environment.ProcessPath;
+
+            // Check for an active Cueway main window first so cross-edition coexistence is safe and deterministic.
+            _discoveredExistingHwnd = 0;
+            _discoveredExistingPid = 0;
+            Win32.EnumWindows(&FindExistingMainWindowProc, 0);
+
+            if (DistributionInfo.IsRustyFiles)
+            {
+                string? addonRoot = DistributionInfo.TryGetRustyFilesAddonRootDirectory(currentExe);
+                if (_discoveredExistingHwnd != 0 && _discoveredExistingPid != 0 && _discoveredExistingPid != (uint)currentPid)
+                {
+                    string? otherExe = Win32.TryGetProcessImagePath(_discoveredExistingPid);
+                    bool sameExe = !string.IsNullOrWhiteSpace(currentExe) &&
+                                   !string.IsNullOrWhiteSpace(otherExe) &&
+                                   string.Equals(Path.GetFullPath(currentExe), Path.GetFullPath(otherExe), StringComparison.OrdinalIgnoreCase);
+
+                    if (sameExe)
+                    {
+                        // Same RustyFiles version already running: bring its window to front and exit cleanly.
+                        Win32.PostMessageW(_discoveredExistingHwnd, MainWindow.WM_APP_SHOW_INSTANCE,
+                            launch.ForceShowSettings ? (nuint)1 : (nuint)0, 0);
+                        return false;
+                    }
+
+                    bool sameAddonRoot = !string.IsNullOrWhiteSpace(addonRoot) &&
+                                         DistributionInfo.IsPathInsideDirectory(otherExe, addonRoot);
+                    if (sameAddonRoot)
+                    {
+                        // RustyFiles updated Cueway to a new version folder: ask the older version to exit gracefully.
+                        Win32.PostMessageW(_discoveredExistingHwnd, MainWindow.WM_APP_SHUTDOWN_INSTANCE, 0, 0);
+                        WaitForPidGracefulExit(_discoveredExistingPid, 2500);
+                        return true;
+                    }
+
+                    // Another edition (Standalone or Microsoft Store) is running: NEVER force-kill it.
+                    // Resolve UI language from look.json / --lang so the notice matches the user's language.
+                    try
+                    {
+                        using var tempLook = new RustyFilesLookWatcher(launch);
+                        if (!string.IsNullOrWhiteSpace(tempLook.Current.LanguageCode))
+                            Strings.SetRuntimeLanguageOverride(tempLook.Current.LanguageCode);
+                    }
+                    catch
+                    {
+                    }
+
+                    if (!launch.StartMinimized)
+                    {
+                        Win32.MessageBoxW(
+                            0,
+                            Strings.MsgAnotherCuewayRunningBody,
+                            Strings.MsgAnotherCuewayRunningTitle,
+                            Win32.MB_OK | Win32.MB_ICONINFORMATION | Win32.MB_SETFOREGROUND);
+                    }
+                    return false;
+                }
+
+                // Also check for any orphaned RustyFiles process without a main window yet inside the same add-on folder.
+                if (!string.IsNullOrWhiteSpace(addonRoot))
+                {
+                    try
+                    {
+                        foreach (var p in Process.GetProcessesByName("cueway"))
+                        {
+                            try
+                            {
+                                if (p.Id == currentPid) continue;
+                                string? img = Win32.TryGetProcessImagePath((uint)p.Id);
+                                if (!DistributionInfo.IsPathInsideDirectory(img, addonRoot))
+                                {
+                                    // Another edition is active; do not run concurrently.
+                                    return false;
+                                }
+                            }
+                            finally
+                            {
+                                p.Dispose();
+                            }
+                        }
+                    }
+                    catch
+                    {
+                    }
+                }
+
+                return true;
+            }
+
+            // Standalone / Microsoft Store single-instance behavior:
+            // Preserve seamless restart for same edition, while refusing to force-kill an unrelated RustyFiles add-on edition.
+            if (_discoveredExistingHwnd != 0 && _discoveredExistingPid != 0 && _discoveredExistingPid != (uint)currentPid)
+            {
+                string? otherExe = Win32.TryGetProcessImagePath(_discoveredExistingPid);
+                if (!string.IsNullOrWhiteSpace(otherExe) &&
+                    otherExe.Contains(@"\rustyfiles-addons\", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!launch.StartMinimized)
+                    {
+                        Win32.MessageBoxW(
+                            0,
+                            Strings.MsgAnotherCuewayRunningBody,
+                            Strings.MsgAnotherCuewayRunningTitle,
+                            Win32.MB_OK | Win32.MB_ICONINFORMATION | Win32.MB_SETFOREGROUND);
+                    }
+                    return false;
+                }
+            }
+
             string currentName;
             using (var self = Process.GetCurrentProcess())
                 currentName = self.ProcessName;
@@ -437,22 +574,33 @@ internal static unsafe class Program
             }
             catch
             {
-                return;
+                return true;
             }
 
             var others = new List<Process>();
             foreach (var p in existing)
             {
                 if (p.Id != currentPid)
+                {
+                    string? img = Win32.TryGetProcessImagePath((uint)p.Id);
+                    if (!string.IsNullOrWhiteSpace(img) &&
+                        img.Contains(@"\rustyfiles-addons\", StringComparison.OrdinalIgnoreCase))
+                    {
+                        p.Dispose();
+                        continue;
+                    }
                     others.Add(p);
+                }
                 else
+                {
                     p.Dispose();
+                }
             }
 
             if (others.Count == 0)
-                return;
+                return true;
 
-            // Ask any previous Cueway (or legacy WinMediaRouter) window to exit gracefully (restores ducked audio & removes tray icon)
+            // Ask any previous Standalone/Store Cueway (or legacy WinMediaRouter) window to exit gracefully
             Win32.EnumWindows(&NotifyOldWindowProc, 0);
 
             var deadline = Environment.TickCount64 + 1200;
@@ -473,6 +621,8 @@ internal static unsafe class Program
                     proc.Dispose();
                 }
             }
+
+            return true;
         }
         finally
         {
@@ -483,6 +633,41 @@ internal static unsafe class Program
             }
             startupMutex?.Dispose();
         }
+    }
+
+    private static void WaitForPidGracefulExit(uint pid, int timeoutMs)
+    {
+        try
+        {
+            using var proc = Process.GetProcessById((int)pid);
+            proc.WaitForExit(timeoutMs);
+        }
+        catch
+        {
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
+    private static int FindExistingMainWindowProc(nint hwnd, nint lParam)
+    {
+        try
+        {
+            string cls = Win32.GetWindowClassName(hwnd);
+            if (cls == "Cueway_MainWindow" || cls == "WinMediaRouter_MainWindow")
+            {
+                Win32.GetWindowThreadProcessId(hwnd, out uint pid);
+                if (pid != 0 && pid != Environment.ProcessId)
+                {
+                    _discoveredExistingHwnd = hwnd;
+                    _discoveredExistingPid = pid;
+                    return 0;
+                }
+            }
+        }
+        catch
+        {
+        }
+        return 1;
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
@@ -496,6 +681,12 @@ internal static unsafe class Program
                 Win32.GetWindowThreadProcessId(hwnd, out uint pid);
                 if (pid != 0 && pid != Environment.ProcessId)
                 {
+                    string? img = Win32.TryGetProcessImagePath(pid);
+                    if (!string.IsNullOrWhiteSpace(img) &&
+                        img.Contains(@"\rustyfiles-addons\", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return 1;
+                    }
                     Win32.PostMessageW(hwnd, MainWindow.WM_APP_SHUTDOWN_INSTANCE, 0, 0);
                 }
             }

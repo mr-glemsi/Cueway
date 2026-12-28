@@ -4,6 +4,8 @@ public sealed class AppSettings
 {
     public string Language { get; set; } = "tr";
     public string Theme { get; set; } = "dark";
+    public bool FollowRustyFilesAppearance { get; set; } = true;
+    public string WindowMaterial { get; set; } = "auto";
     public string VolumeBarStyle { get; set; } = "accent";
     public string VolumeBarFillHex { get; set; } = string.Empty;
     public string VolumeBarTrackHex { get; set; } = string.Empty;

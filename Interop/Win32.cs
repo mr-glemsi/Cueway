@@ -183,7 +183,21 @@ internal static unsafe partial class Win32
     public const uint DWMWA_BORDER_COLOR = 34;
     public const uint DWMWA_CAPTION_COLOR = 35;
     public const uint DWMWA_TEXT_COLOR = 36;
+    public const uint DWMWA_SYSTEMBACKDROP_TYPE = 38;
+    public const uint DWMWA_COLOR_DEFAULT = 0xFFFFFFFF;
     public const int DWMWCP_ROUND = 2;
+    public const int DWMSBT_AUTO = 0;
+    public const int DWMSBT_NONE = 1;
+    public const int DWMSBT_MAINWINDOW = 2;
+    public const int DWMSBT_TRANSIENTWINDOW = 3;
+    public const int DWMSBT_TABBEDWINDOW = 4;
+
+    public const uint WM_SETTINGCHANGE = 0x001A;
+    public const uint REG_DWORD = 4;
+    public const int BLACK_BRUSH = 4;
+    public const uint MB_OK = 0x00000000;
+    public const uint MB_ICONINFORMATION = 0x00000040;
+    public const uint MB_SETFOREGROUND = 0x00010000;
 
     // Tray NotifyIcon
     public const uint NIM_ADD = 0x00000000;
@@ -855,11 +869,44 @@ internal static unsafe partial class Win32
     public static partial nint SHGetFileInfoW(string pszPath, uint dwFileAttributes, SHFILEINFOW* psfi, uint cbFileInfo, uint uFlags);
 
     // DWM
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MARGINS
+    {
+        public int cxLeftWidth;
+        public int cxRightWidth;
+        public int cyTopHeight;
+        public int cyBottomHeight;
+    }
+
     [LibraryImport("dwmapi.dll")]
     public static partial int DwmSetWindowAttribute(nint hwnd, uint dwAttribute, void* pvAttribute, uint cbAttribute);
 
     [LibraryImport("dwmapi.dll")]
+    public static partial int DwmExtendFrameIntoClientArea(nint hWnd, in MARGINS pMarInset);
+
+    [LibraryImport("dwmapi.dll")]
     public static partial int DwmFlush();
+
+    [LibraryImport("gdi32.dll")]
+    public static partial nint GetStockObject(int i);
+
+    [LibraryImport("user32.dll")]
+    public static partial int FillRect(nint hDC, in RECT lprc, nint hbr);
+
+    [LibraryImport("user32.dll")]
+    public static partial int SetWindowLongW(nint hWnd, int nIndex, int dwNewLong);
+
+    [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16)]
+    public static partial int MessageBoxW(nint hWnd, string lpText, string lpCaption, uint uType);
+
+    [LibraryImport("kernel32.dll")]
+    public static partial ushort GetUserDefaultUILanguage();
+
+    [LibraryImport("kernel32.dll")]
+    public static partial int LCIDToLocaleName(uint locale, char* lpName, int cchName, uint dwFlags);
+
+    [LibraryImport("kernel32.dll")]
+    public static partial nint GetProcAddress(nint hModule, nint lpProcName);
 
     // WTS
     [LibraryImport("wtsapi32.dll")]
@@ -1675,6 +1722,134 @@ internal static unsafe partial class Win32
             }
             if (coInit)
                 CoUninitialize();
+        }
+    }
+
+    public static string? GetWindowsUiLocaleName()
+    {
+        try
+        {
+            ushort langId = GetUserDefaultUILanguage();
+            char* buf = stackalloc char[85];
+            int n = LCIDToLocaleName(langId, buf, 85, 0);
+            if (n > 1)
+                return new string(buf, 0, n - 1);
+        }
+        catch
+        {
+        }
+        return null;
+    }
+
+    public static bool IsWindowsAppsLightTheme()
+    {
+        nint hKey = 0;
+        try
+        {
+            if (RegOpenKeyExW(
+                    HKEY_CURRENT_USER,
+                    @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+                    0,
+                    KEY_READ,
+                    out hKey) != 0 || hKey == 0)
+            {
+                return false;
+            }
+
+            uint val = 0;
+            uint size = sizeof(uint);
+            if (RegQueryValueExW(hKey, "AppsUseLightTheme", 0, out uint type, (byte*)&val, ref size) == 0 &&
+                type == REG_DWORD)
+            {
+                return val != 0;
+            }
+            return false;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            if (hKey != 0) RegCloseKey(hKey);
+        }
+    }
+
+    public static bool TryReadWindowsAccentColor(out uint rgb)
+    {
+        rgb = 0;
+        nint hKey = 0;
+        try
+        {
+            if (RegOpenKeyExW(
+                    HKEY_CURRENT_USER,
+                    @"Software\Microsoft\Windows\DWM",
+                    0,
+                    KEY_READ,
+                    out hKey) != 0 || hKey == 0)
+            {
+                return false;
+            }
+
+            uint abgr = 0;
+            uint size = sizeof(uint);
+            if (RegQueryValueExW(hKey, "AccentColor", 0, out uint type, (byte*)&abgr, ref size) == 0 &&
+                type == REG_DWORD)
+            {
+                uint r = abgr & 0xFF;
+                uint g = (abgr >> 8) & 0xFF;
+                uint b = (abgr >> 16) & 0xFF;
+                rgb = (r << 16) | (g << 8) | b;
+                return true;
+            }
+            return false;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            if (hKey != 0) RegCloseKey(hKey);
+        }
+    }
+
+    private static int _lastPreferredMenuDark = -1;
+    private static nint _uxthemeHandle;
+    private static delegate* unmanaged[Stdcall]<int, int> _setPreferredAppMode;
+    private static delegate* unmanaged[Stdcall]<void> _flushMenuThemes;
+    private static bool _uxthemeResolved;
+
+    /// <summary>
+    /// Synchronizes Win32 native popup menus (e.g. system tray context menu) with Dark/Light mode.
+    /// Uses uxtheme.dll ordinals 135 (SetPreferredAppMode) and 136 (FlushMenuThemes) when available.
+    /// </summary>
+    public static void SyncWin32DarkMenus(bool isDark)
+    {
+        int wanted = isDark ? 1 : 0;
+        if (_lastPreferredMenuDark == wanted)
+            return;
+
+        if (!_uxthemeResolved)
+        {
+            _uxthemeResolved = true;
+            if (NativeLibrary.TryLoad("uxtheme.dll", out nint hMod) && hMod != 0)
+            {
+                _uxthemeHandle = hMod;
+                nint p135 = GetProcAddress(hMod, 135);
+                nint p136 = GetProcAddress(hMod, 136);
+                if (p135 != 0) _setPreferredAppMode = (delegate* unmanaged[Stdcall]<int, int>)p135;
+                if (p136 != 0) _flushMenuThemes = (delegate* unmanaged[Stdcall]<void>)p136;
+            }
+        }
+
+        if (_setPreferredAppMode != null)
+        {
+            // PreferredAppMode: 2 = ForceDark, 3 = ForceLight
+            _setPreferredAppMode(isDark ? 2 : 3);
+            if (_flushMenuThemes != null)
+                _flushMenuThemes();
+            _lastPreferredMenuDark = wanted;
         }
     }
 }

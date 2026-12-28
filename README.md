@@ -102,7 +102,12 @@ dotnet build Cueway.csproj -c Debug
 
 # Publish the native Windows x64 executable
 dotnet publish Cueway.csproj -c Release -r win-x64
+
+# Package the RustyFiles Community Add-on Edition (requires Rust toolchain for rf-glass)
+.\packaging\rustyfiles\Package-RustyFilesAddon.ps1
 ```
+
+See [docs/rustyfiles.md](docs/rustyfiles.md) for RustyFiles Add-on Edition details, appearance sync (`look.json`), and packaging workflow.
 
 To package the published executable, install Inno Setup 7 and run the following command.
 

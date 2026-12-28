@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Security;
 using System.Security.Principal;
 using System.Text;
+using Cueway.Config;
 using Cueway.Interop;
 using Cueway.Localization;
 using Windows.ApplicationModel;
@@ -10,11 +11,16 @@ namespace Cueway.Startup;
 
 internal sealed class StartupService
 {
-    private const string RunSubKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    private const string StartupApprovedRunSubKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
-    private const string AppValueName = "Cueway";
-    private const string TaskName = "Cueway";
+    internal const string RunSubKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    internal const string StartupApprovedRunSubKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+    internal const string StandaloneAppValueName = "Cueway";
+    internal const string RustyFilesAppValueName = "CuewayRustyFiles";
+    internal const string StandaloneTaskName = "Cueway";
+    internal const string RustyFilesTaskName = "Cueway (RustyFiles)";
     private const string MsixStartupTaskId = "CuewayStartup";
+
+    private static string AppValueName => DistributionInfo.IsRustyFiles ? RustyFilesAppValueName : StandaloneAppValueName;
+    private static string TaskName => DistributionInfo.IsRustyFiles ? RustyFilesTaskName : StandaloneTaskName;
 
     private volatile bool _isScheduledTaskInstalled;
     private volatile bool _isScheduledTaskElevated;
@@ -35,7 +41,7 @@ internal sealed class StartupService
     public StartupService()
     {
         _isElevated = QueryIsElevated();
-        _isMsixPackaged = Win32.IsRunningAsMsixPackage();
+        _isMsixPackaged = DistributionInfo.IsMicrosoftStore;
     }
 
     internal static unsafe bool QueryIsElevated()
@@ -80,8 +86,9 @@ internal sealed class StartupService
         return enabled;
     }
 
-    private static unsafe string? TryReadRegistryRunCommand()
+    internal static unsafe string? TryReadRegistryRunCommand(string? valueName = null)
     {
+        string targetValue = valueName ?? AppValueName;
         nint hKey = 0;
         try
         {
@@ -89,7 +96,7 @@ internal sealed class StartupService
                 return null;
 
             uint size = 0;
-            if (Win32.RegQueryValueExW(hKey, AppValueName, 0, out uint type, null, ref size) != 0 ||
+            if (Win32.RegQueryValueExW(hKey, targetValue, 0, out uint type, null, ref size) != 0 ||
                 type != Win32.REG_SZ || size < 4 || size > 4096)
             {
                 return null;
@@ -98,7 +105,7 @@ internal sealed class StartupService
             byte[] buf = new byte[size];
             fixed (byte* pBuf = buf)
             {
-                if (Win32.RegQueryValueExW(hKey, AppValueName, 0, out _, pBuf, ref size) != 0)
+                if (Win32.RegQueryValueExW(hKey, targetValue, 0, out _, pBuf, ref size) != 0)
                     return null;
             }
             return Encoding.Unicode.GetString(buf, 0, (int)size).TrimEnd('\0');
@@ -161,7 +168,7 @@ internal sealed class StartupService
         }
     }
 
-    private static string? ExtractExecutablePath(string cmdLine)
+    internal static string? ExtractExecutablePath(string cmdLine)
     {
         string trimmed = cmdLine.Trim();
         if (trimmed.Length == 0)
@@ -206,14 +213,18 @@ internal sealed class StartupService
         bool regEnabled = await Task.Run(() =>
         {
             string? cmd = TryReadRegistryRunCommand();
-            string? currentExe = Environment.ProcessPath;
+            string? desiredExe = DistributionInfo.IsRustyFiles
+                ? DistributionInfo.TryGetSteadyExecutablePath()
+                : Environment.ProcessPath;
             if (!string.IsNullOrWhiteSpace(cmd) &&
-                !string.IsNullOrWhiteSpace(currentExe) &&
-                File.Exists(currentExe) &&
+                !string.IsNullOrWhiteSpace(desiredExe) &&
+                File.Exists(desiredExe) &&
                 IsRegistryStartupApproved())
             {
                 string? registeredExe = ExtractExecutablePath(cmd);
-                if (!string.Equals(registeredExe, currentExe, StringComparison.OrdinalIgnoreCase))
+                bool canRepairPath = !DistributionInfo.IsRustyFiles ||
+                    DistributionInfo.IsPathInsideDirectory(registeredExe, DistributionInfo.TryGetRustyFilesAddonRootDirectory());
+                if (canRepairPath && !string.Equals(registeredExe, desiredExe, StringComparison.OrdinalIgnoreCase))
                 {
                     SetRegistryRun(true, cmd.Contains("--minimized", StringComparison.OrdinalIgnoreCase));
                 }
@@ -269,14 +280,18 @@ internal sealed class StartupService
             if (!_isMsixPackaged)
             {
                 string? cmd = TryReadRegistryRunCommand();
-                string? currentExe = Environment.ProcessPath;
+                string? desiredExe = DistributionInfo.IsRustyFiles
+                    ? DistributionInfo.TryGetSteadyExecutablePath()
+                    : Environment.ProcessPath;
                 if (!string.IsNullOrWhiteSpace(cmd) &&
-                    !string.IsNullOrWhiteSpace(currentExe) &&
-                    File.Exists(currentExe) &&
+                    !string.IsNullOrWhiteSpace(desiredExe) &&
+                    File.Exists(desiredExe) &&
                     IsRegistryStartupApproved())
                 {
                     string? registeredExe = ExtractExecutablePath(cmd);
-                    if (!string.Equals(registeredExe, currentExe, StringComparison.OrdinalIgnoreCase))
+                    bool canRepairPath = !DistributionInfo.IsRustyFiles ||
+                        DistributionInfo.IsPathInsideDirectory(registeredExe, DistributionInfo.TryGetRustyFilesAddonRootDirectory());
+                    if (canRepairPath && !string.Equals(registeredExe, desiredExe, StringComparison.OrdinalIgnoreCase))
                     {
                         SetRegistryRun(true, cmd.Contains("--minimized", StringComparison.OrdinalIgnoreCase));
                     }
@@ -454,7 +469,9 @@ internal sealed class StartupService
                 return true;
             }
 
-            string? exe = Environment.ProcessPath;
+            string? exe = DistributionInfo.IsRustyFiles
+                ? DistributionInfo.TryGetSteadyExecutablePath()
+                : Environment.ProcessPath;
             if (string.IsNullOrWhiteSpace(exe))
                 return false;
 
@@ -506,6 +523,10 @@ internal sealed class StartupService
                 "Microsoft", "WindowsApps", "cueway.exe");
             if (File.Exists(alias))
                 exe = alias;
+        }
+        else if (DistributionInfo.IsRustyFiles)
+        {
+            exe = DistributionInfo.TryGetSteadyExecutablePath();
         }
         exe ??= Environment.ProcessPath;
         if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe))
@@ -571,9 +592,7 @@ internal sealed class StartupService
             </Task>
             """;
 
-        string taskDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Cueway");
+        string taskDir = DistributionInfo.GetCacheDirectory();
         Directory.CreateDirectory(taskDir);
         string tempXml = Path.Combine(taskDir, $"Cueway_Task_{Guid.NewGuid():N}.xml");
         try
@@ -651,7 +670,9 @@ internal sealed class StartupService
     {
         try
         {
-            string? exe = Environment.ProcessPath;
+            string? exe = DistributionInfo.IsRustyFiles
+                ? DistributionInfo.TryGetSteadyExecutablePath()
+                : Environment.ProcessPath;
             if (string.IsNullOrWhiteSpace(exe))
                 return false;
 

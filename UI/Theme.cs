@@ -1,5 +1,6 @@
 using System.Globalization;
 using Cueway.Config;
+using Cueway.RustyFiles;
 
 namespace Cueway.UI;
 
@@ -842,13 +843,28 @@ internal static class Theme
     private static volatile ThemePalette _current = Presets[0];
     private static volatile ThemePalette[] _customPalettes = [];
     private static volatile ThemePalette? _previewPalette;
+    private static volatile ThemePalette? _runtimeOverride;
+    private static volatile string? _runtimeFontFamily;
+    private static float _textScaleFactor = 1f;
+    private static float _windowBgAlpha = 1f;
+    private static float _headerBgAlpha = 1f;
+    private static float _cardBgAlpha = 1f;
+    private static RustyFilesMaterial _activeMaterial = RustyFilesMaterial.Solid;
     private static volatile string _volumeBarStyle = "accent";
     private static uint? _volumeBarFill;
     private static uint? _volumeBarTrack;
     private static uint? _volumeBarThumb;
 
-    public static ThemePalette Current => _previewPalette ?? _current;
+    public static ThemePalette Current => _previewPalette ?? _runtimeOverride ?? _current;
     public static string CurrentId => _current.Id;
+    public static bool HasRuntimeOverride => _runtimeOverride != null;
+    public static string? RuntimeFontFamily => _runtimeFontFamily;
+    public static float TextScaleFactor => Volatile.Read(ref _textScaleFactor);
+    public static float WindowBgAlpha => _previewPalette != null ? 1f : Volatile.Read(ref _windowBgAlpha);
+    public static float HeaderBgAlpha => _previewPalette != null ? 1f : Volatile.Read(ref _headerBgAlpha);
+    public static float CardBgAlpha => _previewPalette != null ? 1f : Volatile.Read(ref _cardBgAlpha);
+    public static RustyFilesMaterial ActiveMaterial => _previewPalette != null ? RustyFilesMaterial.Solid : _activeMaterial;
+    public static bool UsesTranslucentBackdrop => ActiveMaterial != RustyFilesMaterial.Solid;
     public static IReadOnlyList<ThemePalette> CustomPalettes => _customPalettes;
     public static bool IsLight => Current.IsLight;
     public static string VolumeBarStyle => _volumeBarStyle;
@@ -962,6 +978,41 @@ internal static class Theme
     public static void SetPreviewPalette(ThemePalette? palette)
     {
         _previewPalette = palette;
+    }
+
+    public static void SetRuntimeAppearance(RustyFilesResolvedLook? look)
+    {
+        if (look == null)
+        {
+            _runtimeOverride = null;
+            _runtimeFontFamily = null;
+            Volatile.Write(ref _textScaleFactor, 1f);
+            Volatile.Write(ref _windowBgAlpha, 1f);
+            Volatile.Write(ref _headerBgAlpha, 1f);
+            Volatile.Write(ref _cardBgAlpha, 1f);
+            _activeMaterial = RustyFilesMaterial.Solid;
+            return;
+        }
+
+        _runtimeOverride = look.Palette;
+        _runtimeFontFamily = look.FontFamily;
+        Volatile.Write(ref _textScaleFactor, look.TextScaleFactor);
+        Volatile.Write(ref _windowBgAlpha, look.WindowBgAlpha);
+        Volatile.Write(ref _headerBgAlpha, look.HeaderBgAlpha);
+        Volatile.Write(ref _cardBgAlpha, look.CardBgAlpha);
+        _activeMaterial = look.Material;
+    }
+
+    public static void SetEffectiveBackdropSurfaceAlphas(float windowAlpha, float headerAlpha, float cardAlpha)
+    {
+        Volatile.Write(ref _windowBgAlpha, Math.Clamp(windowAlpha, 0f, 1f));
+        Volatile.Write(ref _headerBgAlpha, Math.Clamp(headerAlpha, 0f, 1f));
+        Volatile.Write(ref _cardBgAlpha, Math.Clamp(cardAlpha, 0f, 1f));
+    }
+
+    public static void SetActiveMaterial(RustyFilesMaterial material)
+    {
+        _activeMaterial = material;
     }
 
     public static uint BlendRgb(uint baseRgb, uint tintRgb, float amount)

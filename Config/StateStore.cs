@@ -43,17 +43,19 @@ internal sealed class StateStore : IDisposable
 
     public string FilePath => _filePath;
 
-    public StateStore()
+    public StateStore(string? configDirOverride = null)
     {
-        string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        string baseDir = Path.Combine(localApp, "Cueway");
+        string baseDir = !string.IsNullOrWhiteSpace(configDirOverride)
+            ? configDirOverride
+            : DistributionInfo.GetPersistentConfigDirectory();
         Directory.CreateDirectory(baseDir);
         _filePath = Path.Combine(baseDir, "cueway_state.json");
 
-        if (!File.Exists(_filePath))
+        if (!DistributionInfo.IsRustyFiles && string.IsNullOrWhiteSpace(configDirOverride) && !File.Exists(_filePath))
         {
             try
             {
+                string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
                 string legacyPath = Path.Combine(localApp, "WinMediaRouter", "mediarouter_state.json");
                 if (File.Exists(legacyPath))
                 {
@@ -152,6 +154,7 @@ internal sealed class StateStore : IDisposable
         SanitizeCustomThemes(s.CustomThemes);
         UI.Theme.SetCustomThemes(s.CustomThemes);
         s.Theme = UI.Theme.NormalizeId(s.Theme);
+        s.WindowMaterial = RustyFiles.RustyFilesLookResolver.NormalizeMaterialPreference(s.WindowMaterial);
         s.VolumeBarStyle = UI.Theme.NormalizeVolumeBarStyle(s.VolumeBarStyle);
         if (s.VolumeBarStyle != "custom")
         {
@@ -289,6 +292,8 @@ internal sealed class StateStore : IDisposable
         {
             Language = s.Language,
             Theme = s.Theme,
+            FollowRustyFilesAppearance = s.FollowRustyFilesAppearance,
+            WindowMaterial = s.WindowMaterial,
             VolumeBarStyle = s.VolumeBarStyle,
             VolumeBarFillHex = s.VolumeBarFillHex,
             VolumeBarTrackHex = s.VolumeBarTrackHex,
@@ -425,12 +430,14 @@ internal sealed class StateStore : IDisposable
         {
             string currentLang = _state.Settings.Language;
             string currentTheme = _state.Settings.Theme;
+            bool followRf = _state.Settings.FollowRustyFilesAppearance;
             var customThemes = _state.Settings.CustomThemes.Select(CloneCustomTheme).ToList();
             var ignoredApps = _state.Settings.IgnoredApps.Select(CloneIgnoredApp).ToList();
             var savedVols = _state.Settings.SavedSiteVolumes.Select(CloneSavedSiteVolume).ToList();
             _state.Settings = new AppSettings
             {
                 Language = Strings.NormalizeCode(currentLang),
+                FollowRustyFilesAppearance = followRf,
                 LastSeenVersion = _state.Settings.LastSeenVersion,
                 StoreDesktopShortcutCreated = _state.Settings.StoreDesktopShortcutCreated,
                 CustomThemes = customThemes,

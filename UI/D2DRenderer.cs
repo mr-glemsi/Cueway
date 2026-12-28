@@ -24,6 +24,7 @@ internal sealed unsafe class D2DRenderer : IDisposable
         string Family,
         string Locale,
         int PtSize,
+        int TextScalePct,
         int Weight,
         uint Dpi,
         TextAlign HAlign,
@@ -32,6 +33,7 @@ internal sealed unsafe class D2DRenderer : IDisposable
         bool Ellipsis);
 
     private nint _d2dFactory;
+    private bool _isD2dFactory1;
     private nint _dwFactory;
     private nint _roundStrokeStyle;
     private nint _renderTarget;
@@ -44,6 +46,20 @@ internal sealed unsafe class D2DRenderer : IDisposable
     private bool _factoriesInitAttempted;
     private bool _disposed;
 
+    // Optional DirectComposition premultiplied-alpha path (used only when translucent backdrop is active)
+    private bool _wantTransparentBackdrop;
+    private bool _isCompositionTarget;
+    private nint _d3dDevice;
+    private nint _d3dContext;
+    private nint _dxgiDevice;
+    private nint _dxgiFactory2;
+    private nint _d2dDevice;
+    private nint _dcompDevice;
+    private nint _dcompTarget;
+    private nint _dcompVisual;
+    private nint _swapChain;
+    private nint _swapChainBitmap;
+
     private int _clipStackDepth;
     private ulong _clipPushedMask;
     private readonly Stack<bool> _clipOverflowStack = new();
@@ -51,8 +67,8 @@ internal sealed unsafe class D2DRenderer : IDisposable
     private readonly Stack<Direct2D.D2D1_MATRIX_3X2_F> _transformStack = new();
 
     private readonly Dictionary<TextFormatKey, (nint Format, nint TrimSign)> _textFormatCache = new();
-    private readonly Dictionary<(string Text, int PtSize, int Weight, uint Dpi, AppLanguage Lang), int> _textWidthCache = new();
-    private readonly Dictionary<(string Text, int MaxW, int PtSize, int Weight, uint Dpi, AppLanguage Lang), int> _wrappedHeightCache = new();
+    private readonly Dictionary<(string Text, string Family, int PtSize, int TextScalePct, int Weight, uint Dpi, AppLanguage Lang), int> _textWidthCache = new();
+    private readonly Dictionary<(string Text, string Family, int MaxW, int PtSize, int TextScalePct, int Weight, uint Dpi, AppLanguage Lang), int> _wrappedHeightCache = new();
     private readonly Dictionary<(nint HIcon, int Size), nint> _iconBitmapCache = new();
     private readonly Dictionary<(uint StartRgb, byte StartA, uint EndRgb, byte EndA), (nint StopCol, nint Brush)> _linearGradCache = new();
     private readonly Dictionary<(uint AccentRgb, uint SecondaryRgb), (nint StopCol, nint Brush)> _specularRimCache = new();
@@ -70,8 +86,17 @@ internal sealed unsafe class D2DRenderer : IDisposable
         if (_factoriesInitAttempted) return false;
         _factoriesInitAttempted = true;
 
-        var guidD2d = Direct2D.IID_ID2D1Factory;
-        Direct2D.D2D1CreateFactory(Direct2D.D2D1_FACTORY_TYPE_SINGLE_THREADED, in guidD2d, 0, out _d2dFactory);
+        var guidD2d1 = Direct2D.IID_ID2D1Factory1;
+        if (Direct2D.D2D1CreateFactory(Direct2D.D2D1_FACTORY_TYPE_SINGLE_THREADED, in guidD2d1, 0, out _d2dFactory) >= 0 && _d2dFactory != 0)
+        {
+            _isD2dFactory1 = true;
+        }
+        else
+        {
+            var guidD2d = Direct2D.IID_ID2D1Factory;
+            Direct2D.D2D1CreateFactory(Direct2D.D2D1_FACTORY_TYPE_SINGLE_THREADED, in guidD2d, 0, out _d2dFactory);
+            _isD2dFactory1 = false;
+        }
 
         var guidDw = Direct2D.IID_IDWriteFactory;
         Direct2D.DWriteCreateFactory(Direct2D.DWRITE_FACTORY_TYPE_SHARED, in guidDw, out _dwFactory);
@@ -92,6 +117,15 @@ internal sealed unsafe class D2DRenderer : IDisposable
     }
 
     public bool IsAvailable => EnsureFactories();
+    public bool IsTransparentBackdropActive => _isCompositionTarget;
+
+    public void SetTransparentBackdrop(bool enabled)
+    {
+        if (_wantTransparentBackdrop == enabled)
+            return;
+        _wantTransparentBackdrop = enabled;
+        ReleaseDeviceResources();
+    }
 
     public bool BeginFrame(nint hwnd, int width, int height)
     {
@@ -127,7 +161,22 @@ internal sealed unsafe class D2DRenderer : IDisposable
             ReleaseDeviceResources();
             return false;
         }
-        return hr >= 0;
+        if (hr < 0)
+            return false;
+
+        if (_isCompositionTarget && _swapChain != 0)
+        {
+            int phr = Direct2D.SwapChain_Present(_swapChain, 0, 0);
+            if (phr == Direct2D.DXGI_ERROR_DEVICE_REMOVED || phr == Direct2D.DXGI_ERROR_DEVICE_RESET)
+            {
+                deviceLost = true;
+                ReleaseDeviceResources();
+                return false;
+            }
+            return phr >= 0;
+        }
+
+        return true;
     }
 
     public bool Resize(int width, int height)
@@ -136,6 +185,10 @@ internal sealed unsafe class D2DRenderer : IDisposable
             return false;
         uint w = (uint)Math.Max(1, width);
         uint h = (uint)Math.Max(1, height);
+
+        if (_isCompositionTarget)
+            return ResizeCompositionTarget(w, h);
+
         int hr = Direct2D.HwndRenderTarget_Resize(_renderTarget, w, h);
         if (hr < 0)
             return false;
@@ -146,7 +199,7 @@ internal sealed unsafe class D2DRenderer : IDisposable
 
     private bool EnsureRenderTarget(nint hwnd, int w, int h)
     {
-        if (_renderTarget != 0 && _boundHwnd == hwnd)
+        if (_renderTarget != 0 && _boundHwnd == hwnd && _isCompositionTarget == _wantTransparentBackdrop)
         {
             if (_rtW == w && _rtH == h)
                 return true;
@@ -156,6 +209,19 @@ internal sealed unsafe class D2DRenderer : IDisposable
 
         ReleaseDeviceResources();
 
+        if (_wantTransparentBackdrop)
+        {
+            if (TryCreateCompositionTarget(hwnd, (uint)w, (uint)h))
+                return true;
+            // Graceful fallback to opaque HwndRenderTarget if DirectComposition/D3D11 is unavailable
+            ReleaseDeviceResources();
+        }
+
+        return CreateHwndRenderTarget(hwnd, w, h);
+    }
+
+    private bool CreateHwndRenderTarget(nint hwnd, int w, int h)
+    {
         var rtProps = new Direct2D.D2D1_RENDER_TARGET_PROPERTIES
         {
             type = 0, // D2D1_RENDER_TARGET_TYPE_DEFAULT (Hardware GPU; VSync paced externally via DwmFlush)
@@ -182,6 +248,7 @@ internal sealed unsafe class D2DRenderer : IDisposable
             return false;
         }
 
+        _isCompositionTarget = false;
         _boundHwnd = hwnd;
         _rtW = w;
         _rtH = h;
@@ -198,6 +265,171 @@ internal sealed unsafe class D2DRenderer : IDisposable
             return false;
         }
 
+        return true;
+    }
+
+    private bool TryCreateCompositionTarget(nint hwnd, uint w, uint h)
+    {
+        int hr = Direct2D.D3D11CreateDevice(
+            0, Direct2D.D3D_DRIVER_TYPE_HARDWARE, 0, Direct2D.D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            null, 0, Direct2D.D3D11_SDK_VERSION, out _d3dDevice, out _, out _d3dContext);
+        if (hr < 0 || _d3dDevice == 0)
+        {
+            hr = Direct2D.D3D11CreateDevice(
+                0, Direct2D.D3D_DRIVER_TYPE_WARP, 0, Direct2D.D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                null, 0, Direct2D.D3D11_SDK_VERSION, out _d3dDevice, out _, out _d3dContext);
+            if (hr < 0 || _d3dDevice == 0)
+                return false;
+        }
+
+        if (Direct2D.QueryInterface(_d3dDevice, in Direct2D.IID_IDXGIDevice, out _dxgiDevice) < 0 || _dxgiDevice == 0)
+            return false;
+
+        if (Direct2D.CreateDXGIFactory1(in Direct2D.IID_IDXGIFactory2, out _dxgiFactory2) < 0 || _dxgiFactory2 == 0)
+            return false;
+
+        if (!_isD2dFactory1 || _d2dFactory == 0)
+            return false;
+
+        if (Direct2D.Factory1_CreateDevice(_d2dFactory, _dxgiDevice, out _d2dDevice) < 0 || _d2dDevice == 0)
+            return false;
+
+        if (Direct2D.D2DDevice_CreateDeviceContext(_d2dDevice, 0, out _renderTarget) < 0 || _renderTarget == 0)
+            return false;
+
+        var scDesc = new Direct2D.DXGI_SWAP_CHAIN_DESC1
+        {
+            Width = w,
+            Height = h,
+            Format = Direct2D.DXGI_FORMAT_B8G8R8A8_UNORM,
+            Stereo = 0,
+            SampleDesc = new Direct2D.DXGI_SAMPLE_DESC { Count = 1, Quality = 0 },
+            BufferUsage = Direct2D.DXGI_USAGE_RENDER_TARGET_OUTPUT,
+            BufferCount = 2,
+            Scaling = Direct2D.DXGI_SCALING_STRETCH,
+            SwapEffect = Direct2D.DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
+            AlphaMode = Direct2D.DXGI_ALPHA_MODE_PREMULTIPLIED,
+            Flags = 0
+        };
+        if (Direct2D.DxgiFactory2_CreateSwapChainForComposition(_dxgiFactory2, _d3dDevice, in scDesc, out _swapChain) < 0 || _swapChain == 0)
+            return false;
+
+        if (Direct2D.DCompositionCreateDevice(_dxgiDevice, in Direct2D.IID_IDCompositionDevice, out _dcompDevice) < 0 || _dcompDevice == 0)
+            return false;
+
+        // topmost = 1: composes UI scene ABOVE rf-glass (which uses topmost = false) and DWM system backdrops
+        if (Direct2D.DCompDevice_CreateTargetForHwnd(_dcompDevice, hwnd, 1, out _dcompTarget) < 0 || _dcompTarget == 0)
+            return false;
+
+        if (Direct2D.DCompDevice_CreateVisual(_dcompDevice, out _dcompVisual) < 0 || _dcompVisual == 0)
+            return false;
+
+        if (Direct2D.DCompVisual_SetContent(_dcompVisual, _swapChain) < 0)
+            return false;
+        if (Direct2D.DCompTarget_SetRoot(_dcompTarget, _dcompVisual) < 0)
+            return false;
+        if (Direct2D.DCompDevice_Commit(_dcompDevice) < 0)
+            return false;
+
+        // Clear any previous opaque HwndRenderTarget pixels from the HWND redirection surface
+        // (0x00000000 becomes fully transparent on DWM extended frame so Mica/Acrylic/HyperGlass show through).
+        if (Win32.GetClientRect(hwnd, out var clientRc))
+        {
+            nint hdc = Win32.GetDC(hwnd);
+            if (hdc != 0)
+            {
+                Win32.FillRect(hdc, in clientRc, Win32.GetStockObject(Win32.BLACK_BRUSH));
+                Win32.ReleaseDC(hwnd, hdc);
+            }
+        }
+
+        if (!BindSwapChainBackBuffer())
+            return false;
+
+        Direct2D.RenderTarget_SetDpi(_renderTarget, 96f, 96f);
+        Direct2D.RenderTarget_SetAntialiasMode(_renderTarget, Direct2D.D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        // Premultiplied alpha composition targets require grayscale text AA (ClearType cannot blend over alpha)
+        Direct2D.RenderTarget_SetTextAntialiasMode(_renderTarget, Direct2D.D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+
+        var initColor = Direct2D.D2D1_COLOR_F.FromRgb(0xFFFFFF);
+        if (Direct2D.RenderTarget_CreateSolidColorBrush(_renderTarget, in initColor, out _solidBrush) < 0 || _solidBrush == 0)
+            return false;
+
+        _isCompositionTarget = true;
+        _boundHwnd = hwnd;
+        _rtW = (int)w;
+        _rtH = (int)h;
+        return true;
+    }
+
+    private bool BindSwapChainBackBuffer()
+    {
+        if (_renderTarget == 0 || _swapChain == 0)
+            return false;
+
+        if (_swapChainBitmap != 0)
+        {
+            Direct2D.DeviceContext_SetTarget(_renderTarget, 0);
+            Direct2D.Release(_swapChainBitmap);
+            _swapChainBitmap = 0;
+        }
+
+        if (Direct2D.SwapChain_GetBuffer(_swapChain, 0, in Direct2D.IID_IDXGISurface, out nint surface) < 0 || surface == 0)
+            return false;
+
+        try
+        {
+            var bmpProps = new Direct2D.D2D1_BITMAP_PROPERTIES1
+            {
+                pixelFormat = new Direct2D.D2D1_PIXEL_FORMAT
+                {
+                    format = Direct2D.DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode = Direct2D.D2D1_ALPHA_MODE_PREMULTIPLIED
+                },
+                dpiX = 96f,
+                dpiY = 96f,
+                bitmapOptions = Direct2D.D2D1_BITMAP_OPTIONS_TARGET | Direct2D.D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+                colorContext = 0
+            };
+            if (Direct2D.DeviceContext_CreateBitmapFromDxgiSurface(_renderTarget, surface, in bmpProps, out _swapChainBitmap) < 0 || _swapChainBitmap == 0)
+                return false;
+
+            Direct2D.DeviceContext_SetTarget(_renderTarget, _swapChainBitmap);
+            return true;
+        }
+        finally
+        {
+            Direct2D.Release(surface);
+        }
+    }
+
+    private bool ResizeCompositionTarget(uint w, uint h)
+    {
+        if (_renderTarget == 0 || _swapChain == 0)
+            return false;
+
+        Direct2D.DeviceContext_SetTarget(_renderTarget, 0);
+        if (_swapChainBitmap != 0)
+        {
+            Direct2D.Release(_swapChainBitmap);
+            _swapChainBitmap = 0;
+        }
+
+        int hr = Direct2D.SwapChain_ResizeBuffers(_swapChain, 0, w, h, Direct2D.DXGI_FORMAT_UNKNOWN, 0);
+        if (hr < 0)
+        {
+            ReleaseDeviceResources();
+            return false;
+        }
+
+        if (!BindSwapChainBackBuffer())
+        {
+            ReleaseDeviceResources();
+            return false;
+        }
+
+        _rtW = (int)w;
+        _rtH = (int)h;
         return true;
     }
 
@@ -237,11 +469,69 @@ internal sealed unsafe class D2DRenderer : IDisposable
             Direct2D.Release(_solidBrush);
             _solidBrush = 0;
         }
+        if (_isCompositionTarget && _renderTarget != 0)
+        {
+            Direct2D.DeviceContext_SetTarget(_renderTarget, 0);
+        }
+        if (_swapChainBitmap != 0)
+        {
+            Direct2D.Release(_swapChainBitmap);
+            _swapChainBitmap = 0;
+        }
+        if (_dcompTarget != 0)
+        {
+            Direct2D.DCompTarget_SetRoot(_dcompTarget, 0);
+            if (_dcompDevice != 0)
+                Direct2D.DCompDevice_Commit(_dcompDevice);
+            Direct2D.Release(_dcompTarget);
+            _dcompTarget = 0;
+        }
+        if (_dcompVisual != 0)
+        {
+            Direct2D.Release(_dcompVisual);
+            _dcompVisual = 0;
+        }
+        if (_dcompDevice != 0)
+        {
+            Direct2D.Release(_dcompDevice);
+            _dcompDevice = 0;
+        }
+        if (_swapChain != 0)
+        {
+            Direct2D.Release(_swapChain);
+            _swapChain = 0;
+        }
         if (_renderTarget != 0)
         {
             Direct2D.Release(_renderTarget);
             _renderTarget = 0;
         }
+        if (_d2dDevice != 0)
+        {
+            Direct2D.Release(_d2dDevice);
+            _d2dDevice = 0;
+        }
+        if (_dxgiFactory2 != 0)
+        {
+            Direct2D.Release(_dxgiFactory2);
+            _dxgiFactory2 = 0;
+        }
+        if (_dxgiDevice != 0)
+        {
+            Direct2D.Release(_dxgiDevice);
+            _dxgiDevice = 0;
+        }
+        if (_d3dContext != 0)
+        {
+            Direct2D.Release(_d3dContext);
+            _d3dContext = 0;
+        }
+        if (_d3dDevice != 0)
+        {
+            Direct2D.Release(_d3dDevice);
+            _d3dDevice = 0;
+        }
+        _isCompositionTarget = false;
         _boundHwnd = 0;
         _rtW = 0;
         _rtH = 0;
@@ -266,9 +556,17 @@ internal sealed unsafe class D2DRenderer : IDisposable
         return _solidBrush;
     }
 
-    public void Clear(uint rgb)
+    public void Clear(uint rgb, float alpha = 1f)
     {
         if (_renderTarget == 0) return;
+        if (_isCompositionTarget && alpha < 0.999f)
+        {
+            var transparent = new Direct2D.D2D1_COLOR_F { r = 0f, g = 0f, b = 0f, a = 0f };
+            Direct2D.RenderTarget_Clear(_renderTarget, in transparent);
+            if (alpha > 0.001f)
+                FillRect(0, 0, _rtW, _rtH, rgb, alpha);
+            return;
+        }
         var c = Direct2D.D2D1_COLOR_F.FromRgb(rgb);
         Direct2D.RenderTarget_Clear(_renderTarget, in c);
     }
@@ -314,9 +612,10 @@ internal sealed unsafe class D2DRenderer : IDisposable
     public void SetTextAntialiasGrayscale(bool grayscale)
     {
         if (_renderTarget == 0) return;
+        bool useGray = grayscale || _isCompositionTarget;
         Direct2D.RenderTarget_SetTextAntialiasMode(
             _renderTarget,
-            grayscale ? Direct2D.D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE : Direct2D.D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
+            useGray ? Direct2D.D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE : Direct2D.D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
     }
 
     public void PushClip(float x, float y, float w, float h)
@@ -621,14 +920,16 @@ internal sealed unsafe class D2DRenderer : IDisposable
 
         string family = Strings.ResolveDirectWriteFontFamily();
         string locale = Strings.ResolveDirectWriteLocale();
-        var key = new TextFormatKey(family, locale, ptSize, weight, dpi, hAlign, vAlign, wrap, ellipsis);
+        float textScale = Theme.TextScaleFactor;
+        int scalePct = (int)MathF.Round(textScale * 100f);
+        var key = new TextFormatKey(family, locale, ptSize, scalePct, weight, dpi, hAlign, vAlign, wrap, ellipsis);
         if (_textFormatCache.TryGetValue(key, out var cached) && cached.Format != 0)
             return cached.Format;
 
         if (_textFormatCache.Count >= 96)
             ClearTextFormatCache();
 
-        float fontSizePx = MathF.Max(8f, ptSize * (96f / 72f) * (dpi / 96f) * 0.92f);
+        float fontSizePx = MathF.Max(8f, ptSize * (96f / 72f) * (dpi / 96f) * 0.92f * textScale);
         if (Direct2D.DWrite_CreateTextFormat(
                 _dwFactory,
                 family,
@@ -661,7 +962,9 @@ internal sealed unsafe class D2DRenderer : IDisposable
     {
         if (string.IsNullOrEmpty(text)) return 0;
 
-        var cacheKey = (text, ptSize, weight, dpi, Strings.Current);
+        string family = Strings.ResolveDirectWriteFontFamily();
+        int scalePct = (int)MathF.Round(Theme.TextScaleFactor * 100f);
+        var cacheKey = (text, family, ptSize, scalePct, weight, dpi, Strings.Current);
         if (_textWidthCache.TryGetValue(cacheKey, out int cachedWidth))
             return cachedWidth;
 
@@ -670,7 +973,7 @@ internal sealed unsafe class D2DRenderer : IDisposable
 
         nint fmt = GetOrCreateTextFormat(ptSize, weight, dpi, TextAlign.Left, VerticalAlign.Top, wrap: false, ellipsis: false);
         if (fmt == 0 || _dwFactory == 0)
-            return (int)MathF.Ceiling(text.Length * Theme.ScaleF(ptSize, dpi) * 0.6f);
+            return (int)MathF.Ceiling(text.Length * Theme.ScaleF(ptSize * Theme.TextScaleFactor, dpi) * 0.6f);
 
         if (Direct2D.DWrite_CreateTextLayout(_dwFactory, text, fmt, 4000f, 400f, out nint layout) == 0 && layout != 0)
         {
@@ -688,7 +991,7 @@ internal sealed unsafe class D2DRenderer : IDisposable
                 Direct2D.Release(layout);
             }
         }
-        return (int)MathF.Ceiling(text.Length * Theme.ScaleF(ptSize, dpi) * 0.6f);
+        return (int)MathF.Ceiling(text.Length * Theme.ScaleF(ptSize * Theme.TextScaleFactor, dpi) * 0.6f);
     }
 
     public int MeasureWrappedTextHeight(string text, float maxWidth, int ptSize, int weight, uint dpi)
@@ -697,7 +1000,9 @@ internal sealed unsafe class D2DRenderer : IDisposable
             return 0;
 
         int maxWKey = (int)MathF.Round(MathF.Max(16f, maxWidth));
-        var cacheKey = (text, maxWKey, ptSize, weight, dpi, Strings.Current);
+        string family = Strings.ResolveDirectWriteFontFamily();
+        int scalePct = (int)MathF.Round(Theme.TextScaleFactor * 100f);
+        var cacheKey = (text, family, maxWKey, ptSize, scalePct, weight, dpi, Strings.Current);
         if (_wrappedHeightCache.TryGetValue(cacheKey, out int cachedH))
             return cachedH;
 
@@ -706,7 +1011,7 @@ internal sealed unsafe class D2DRenderer : IDisposable
 
         nint fmt = GetOrCreateTextFormat(ptSize, weight, dpi, TextAlign.Left, VerticalAlign.Top, wrap: true, ellipsis: false);
         if (fmt == 0 || _dwFactory == 0)
-            return (int)MathF.Ceiling(Theme.ScaleF(ptSize * 1.7f, dpi));
+            return (int)MathF.Ceiling(Theme.ScaleF(ptSize * Theme.TextScaleFactor * 1.7f, dpi));
 
         if (Direct2D.DWrite_CreateTextLayout(_dwFactory, text, fmt, maxWKey, 4000f, out nint layout) == 0 && layout != 0)
         {

@@ -269,6 +269,7 @@ internal sealed unsafe class TrayController : IDisposable
 
     private void ShowContextMenu(RouterStateSnapshot snapshot)
     {
+        Win32.SyncWin32DarkMenus(!Theme.IsLight);
         nint hMenu = Win32.CreatePopupMenu();
         if (hMenu == 0) return;
 
@@ -277,7 +278,8 @@ internal sealed unsafe class TrayController : IDisposable
         {
             var settings = _stateStore.GetSettingsSnapshot();
             var updateSnap = _updateService.GetSnapshot();
-            if (updateSnap.Phase is UpdatePhase.Available or UpdatePhase.ReadyToInstall &&
+            if (!DistributionInfo.IsRustyFiles &&
+                updateSnap.Phase is UpdatePhase.Available or UpdatePhase.ReadyToInstall &&
                 (updateSnap.IsStoreUpdate || !string.IsNullOrEmpty(updateSnap.LatestVersion)))
             {
                 string updateVer = updateSnap.IsStoreUpdate ? string.Empty : updateSnap.LatestVersion;

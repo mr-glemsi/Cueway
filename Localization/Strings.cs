@@ -23,16 +23,32 @@ internal static class Strings
 {
     private static readonly bool IsWindows11OrLater = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000);
     private static volatile int _current = (int)AppLanguage.Tr;
+    private static volatile int _runtimeOverride = -1;
+    private static volatile string? _runtimeFontFamily;
 
-    public static AppLanguage Current => (AppLanguage)_current;
-
-    public static string ResolveDirectWriteFontFamily() => Current switch
+    public static AppLanguage Current
     {
-        AppLanguage.Zh => "Microsoft YaHei UI",
-        AppLanguage.Ja => "Yu Gothic UI",
-        AppLanguage.Ko => "Malgun Gothic",
-        _ => IsWindows11OrLater ? "Segoe UI Variable Text" : "Segoe UI"
-    };
+        get
+        {
+            int ov = _runtimeOverride;
+            return ov >= 0 ? (AppLanguage)ov : (AppLanguage)_current;
+        }
+    }
+
+    public static string ResolveDirectWriteFontFamily()
+    {
+        string? rfFont = _runtimeFontFamily;
+        if (!string.IsNullOrWhiteSpace(rfFont))
+            return rfFont;
+
+        return Current switch
+        {
+            AppLanguage.Zh => "Microsoft YaHei UI",
+            AppLanguage.Ja => "Yu Gothic UI",
+            AppLanguage.Ko => "Malgun Gothic",
+            _ => IsWindows11OrLater ? "Segoe UI Variable Text" : "Segoe UI"
+        };
+    }
 
     public static string ResolveDirectWriteLocale() => Current switch
     {
@@ -52,21 +68,60 @@ internal static class Strings
         _ => "en-US"
     };
 
-    public static (string FaceName, int Weight) ResolveFont(int requestedWeight) => Current switch
+    public static (string FaceName, int Weight) ResolveFont(int requestedWeight)
     {
-        AppLanguage.Zh => ("Microsoft YaHei UI", requestedWeight),
-        AppLanguage.Ja => requestedWeight is >= 500 and < 700
-            ? ("Yu Gothic UI Semibold", 600)
-            : ("Yu Gothic UI", requestedWeight),
-        AppLanguage.Ko => ("Malgun Gothic", requestedWeight),
-        _ => IsWindows11OrLater
-            ? ("Segoe UI Variable Text", requestedWeight >= 700 ? 700 : requestedWeight >= 500 ? 600 : 400)
-            : requestedWeight >= 700
-                ? ("Segoe UI", 700)
-                : requestedWeight >= 500
-                    ? ("Segoe UI Semibold", 600)
-                    : ("Segoe UI", 400)
-    };
+        string? rfFont = _runtimeFontFamily;
+        if (!string.IsNullOrWhiteSpace(rfFont))
+            return (rfFont, requestedWeight >= 700 ? 700 : requestedWeight >= 500 ? 600 : 400);
+
+        return Current switch
+        {
+            AppLanguage.Zh => ("Microsoft YaHei UI", requestedWeight),
+            AppLanguage.Ja => requestedWeight is >= 500 and < 700
+                ? ("Yu Gothic UI Semibold", 600)
+                : ("Yu Gothic UI", requestedWeight),
+            AppLanguage.Ko => ("Malgun Gothic", requestedWeight),
+            _ => IsWindows11OrLater
+                ? ("Segoe UI Variable Text", requestedWeight >= 700 ? 700 : requestedWeight >= 500 ? 600 : 400)
+                : requestedWeight >= 700
+                    ? ("Segoe UI", 700)
+                    : requestedWeight >= 500
+                        ? ("Segoe UI Semibold", 600)
+                        : ("Segoe UI", 400)
+        };
+    }
+
+    public static void SetRuntimeFontOverride(string? fontFamily)
+    {
+        _runtimeFontFamily = string.IsNullOrWhiteSpace(fontFamily) ? null : fontFamily.Trim();
+    }
+
+    public static void SetRuntimeLanguageOverride(string? code)
+    {
+        if (string.IsNullOrWhiteSpace(code))
+        {
+            Interlocked.Exchange(ref _runtimeOverride, -1);
+            return;
+        }
+
+        AppLanguage lang = NormalizeCode(code) switch
+        {
+            "en" => AppLanguage.En,
+            "zh" => AppLanguage.Zh,
+            "es" => AppLanguage.Es,
+            "ru" => AppLanguage.Ru,
+            "de" => AppLanguage.De,
+            "fr" => AppLanguage.Fr,
+            "ja" => AppLanguage.Ja,
+            "ko" => AppLanguage.Ko,
+            "pt" => AppLanguage.Pt,
+            "it" => AppLanguage.It,
+            "pl" => AppLanguage.Pl,
+            "fi" => AppLanguage.Fi,
+            _ => AppLanguage.Tr
+        };
+        Interlocked.Exchange(ref _runtimeOverride, (int)lang);
+    }
 
     public static readonly LanguageOption[] Languages =
     [
@@ -2241,4 +2296,107 @@ internal static class Strings
         "Varsayılan Çıkış", "Default Output", "默认输出", "Salida predeterminada", "Выход по умолч.",
         "Standardausgabe", "Sortie par défaut", "既定の出力", "기본 출력",
         "Saída Padrão", "Uscita predefinita", "Wyjście domyślne", "Oletuslähtö");
+
+    // RustyFiles Add-on Edition
+    public static string SetFollowRustyFilesTitle => T(
+        "RustyFiles görünümünü takip et",
+        "Follow RustyFiles appearance",
+        "跟随 RustyFiles 外观",
+        "Seguir la apariencia de RustyFiles",
+        "Следовать оформлению RustyFiles",
+        "RustyFiles-Erscheinungsbild übernehmen",
+        "Suivre l'apparence de RustyFiles",
+        "RustyFiles の外観に合わせる",
+        "RustyFiles 모양 따르기",
+        "Seguir aparência do RustyFiles",
+        "Segui l'aspetto di RustyFiles",
+        "Dopasuj do wyglądu RustyFiles",
+        "Seuraa RustyFilesin ulkoasua");
+
+    public static string SetFollowRustyFilesSub => T(
+        "Tema, vurgu rengi, yazı tipi, metin boyutu, dil ve pencere materyalini RustyFiles ile eşitle",
+        "Sync theme, accent color, font, text size, language, and window material with RustyFiles",
+        "与 RustyFiles 同步主题、强调色、字体、文字大小、语言与窗口材质",
+        "Sincroniza tema, color de énfasis, fuente, tamaño de texto, idioma y material de ventana con RustyFiles",
+        "Синхронизация темы, акцента, шрифта, размера текста, языка и материала окна с RustyFiles",
+        "Synchronisiert Design, Akzentfarbe, Schriftart, Textgröße, Sprache und Fenstermaterial mit RustyFiles",
+        "Synchronise le thème, la couleur d'accent, la police, la taille du texte, la langue et le matériau avec RustyFiles",
+        "テーマ、アクセント色、フォント、文字サイズ、言語、ウィンドウ素材を RustyFiles と同期します",
+        "테마, 강조 색, 글꼴, 텍스트 크기, 언어 및 창 재질을 RustyFiles와 동기화합니다",
+        "Sincroniza tema, cor de destaque, fonte, tamanho do texto, idioma e material da janela com o RustyFiles",
+        "Sincronizza tema, colore principale, carattere, dimensione testo, lingua e materiale finestra con RustyFiles",
+        "Synchronizuje motyw, kolor akcentu, czcionkę, rozmiar tekstu, język i materiał okna z RustyFiles",
+        "Synkronoi teeman, korostusvärin, fontin, tekstikoon, kielen ja ikkunamateriaalin RustyFilesin kanssa");
+
+    public static string SecWindowMaterial => T(
+        "PENCERE MATERYALİ", "WINDOW MATERIAL", "窗口材质", "MATERIAL DE VENTANA", "МАТЕРИАЛ ОКНА",
+        "FENSTERMATERIAL", "MATÉRIAU DE FENÊTRE", "ウィンドウ素材", "창 재질",
+        "MATERIAL DA JANELA", "MATERIALE FINESTRA", "MATERIAŁ OKNA", "IKKUNAMATERIAALI");
+
+    public static string WindowMaterialTitle => T(
+        "Pencere Materyali", "Window Material", "窗口材质", "Material de ventana", "Материал окна",
+        "Fenstermaterial", "Matériau de fenêtre", "ウィンドウ素材", "창 재질",
+        "Material da Janela", "Materiale finestra", "Materiał okna", "Ikkunamateriaali");
+
+    public static string WindowMaterialSub => T(
+        "RustyFiles ile otomatik eşitle veya herhangi bir tema için özel pencere materyali seç",
+        "Sync automatically with RustyFiles or choose a custom window material for any theme",
+        "自动与 RustyFiles 同步，或为任意主题选择自定义窗口材质",
+        "Sincroniza automáticamente con RustyFiles o elige un material personalizado para cualquier tema",
+        "Автосинхронизация с RustyFiles или выбор собственного материала окна для любой темы",
+        "Automatisch mit RustyFiles synchronisieren oder ein eigenes Fenstermaterial für jedes Design wählen",
+        "Synchroniser avec RustyFiles ou choisir un matériau de fenêtre personnalisé pour n'importe quel thème",
+        "RustyFiles と自動同期するか、任意のテーマにカスタムウィンドウ素材を選択します",
+        "RustyFiles와 자동 동기화하거나 모든 테마에 원하는 창 재질을 선택합니다",
+        "Sincronize automaticamente com o RustyFiles ou escolha um material personalizado para qualquer tema",
+        "Sincronizza automaticamente con RustyFiles o scegli un materiale personalizzato per qualsiasi tema",
+        "Synchronizuj automatycznie z RustyFiles lub wybierz własny materiał okna dla dowolnego motywu",
+        "Synkronoi automaattisesti RustyFilesin kanssa tai valitse ikkunamateriaali mille tahansa teemalle");
+
+    public static string MaterialAuto => T(
+        "Otomatik", "Auto", "自动", "Automático", "Авто",
+        "Automatisch", "Auto", "自動", "자동",
+        "Automático", "Automatico", "Automatycznie", "Automaattinen");
+
+    public static string SetUpdateSubRustyFilesManaged(string cur) => Current switch
+    {
+        AppLanguage.En => $"Version v{cur} • Updates are managed by RustyFiles.",
+        AppLanguage.Zh => $"版本 v{cur} • 更新由 RustyFiles 管理。",
+        AppLanguage.Es => $"Versión v{cur} • Las actualizaciones las gestiona RustyFiles.",
+        AppLanguage.Ru => $"Версия v{cur} • Обновления управляются через RustyFiles.",
+        AppLanguage.De => $"Version v{cur} • Updates werden von RustyFiles verwaltet.",
+        AppLanguage.Fr => $"Version v{cur} • Les mises à jour sont gérées par RustyFiles.",
+        AppLanguage.Ja => $"バージョン v{cur} • 更新は RustyFiles によって管理されています。",
+        AppLanguage.Ko => $"버전 v{cur} • 업데이트는 RustyFiles에서 관리합니다.",
+        AppLanguage.Pt => $"Versão v{cur} • As atualizações são gerenciadas pelo RustyFiles.",
+        AppLanguage.It => $"Versione v{cur} • Gli aggiornamenti sono gestiti da RustyFiles.",
+        AppLanguage.Pl => $"Wersja v{cur} • Aktualizacjami zarządza RustyFiles.",
+        AppLanguage.Fi => $"Versio v{cur} • Päivityksiä hallitsee RustyFiles.",
+        _ => $"Sürüm v{cur} • Güncellemeler RustyFiles tarafından yönetiliyor."
+    };
+
+    public static string BadgeRustyFilesManaged => T(
+        "RustyFiles Yönetimli", "Managed by RustyFiles", "由 RustyFiles 管理", "Gestionado por RustyFiles", "Управляется RustyFiles",
+        "Von RustyFiles verwaltet", "Géré par RustyFiles", "RustyFiles 管理", "RustyFiles 관리",
+        "Gerenciado pelo RustyFiles", "Gestito da RustyFiles", "Zarządzane przez RustyFiles", "RustyFiles hallitsee");
+
+    public static string MsgAnotherCuewayRunningTitle => T(
+        "Cueway Zaten Çalışıyor", "Cueway Is Already Running", "Cueway 已在运行", "Cueway ya está en ejecución", "Cueway уже запущен",
+        "Cueway läuft bereits", "Cueway est déjà en cours d'exécution", "Cueway はすでに実行中です", "Cueway가 이미 실행 중입니다",
+        "Cueway já está em execução", "Cueway è già in esecuzione", "Cueway już działa", "Cueway on jo käynnissä");
+
+    public static string MsgAnotherCuewayRunningBody => T(
+        "Başka bir Cueway sürümü şu anda çalışıyor. Medya tuşu ve tarayıcı köprüsü çakışmasını önlemek için önce çalışan sürümü kapatın.",
+        "Another Cueway edition is currently running. Close the running edition first to prevent media key and browser bridge conflicts.",
+        "另一个版本的 Cueway 正在运行。请先关闭正在运行的版本，以避免媒体键和浏览器桥接冲突。",
+        "Otra edición de Cueway está en ejecución. Ciérrala primero para evitar conflictos con las teclas multimedia y la extensión del navegador.",
+        "Другая версия Cueway уже запущена. Сначала закройте её, чтобы избежать конфликтов медиаклавиш и моста браузера.",
+        "Eine andere Cueway-Edition läuft bereits. Schließen Sie diese zuerst, um Konflikte bei Medientasten und Browser-Brücke zu vermeiden.",
+        "Une autre édition de Cueway est déjà en cours d'exécution. Fermez-la d'abord pour éviter tout conflit de touches multimédias ou de pont navigateur.",
+        "別の Cueway エディションが実行中です。メディアキーやブラウザ連携の競合を防ぐため、先に実行中のバージョンを終了してください。",
+        "다른 Cueway 에디션이 이미 실행 중입니다. 미디어 키와 브라우저 브리지 충돌을 방지하려면 실행 중인 버전을 먼저 종료하세요.",
+        "Outra edição do Cueway já está em execução. Feche a edição em execução primeiro para evitar conflitos de teclas de mídia e ponte do navegador.",
+        "Un'altra edizione di Cueway è già in esecuzione. Chiudi prima l'edizione attiva per evitare conflitti di tasti multimediali e bridge del browser.",
+        "Inna edycja Cueway jest już uruchomiona. Najpierw zamknij działającą wersję, aby uniknąć konfliktów klawiszy multimedialnych i mostka przeglądarki.",
+        "Toinen Cueway-versio on jo käynnissä. Sulje käynnissä oleva versio ensin, jotta medianäppäimet ja selainyhteys eivät mene ristiin.");
 }

@@ -20,7 +20,7 @@ internal sealed record WhatsNewRelease(
 
 internal static class WhatsNewCatalog
 {
-    public const string CatalogVersion = "1.7.7";
+    public const string CatalogVersion = "1.7.8";
     private const int MaxDisplayItems = 8;
     private static (AppLanguage Lang, string Version, WhatsNewRelease Release)? _exactCache;
 
@@ -82,53 +82,69 @@ internal static class WhatsNewCatalog
             ver,
             [
                 new WhatsNewItem(
-                    WhatsNewCategory.Improved,
+                    WhatsNewCategory.Added,
                     Strings.Tr(
-                        "Uygulama ve tarayıcı eklentisinde arka plan işlemci, bellek ve disk kullanımı azaltıldı.",
-                        "Reduced background CPU, memory, and disk usage across the app and browser companion extension.",
-                        "降低了应用和浏览器扩展在后台的 CPU、内存和磁盘占用。",
-                        "Se redujo el uso de CPU, memoria y disco en segundo plano en la aplicación y la extensión del navegador.",
-                        "Снижено фоновое потребление процессора, памяти и диска в приложении и расширении браузера.",
-                        "CPU-, Speicher- und Festplattennutzung im Hintergrund wurden in der App und der Browser-Erweiterung reduziert.",
-                        "Réduction de l’utilisation du processeur, de la mémoire et du disque en arrière-plan dans l’application et l’extension de navigateur.",
-                        "アプリとブラウザ拡張機能のバックグラウンドにおける CPU・メモリ・ディスク使用量を削減しました。",
-                        "앱과 브라우저 확장 프로그램의 백그라운드 CPU, 메모리 및 디스크 사용량을 줄였습니다.",
-                        "Redução do uso de CPU, memória e disco em segundo plano no aplicativo e na extensão do navegador.",
-                        "Ridotto l’utilizzo di CPU, memoria e disco in background nell’app e nell’estensione del browser.",
-                        "Zmniejszono zużycie procesora, pamięci i dysku w tle w aplikacji oraz rozszerzeniu przeglądarki.",
-                        "Vähennettiin sovelluksen ja selainlaajennuksen taustan suoritin-, muisti- ja levykäyttöä.")),
+                        "Tema, vurgu rengi, yazı tipi, metin boyutu ve dil eşitlemesi destekli RustyFiles topluluk eklentisi sürümü eklendi.",
+                        "Added a RustyFiles community add-on edition with live appearance, accent color, font, text size, and language synchronization.",
+                        "新增 RustyFiles 社区插件版本，支持主题、强调色、字体、文字大小与语言的实时同步。",
+                        "Se añadió la edición de complemento comunitario para RustyFiles con sincronización en vivo de tema, acento, fuente, tamaño de texto e idioma.",
+                        "Добавлена версия дополнения сообщества для RustyFiles с живой синхронизацией темы, акцента, шрифта, размера текста и языка.",
+                        "Eine RustyFiles-Community-Add-on-Edition mit Live-Synchronisierung von Design, Akzentfarbe, Schriftart, Textgröße und Sprache wurde hinzugefügt.",
+                        "Ajout d’une édition extension communautaire pour RustyFiles avec synchronisation en direct du thème, de la couleur d’accent, de la police, de la taille du texte et de la langue.",
+                        "テーマ、アクセント色、フォント、文字サイズ、言語をリアルタイム同期する RustyFiles コミュニティアドオン版を追加しました。",
+                        "테마, 강조 색, 글꼴, 텍스트 크기 및 언어를 실시간 동기화하는 RustyFiles 커뮤니티 애드온 에디션을 추가했습니다.",
+                        "Adicionada a edição de complemento da comunidade para RustyFiles com sincronização ao vivo de tema, cor de destaque, fonte, tamanho do texto e idioma.",
+                        "Aggiunta l’edizione componente aggiuntivo della community per RustyFiles con sincronizzazione dal vivo di tema, colore principale, carattere, dimensione del testo e lingua.",
+                        "Dodano edycję dodatku społecznościowego RustyFiles z synchronizacją na żywo motywu, akcentu, czcionki, rozmiaru tekstu i języka.",
+                        "Lisättiin RustyFiles-yhteisölisäosaversio, joka synkronoi teeman, korostusvärin, fontin, tekstikoon ja kielen reaaliajassa.")),
+                new WhatsNewItem(
+                    WhatsNewCategory.Added,
+                    Strings.Tr(
+                        "RustyFiles sürümüne Mica, Mica Alt, Acrylic, Solid ve HyperGlass pencere materyali desteği ile Temalar ekranında materyal seçici eklendi.",
+                        "Added Mica, Mica Alt, Acrylic, Solid, and HyperGlass window materials plus a Window Material selector in the RustyFiles edition.",
+                        "在 RustyFiles 版本中新增 Mica、Mica Alt、Acrylic、Solid 和 HyperGlass 窗口材质以及窗口材质选择器。",
+                        "Se añadieron los materiales de ventana Mica, Mica Alt, Acrylic, Solid y HyperGlass junto con un selector de material en la edición RustyFiles.",
+                        "В версии RustyFiles добавлена поддержка материалов окна Mica, Mica Alt, Acrylic, Solid и HyperGlass, а также переключатель материала.",
+                        "In der RustyFiles-Edition wurden die Fenstermaterialien Mica, Mica Alt, Acrylic, Solid und HyperGlass sowie eine Materialauswahl hinzugefügt.",
+                        "Ajout des matériaux de fenêtre Mica, Mica Alt, Acrylic, Solid et HyperGlass ainsi qu’un sélecteur de matériau dans l’édition RustyFiles.",
+                        "RustyFiles 版に Mica、Mica Alt、Acrylic、Solid、HyperGlass のウィンドウ素材と素材セレクターを追加しました。",
+                        "RustyFiles 에디션에 Mica, Mica Alt, Acrylic, Solid, HyperGlass 창 재질과 창 재질 선택기를 추가했습니다.",
+                        "Adicionado suporte aos materiais de janela Mica, Mica Alt, Acrylic, Solid e HyperGlass e um seletor de material na edição RustyFiles.",
+                        "Aggiunti i materiali finestra Mica, Mica Alt, Acrylic, Solid e HyperGlass con un selettore di materiale nell’edizione RustyFiles.",
+                        "Dodano obsługę materiałów okien Mica, Mica Alt, Acrylic, Solid i HyperGlass oraz przełącznik materiału w edycji RustyFiles.",
+                        "Lisättiin Mica-, Mica Alt-, Acrylic-, Solid- ja HyperGlass-ikkunamateriaalit sekä materiaalivalitsin RustyFiles-versioon.")),
+                new WhatsNewItem(
+                    WhatsNewCategory.Added,
+                    Strings.Tr(
+                        "RustyFiles sürümü için izole ayar depolama, isteğe bağlı başlangıç, temiz kaldırma ve RustyFiles yönetimli güncelleme akışı eklendi.",
+                        "Added isolated settings storage, opt-in startup handling, clean uninstall support, and RustyFiles-managed updates for the RustyFiles edition.",
+                        "为 RustyFiles 版本新增独立设置存储、可选开机启动、干净卸载以及由 RustyFiles 管理的更新机制。",
+                        "Se añadió almacenamiento de ajustes aislado, inicio opcional, desinstalación limpia y actualizaciones gestionadas por RustyFiles para la edición RustyFiles.",
+                        "Для версии RustyFiles добавлены изолированное хранение настроек, опциональный автозапуск, чистое удаление и обновления через RustyFiles.",
+                        "Für die RustyFiles-Edition wurden isolierte Einstellungen, optionaler Autostart, saubere Deinstallation und Updates über RustyFiles hinzugefügt.",
+                        "Ajout d’un stockage de paramètres isolé, d’un démarrage optionnel, d’une désinstallation propre et de mises à jour gérées par RustyFiles.",
+                        "RustyFiles 版向けに独立した設定保存、任意起動設定、クリーンアンインストール、RustyFiles 管理の更新を追加しました。",
+                        "RustyFiles 에디션을 위한 분리된 설정 저장소, 선택적 시작 프로그램 등록, 깔끔한 제거 및 RustyFiles 관리 업데이트를 추가했습니다.",
+                        "Adicionados armazenamento isolado de configurações, inicialização opcional, desinstalação limpa e atualizações gerenciadas pelo RustyFiles.",
+                        "Aggiunti archiviazione isolata delle impostazioni, avvio opzionale, disinstallazione pulita e aggiornamenti gestiti da RustyFiles.",
+                        "Dodano odizolowane przechowywanie ustawień, opcjonalny autostart, czyste odinstalowanie i aktualizacje zarządzane przez RustyFiles.",
+                        "Lisättiin eristetty asetusten tallennus, valinnainen käynnistys, siisti poisto ja RustyFilesin hallitsemat päivitykset RustyFiles-versioon.")),
                 new WhatsNewItem(
                     WhatsNewCategory.Improved,
                     Strings.Tr(
-                        "Medya tuşları, ses ayarları ve pencere animasyonları daha hızlı ve akıcı tepki verecek şekilde iyileştirildi.",
-                        "Made media key handling, volume adjustments, and window animations more responsive.",
-                        "提升了媒体键响应、音量调节和窗口动画的流畅度。",
-                        "Se mejoró la respuesta de las teclas multimedia, los ajustes de volumen y las animaciones de ventana.",
-                        "Повышена отзывчивость медиа-клавиш, регулировки громкости и анимаций окон.",
-                        "Medientasten, Lautstärkeanpassungen und Fensteranimationen reagieren jetzt noch schneller.",
-                        "Amélioration de la réactivité des touches multimédias, des réglages de volume et des animations de fenêtre.",
-                        "メディアキー操作、音量調整、ウィンドウアニメーションの応答性を向上させました。",
-                        "미디어 키 처리, 볼륨 조절 및 창 애니메이션의 반응성을 개선했습니다.",
-                        "Melhoria na resposta das teclas de mídia, ajustes de volume e animações de janela.",
-                        "Migliorata la reattività dei tasti multimediali, della regolazione del volume e delle animazioni delle finestre.",
-                        "Poprawiono responsywność klawiszy multimedialnych, regulacji głośności i animacji okien.",
-                        "Parannettiin medianäppäinten, äänenvoimakkuuden säädön ja ikkuna-animaatioiden vasteaikaa.")),
-                new WhatsNewItem(
-                    WhatsNewCategory.Improved,
-                    Strings.Tr(
-                        "Başlangıç video turunda bellek kullanımı düşürüldü ve oynatma tepkiselliği iyileştirildi.",
-                        "Lowered memory usage and improved playback responsiveness in the getting started video tour.",
-                        "降低了新手引导视频播放时的内存占用并提升了播放流畅度。",
-                        "Se redujo el uso de memoria y se mejoró la fluidez de reproducción en el recorrido en vídeo.",
-                        "Снижено потребление памяти и улучшена плавность воспроизведения в ознакомительном видеотуре.",
-                        "Speicherverbrauch reduziert und Wiedergabereaktion in der Einführungstour verbessert.",
-                        "Réduction de l’utilisation de la mémoire et amélioration de la réactivité de lecture dans la visite vidéo.",
-                        "はじめに動画ツアーのメモリ使用量を削減し、再生の応答性を改善しました。",
-                        "시작하기 영상 투어의 메모리 사용량을 줄이고 재생 반응성을 개선했습니다.",
-                        "Menor uso de memória e melhor resposta de reprodução no tour em vídeo de introdução.",
-                        "Ridotto l’utilizzo di memoria e migliorata la reattività di riproduzione nel tour video introduttivo.",
-                        "Zmniejszono zużycie pamięci i poprawiono płynność odtwarzania w przewodniku wideo.",
-                        "Pienennettiin muistin käyttöä ja parannettiin toiston vasteaikaa esittelyvideokierroksessa."))
+                        "Bağımsız, Microsoft Store ve RustyFiles sürümlerinin aynı bilgisayarda çakışmadan birlikte çalışması iyileştirildi.",
+                        "Improved multi-edition coexistence so Standalone, Microsoft Store, and RustyFiles editions do not interfere with each other.",
+                        "改进了多版本共存机制，使独立版、Microsoft Store 版和 RustyFiles 版在同一台电脑上互不干扰。",
+                        "Se mejoró la convivencia entre ediciones para que las versiones independiente, Microsoft Store y RustyFiles no interfieran entre sí.",
+                        "Улучшена совместимость редакций, чтобы автономная версия, Microsoft Store и RustyFiles не мешали друг другу.",
+                        "Das Zusammenspiel mehrerer Editionen wurde verbessert, sodass Standalone-, Microsoft-Store- und RustyFiles-Edition sich nicht gegenseitig stören.",
+                        "Amélioration de la cohabitation entre les éditions autonome, Microsoft Store et RustyFiles afin qu’elles n’interfèrent pas entre elles.",
+                        "スタンドアロン版、Microsoft Store 版、RustyFiles 版が同じ PC 上で競合しないよう共存動作を改善しました。",
+                        "독립 실행형, Microsoft Store 및 RustyFiles 에디션이 같은 PC에서 충돌하지 않도록 공존 동작을 개선했습니다.",
+                        "Melhorada a convivência entre edições para que as versões autônoma, Microsoft Store e RustyFiles não interfiram entre si.",
+                        "Migliorata la convivenza tra le edizioni affinché le versioni standalone, Microsoft Store e RustyFiles non interferiscano tra loro.",
+                        "Usprawniono współistnienie edycji, aby wersje samodzielna, Microsoft Store i RustyFiles nie kolidowały ze sobą.",
+                        "Parannettiin rinnakkaiskäyttöä niin, etteivät itsenäinen, Microsoft Store- ja RustyFiles-versio häiritse toisiaan."))
             ],
             $"https://github.com/mr-glemsi/Cueway/releases/tag/v{ver}",
             IsFromGitHub: false);

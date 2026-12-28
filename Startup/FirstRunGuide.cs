@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Cueway.Config;
 using Cueway.Localization;
 
 namespace Cueway.Startup;
@@ -6,13 +7,15 @@ namespace Cueway.Startup;
 internal static class FirstRunGuide
 {
     private static readonly string Marker = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Cueway", "guide-invite-v1");
+        DistributionInfo.GetCacheDirectory(), "guide-invite-v1");
     private static readonly string Player = Path.Combine(AppContext.BaseDirectory, "Guide", "CuewayGuide.exe");
-    internal static bool Available { get; } = File.Exists(Player);
+    internal static bool Available { get; } = !DistributionInfo.IsRustyFiles && File.Exists(Player);
     internal static bool ShouldOffer => Available && !File.Exists(Marker);
 
     internal static void RememberChoice(bool watch)
     {
+        if (DistributionInfo.IsRustyFiles)
+            return;
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(Marker)!);
@@ -26,6 +29,8 @@ internal static class FirstRunGuide
 
     internal static void TryLaunch()
     {
+        if (!Available)
+            return;
         try
         {
             var language = Strings.Languages.First(x => x.Language == Strings.Current);

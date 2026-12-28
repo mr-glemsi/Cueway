@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using Cueway.Media;
+using Cueway.RustyFiles;
 using Cueway.Startup;
 
 namespace Cueway.Config;
@@ -23,6 +24,9 @@ namespace Cueway.Config;
 [JsonSerializable(typeof(GitHubReleaseDto))]
 [JsonSerializable(typeof(GitHubReleaseAssetDto))]
 [JsonSerializable(typeof(List<GitHubReleaseAssetDto>))]
+[JsonSerializable(typeof(RustyFilesLookDocument))]
+[JsonSerializable(typeof(RustyFilesGlassParams))]
+[JsonSerializable(typeof(RustyFilesLookColors))]
 internal sealed partial class AppJsonContext : JsonSerializerContext
 {
 }

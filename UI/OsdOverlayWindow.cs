@@ -1,8 +1,10 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Cueway.Config;
 using Cueway.Interop;
 using Cueway.Localization;
 using Cueway.Routing;
+using Cueway.RustyFiles;
 
 namespace Cueway.UI;
 
@@ -17,6 +19,7 @@ internal sealed unsafe class OsdOverlayWindow : IDisposable
     private nint _fontTitle;
     private nint _fontSub;
     private uint _fontDpi;
+    private int _fontScalePct;
     private string? _fontFace;
     private nint _bufMemDc;
     private nint _bufBitmap;
@@ -56,6 +59,9 @@ internal sealed unsafe class OsdOverlayWindow : IDisposable
             Win32.WS_POPUP,
             0, 0, 10, 10,
             0, 0, hInst, 0);
+
+        if (DistributionInfo.IsRustyFiles && _hwnd != 0)
+            HyperGlassBridge.ExcludeFromCapture(_hwnd, true);
     }
 
     public void ShowMessage(OsdMessage msg)
@@ -328,7 +334,9 @@ internal sealed unsafe class OsdOverlayWindow : IDisposable
     {
         var (titleFace, titleWeight) = Strings.ResolveFont(Win32.FW_SEMIBOLD);
         var (subFace, subWeight) = Strings.ResolveFont(Win32.FW_NORMAL);
-        if (_fontTitle != 0 && _fontSub != 0 && _fontDpi == dpi &&
+        float textScale = Theme.TextScaleFactor;
+        int scalePct = (int)MathF.Round(textScale * 100f);
+        if (_fontTitle != 0 && _fontSub != 0 && _fontDpi == dpi && _fontScalePct == scalePct &&
             string.Equals(_fontFace, titleFace, StringComparison.Ordinal))
         {
             return;
@@ -337,12 +345,13 @@ internal sealed unsafe class OsdOverlayWindow : IDisposable
         ReleaseSurface();
         ReleaseFonts();
         _fontTitle = Win32.CreateFontW(
-            -(int)MathF.Round(10.5f * dpi / 72f), 0, 0, 0, titleWeight, 0, 0, 0,
+            -(int)MathF.Round(10.5f * textScale * dpi / 72f), 0, 0, 0, titleWeight, 0, 0, 0,
             1, 0, 0, Win32.CLEARTYPE_QUALITY, 0, titleFace);
         _fontSub = Win32.CreateFontW(
-            -(int)MathF.Round(9f * dpi / 72f), 0, 0, 0, subWeight, 0, 0, 0,
+            -(int)MathF.Round(9f * textScale * dpi / 72f), 0, 0, 0, subWeight, 0, 0, 0,
             1, 0, 0, Win32.CLEARTYPE_QUALITY, 0, subFace);
         _fontDpi = dpi;
+        _fontScalePct = scalePct;
         _fontFace = titleFace;
     }
 
@@ -368,6 +377,8 @@ internal sealed unsafe class OsdOverlayWindow : IDisposable
         _disposed = true;
         if (_hwnd != 0)
         {
+            if (DistributionInfo.IsRustyFiles)
+                HyperGlassBridge.ExcludeFromCapture(_hwnd, false);
             Win32.KillTimer(_hwnd, TIMER_HIDE);
             Win32.DestroyWindow(_hwnd);
             _hwnd = 0;

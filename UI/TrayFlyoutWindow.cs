@@ -7,6 +7,7 @@ using Cueway.Interop;
 using Cueway.Localization;
 using Cueway.Media;
 using Cueway.Routing;
+using Cueway.RustyFiles;
 
 namespace Cueway.UI;
 
@@ -22,6 +23,7 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
     private const nuint TIMER_IDLE_RELEASE = 9003;
     private const nuint TIMER_CARD_DRAG_HOLD = 9004;
     private const nuint TIMER_EQ_ANIM = 9005;
+    private const nuint TIMER_GLASS_POLL = 9006;
     private const uint IDLE_RELEASE_MS = 15_000;
     private const uint CARD_DRAG_HOLD_MS = 170;
     private const int CARD_DRAG_THRESHOLD_PX = 6;
@@ -64,6 +66,10 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
     private readonly DynamicIconRenderer _iconRenderer;
     private readonly Func<Win32.RECT?> _getTrayRect;
     private readonly D2DRenderer _d2d = new();
+    private readonly WindowBackdropController _backdrop = new(isPopup: true);
+    private RustyFilesResolvedLook? _rustyFilesLook;
+    private bool _isLayeredWindow = true;
+    private bool _glassPollActive;
 
     private readonly List<HitRegion> _hitRegions = [];
     private readonly List<SliderRegion> _sliderRegions = [];
@@ -126,6 +132,8 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
     private string _lastLanguage = string.Empty;
     private uint _lastDwmBorder = uint.MaxValue;
     private bool _lastDwmIsLight;
+    private string _lastDwmMaterial = string.Empty;
+    private bool _lastDwmFollowRf;
 
     private FlyoutDrawer _openDrawer = FlyoutDrawer.None;
     private string? _drawerTargetSessionId;
@@ -232,6 +240,7 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
                 lpfnWndProc = &WndProc,
                 hInstance = hInst,
                 hCursor = _cursorArrow,
+                hbrBackground = DistributionInfo.IsRustyFiles ? Win32.GetStockObject(Win32.BLACK_BRUSH) : 0,
                 lpszClassName = cls
             };
             Win32.RegisterClassExW(&wc);
@@ -247,11 +256,65 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
 
         if (_hwnd != 0)
         {
+            _isLayeredWindow = true;
             Win32.SetLayeredWindowAttributes(_hwnd, 0, 255, Win32.LWA_ALPHA);
             _lastAppliedAlpha = 255;
             uint d = Win32.GetDpiForWindow(_hwnd);
             if (d >= 96) _dpi = d;
             ApplyDwmStyle();
+        }
+    }
+
+    public void ApplyRustyFilesLook(RustyFilesResolvedLook? look)
+    {
+        if (!DistributionInfo.IsRustyFiles || _disposed)
+            return;
+
+        _rustyFilesLook = look;
+        _settings = _stateStore.GetSettingsSnapshot();
+        _d2d.ClearTextFormatCache();
+        _d2d.ClearIconCache();
+        ApplyDwmStyle();
+        if (IsVisible)
+            RequestRepaint();
+    }
+
+    private void EnsureLayeredMode(bool wantLayered)
+    {
+        if (_hwnd == 0 || _isLayeredWindow == wantLayered)
+            return;
+
+        uint exStyle = unchecked((uint)Win32.GetWindowLongW(_hwnd, Win32.GWL_EXSTYLE));
+        if (wantLayered)
+            exStyle |= Win32.WS_EX_LAYERED;
+        else
+            exStyle &= ~Win32.WS_EX_LAYERED;
+
+        Win32.SetWindowLongW(_hwnd, Win32.GWL_EXSTYLE, unchecked((int)exStyle));
+        _isLayeredWindow = wantLayered;
+        if (wantLayered)
+        {
+            _lastAppliedAlpha = 255;
+            Win32.SetLayeredWindowAttributes(_hwnd, 0, 255, Win32.LWA_ALPHA);
+        }
+    }
+
+    private void UpdateGlassPollTimer()
+    {
+        if (!DistributionInfo.IsRustyFiles || _hwnd == 0)
+            return;
+
+        bool needPoll = IsVisible && _backdrop.NeedsGlassPoll;
+        if (needPoll)
+        {
+            uint interval = _backdrop.IsGlassRunning ? 1000u : 50u;
+            Win32.SetTimer(_hwnd, TIMER_GLASS_POLL, interval, 0);
+            _glassPollActive = true;
+        }
+        else if (_glassPollActive)
+        {
+            Win32.KillTimer(_hwnd, TIMER_GLASS_POLL);
+            _glassPollActive = false;
         }
     }
 
@@ -264,6 +327,20 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
         Win32.DwmSetWindowAttribute(_hwnd, Win32.DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof(int));
         uint borderColor = Theme.ToColorRef(Theme.BorderStrong);
         Win32.DwmSetWindowAttribute(_hwnd, Win32.DWMWA_BORDER_COLOR, &borderColor, sizeof(uint));
+
+        if (DistributionInfo.IsRustyFiles)
+        {
+            bool follow = _settings.FollowRustyFilesAppearance;
+            var effectiveMat = WindowBackdropController.ResolveEffectiveMaterial(
+                _rustyFilesLook, follow, _settings.WindowMaterial);
+            bool wantTranslucent = effectiveMat != RustyFilesMaterial.Solid;
+            EnsureLayeredMode(!wantTranslucent);
+            _backdrop.Apply(_hwnd, _d2d, _rustyFilesLook, follow, _settings.WindowMaterial, IsVisible, _dpi);
+            UpdateGlassPollTimer();
+            _lastDwmMaterial = _settings.WindowMaterial;
+            _lastDwmFollowRf = follow;
+        }
+
         _lastDwmIsLight = Theme.IsLight;
         _lastDwmBorder = Theme.BorderStrong;
     }
@@ -271,13 +348,16 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
     private void SyncDwmStyleIfNeeded()
     {
         if (_hwnd == 0) return;
-        if (_lastDwmIsLight != Theme.IsLight || _lastDwmBorder != Theme.BorderStrong)
+        bool rfChanged = DistributionInfo.IsRustyFiles &&
+            (_lastDwmFollowRf != _settings.FollowRustyFilesAppearance ||
+             !string.Equals(_lastDwmMaterial, _settings.WindowMaterial, StringComparison.OrdinalIgnoreCase));
+        if (_lastDwmIsLight != Theme.IsLight || _lastDwmBorder != Theme.BorderStrong || rfChanged)
             ApplyDwmStyle();
     }
 
     private void SetWindowAlpha(byte alpha)
     {
-        if (_hwnd == 0 || _lastAppliedAlpha == alpha)
+        if (_hwnd == 0 || !_isLayeredWindow || _lastAppliedAlpha == alpha)
             return;
         _lastAppliedAlpha = alpha;
         Win32.SetLayeredWindowAttributes(_hwnd, 0, alpha, Win32.LWA_ALPHA);
@@ -355,6 +435,11 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
 
         Win32.ShowWindow(_hwnd, Win32.SW_SHOW);
         Win32.TryFocusWindow(_hwnd);
+        if (DistributionInfo.IsRustyFiles)
+        {
+            _backdrop.NotifyShown();
+            UpdateGlassPollTimer();
+        }
         KickAnimations();
     }
 
@@ -390,6 +475,8 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
         _flyCardLiftAnim.Clear();
 
         Win32.ShowWindow(_hwnd, Win32.SW_HIDE);
+        if (DistributionInfo.IsRustyFiles)
+            UpdateGlassPollTimer();
         _hitRegions.Clear();
         _hitRegions.TrimExcess();
         _sliderRegions.Clear();
@@ -964,6 +1051,20 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
                             inst.BeginSessionCardDrag(inst._cardDragDownX, inst._cardDragDownY);
                         return 0;
                     }
+                    if (wParam == TIMER_GLASS_POLL)
+                    {
+                        if (DistributionInfo.IsRustyFiles &&
+                            inst._backdrop.PollGlassState(hwnd, inst._d2d, inst._rustyFilesLook, inst._settings.FollowRustyFilesAppearance, inst._settings.WindowMaterial, inst._dpi))
+                        {
+                            inst.UpdateGlassPollTimer();
+                            Win32.InvalidateRect(hwnd, null, false);
+                        }
+                        else if (DistributionInfo.IsRustyFiles)
+                        {
+                            inst.UpdateGlassPollTimer();
+                        }
+                        return 0;
+                    }
                     if (wParam == TIMER_IDLE_RELEASE)
                     {
                         Win32.KillTimer(hwnd, TIMER_IDLE_RELEASE);
@@ -1095,6 +1196,8 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
             };
             Win32.TrackMouseEvent(&tme);
             _trackingMouse = true;
+            if (DistributionInfo.IsRustyFiles)
+                _backdrop.NotifyPointerEnter();
         }
 
         int x = unchecked((short)(lParam & 0xFFFF));
@@ -1368,7 +1471,7 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
                 _hitRegions.Clear();
                 _sliderRegions.Clear();
 
-                _d2d.Clear(Theme.BgWindow);
+                _d2d.Clear(Theme.BgWindow, Theme.WindowBgAlpha);
                 _d2d.SetTextAntialiasGrayscale(animatingOpen);
 
                 if (animatingOpen)
@@ -1508,7 +1611,7 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
         if (sessions.Count == 0)
         {
             int emptyH = S(104);
-            _d2d.FillAndStrokeRoundedRect(padX, y, contentW, emptyH, SF(12), Theme.BgCard, 1f, Theme.BorderSubtle, 1f);
+            _d2d.FillAndStrokeRoundedRect(padX, y, contentW, emptyH, SF(12), Theme.BgCard, Theme.CardBgAlpha, Theme.BorderSubtle, 1f);
             _d2d.DrawText(Strings.FlyoutEmptyTitle, padX + S(16), y + S(18), padX + contentW - S(16), y + S(42),
                 12, Win32.FW_SEMIBOLD, Theme.TextPrimary, _dpi);
             _d2d.DrawWrappedText(Strings.FlyoutEmptySub, padX + S(16), y + S(46), padX + contentW - S(16), y + emptyH - S(12),
@@ -1910,8 +2013,9 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
         float drawY = y + staggerOffsetY;
         float borderAlpha = isTarget || dragLift > 0.01f ? 0.92f : 1f;
         float strokeW = isTarget || dragLift > 0.35f ? 1.35f : 1f;
+        float cardAlpha = dragLift > 0.01f ? 1f : Theme.CardBgAlpha;
         _d2d.FillAndStrokeRoundedRect(x, drawY, w, cardH, SF(12),
-            cardBg, 1f, border, borderAlpha, strokeW);
+            cardBg, cardAlpha, border, borderAlpha, strokeW);
 
         if (isTarget || dragLift > 0.02f)
         {
@@ -2709,11 +2813,17 @@ internal sealed unsafe class TrayFlyoutWindow : IDisposable
         if (_hwnd != 0)
         {
             Win32.KillTimer(_hwnd, TIMER_CARD_DRAG_HOLD);
+            Win32.KillTimer(_hwnd, TIMER_GLASS_POLL);
             StopUiAnimTimer();
             StopEqAnimTimer();
             Win32.KillTimer(_hwnd, TIMER_IDLE_RELEASE);
+            _backdrop.Dispose();
             Win32.DestroyWindow(_hwnd);
             _hwnd = 0;
+        }
+        else
+        {
+            _backdrop.Dispose();
         }
         _d2d.Dispose();
         if (ReferenceEquals(_instance, this))

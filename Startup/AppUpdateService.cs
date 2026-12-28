@@ -123,7 +123,8 @@ internal sealed class AppUpdateService : IDisposable
     public event Action<string>? UpdateAvailableNotified;
 
     public string CurrentVersion => _currentVersion;
-    public bool IsStoreManaged { get; } = Interop.Win32.IsRunningAsMsixPackage();
+    public bool IsStoreManaged { get; } = DistributionInfo.IsMicrosoftStore;
+    public bool IsRustyFilesManaged => DistributionInfo.IsRustyFiles;
 
     public void SetOwnerWindow(nint hwnd, Action<Action>? uiInvoke = null)
     {
@@ -203,6 +204,9 @@ internal sealed class AppUpdateService : IDisposable
 
     public Task CheckIfStaleAsync()
     {
+        if (IsRustyFilesManaged)
+            return Task.CompletedTask;
+
         lock (_syncLock)
         {
             if (_disposed || _checkInFlight)
@@ -220,6 +224,9 @@ internal sealed class AppUpdateService : IDisposable
 
     public async Task CheckForUpdatesAsync(bool silent = false, int initialDelayMs = 0)
     {
+        if (IsRustyFilesManaged)
+            return;
+
         if (initialDelayMs > 0)
         {
             try
@@ -576,6 +583,9 @@ internal sealed class AppUpdateService : IDisposable
 
     public void StartDownload()
     {
+        if (IsRustyFilesManaged)
+            return;
+
         if (IsStoreManaged)
         {
             StartStoreDownload();
@@ -839,6 +849,9 @@ internal sealed class AppUpdateService : IDisposable
 
     public static void OpenMicrosoftStoreUpdates()
     {
+        if (DistributionInfo.IsRustyFiles)
+            return;
+
         try
         {
             using var _ = Process.Start(new ProcessStartInfo("ms-windows-store://pdp/?productid=9P6C20S6SF2Z")
@@ -853,7 +866,7 @@ internal sealed class AppUpdateService : IDisposable
 
     public bool TryLaunchInstaller(out string? errorMessage)
     {
-        if (IsStoreManaged)
+        if (IsRustyFilesManaged || IsStoreManaged)
         {
             errorMessage = null;
             return false;
@@ -1478,6 +1491,9 @@ internal sealed class AppUpdateService : IDisposable
 
     public async Task<WhatsNewRelease?> FetchReleaseNotesForVersionAsync(string version)
     {
+        if (IsRustyFilesManaged)
+            return null;
+
         string ver = version.Trim().TrimStart('v', 'V');
         if (string.IsNullOrEmpty(ver) || _disposed)
             return null;

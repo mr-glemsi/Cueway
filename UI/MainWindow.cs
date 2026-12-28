@@ -8,6 +8,7 @@ using Cueway.Interop;
 using Cueway.Localization;
 using Cueway.Media;
 using Cueway.Routing;
+using Cueway.RustyFiles;
 using Cueway.Startup;
 
 namespace Cueway.UI;
@@ -18,10 +19,12 @@ internal sealed unsafe class MainWindow : IDisposable
     public const uint WM_APP_DISPATCH = Win32.WM_APP + 200;
     public const uint WM_APP_SHUTDOWN_INSTANCE = Win32.WM_APP + 201;
     public const uint WM_APP_ANIM_FRAME = Win32.WM_APP + 202;
+    public const uint WM_APP_SHOW_INSTANCE = Win32.WM_APP + 203;
     private const nuint TIMER_UI_ANIM = 8050;
     private const nuint TIMER_IDLE_RELEASE = 8051;
     private const nuint TIMER_CARD_DRAG_HOLD = 8052;
     private const nuint TIMER_EQ_ANIM = 8053;
+    private const nuint TIMER_GLASS_POLL = 8054;
     private const uint IDLE_RELEASE_MS = 15_000;
     private const uint CARD_DRAG_HOLD_MS = 170;
     private const int CARD_DRAG_THRESHOLD_PX = 6;
@@ -74,6 +77,10 @@ internal sealed unsafe class MainWindow : IDisposable
     private readonly BrowserBridgeServer _bridgeServer;
     private readonly AppUpdateService _updateService;
     private readonly D2DRenderer _d2d = new();
+    private readonly WindowBackdropController _backdrop = new(isPopup: false);
+    private RustyFilesResolvedLook? _rustyFilesLook;
+    private string? _lastAppliedRfLanguage;
+    private bool _glassPollActive;
     private ThemeEditorWindow? _themeEditorWindow;
 
     private readonly object _dispatchLock = new();
@@ -242,6 +249,8 @@ internal sealed unsafe class MainWindow : IDisposable
     public event Action<bool>? VisibilityChanged;
     public event Action? IdleResourcesReleased;
     public event Action? ExitRequested;
+    public event Action? SystemSettingsChanged;
+    public event Action<RustyFilesResolvedLook?>? RustyFilesAppearanceUpdated;
 
     public MainWindow(
         StateStore stateStore,
@@ -459,6 +468,7 @@ internal sealed unsafe class MainWindow : IDisposable
                 lpfnWndProc = &WndProc,
                 hInstance = hInst,
                 hCursor = _cursorArrow,
+                hbrBackground = DistributionInfo.IsRustyFiles ? Win32.GetStockObject(Win32.BLACK_BRUSH) : 0,
                 lpszClassName = cls
             };
             Win32.RegisterClassExW(&wc);
@@ -485,6 +495,7 @@ internal sealed unsafe class MainWindow : IDisposable
         if (_hwnd != 0)
         {
             Win32.ChangeWindowMessageFilterEx(_hwnd, WM_APP_SHUTDOWN_INSTANCE, Win32.MSGFLT_ALLOW, 0);
+            Win32.ChangeWindowMessageFilterEx(_hwnd, WM_APP_SHOW_INSTANCE, Win32.MSGFLT_ALLOW, 0);
 
             uint d = Win32.GetDpiForWindow(_hwnd);
             if (d >= 96) _dpi = d;
@@ -530,6 +541,87 @@ internal sealed unsafe class MainWindow : IDisposable
         }
     }
 
+    public void SetRustyFilesLook(RustyFilesResolvedLook? look, bool isInitial = false)
+    {
+        if (!DistributionInfo.IsRustyFiles || _disposed)
+            return;
+
+        _rustyFilesLook = look;
+        ApplyEffectiveRustyFilesAppearance(forceLanguageSync: isInitial);
+    }
+
+    private void ApplyEffectiveRustyFilesAppearance(bool forceLanguageSync = false)
+    {
+        if (!DistributionInfo.IsRustyFiles || _disposed)
+            return;
+
+        bool follow = _settings.FollowRustyFilesAppearance;
+        var activeLook = follow ? _rustyFilesLook : null;
+
+        if (activeLook != null)
+        {
+            Theme.SetRuntimeAppearance(activeLook);
+            Strings.SetRuntimeFontOverride(activeLook.FontFamily);
+
+            if (!string.IsNullOrWhiteSpace(activeLook.LanguageCode) &&
+                (forceLanguageSync || !string.Equals(_lastAppliedRfLanguage, activeLook.LanguageCode, StringComparison.OrdinalIgnoreCase)))
+            {
+                _lastAppliedRfLanguage = activeLook.LanguageCode;
+                Strings.SetRuntimeLanguageOverride(activeLook.LanguageCode);
+            }
+        }
+        else
+        {
+            Theme.SetRuntimeAppearance(null);
+            Strings.SetRuntimeFontOverride(null);
+            Strings.SetRuntimeLanguageOverride(null);
+            _lastAppliedRfLanguage = null;
+        }
+
+        Win32.SyncWin32DarkMenus(!Theme.IsLight);
+        _d2d.ClearTextFormatCache();
+        _iconRenderer.InvalidateThemeDependentIcons();
+        _d2d.ClearIconCache();
+        _iconRenderer.FlushRetiredIcons();
+        _lastIconRetireVersion = _iconRenderer.IconRetirementVersion;
+
+        if (_hwnd != 0)
+        {
+            Win32.SetWindowTextW(_hwnd, Strings.WindowTitle);
+            ApplyDwmTheme();
+        }
+
+        _deviceColors = AudioDeviceColors.BuildDeviceColorMap(_outputDevices, Theme.IsLight, Theme.Accent);
+        _deviceColorsForLight = Theme.IsLight;
+        _deviceColorsAccent = Theme.Accent;
+        _themeEditorWindow?.RefreshLocalizationAndTheme();
+        RustyFilesAppearanceUpdated?.Invoke(activeLook);
+
+        if (IsRenderable)
+            RequestRepaint();
+        else
+            _uiDataDirty = true;
+    }
+
+    private void UpdateGlassPollTimer()
+    {
+        if (!DistributionInfo.IsRustyFiles || _hwnd == 0)
+            return;
+
+        bool needPoll = IsRenderable && _backdrop.NeedsGlassPoll;
+        if (needPoll)
+        {
+            uint interval = _backdrop.IsGlassRunning ? 1000u : 50u;
+            Win32.SetTimer(_hwnd, TIMER_GLASS_POLL, interval, 0);
+            _glassPollActive = true;
+        }
+        else if (_glassPollActive)
+        {
+            Win32.KillTimer(_hwnd, TIMER_GLASS_POLL);
+            _glassPollActive = false;
+        }
+    }
+
     private void ApplyDwmTheme()
     {
         if (_hwnd == 0) return;
@@ -538,11 +630,27 @@ internal sealed unsafe class MainWindow : IDisposable
         uint textPrimary = Theme.TextPrimary;
         uint borderSubtle = Theme.BorderSubtle;
 
+        Win32.SyncWin32DarkMenus(!isLight);
+
+        bool translucentBackdrop = false;
+        if (DistributionInfo.IsRustyFiles)
+        {
+            translucentBackdrop = _backdrop.Apply(
+                _hwnd,
+                _d2d,
+                _rustyFilesLook,
+                _settings.FollowRustyFilesAppearance,
+                _settings.WindowMaterial,
+                IsRenderable,
+                _dpi);
+            UpdateGlassPollTimer();
+        }
+
         int dark = isLight ? 0 : 1;
         Win32.DwmSetWindowAttribute(_hwnd, Win32.DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(int));
         int corner = Win32.DWMWCP_ROUND;
         Win32.DwmSetWindowAttribute(_hwnd, Win32.DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof(int));
-        uint captionColor = Theme.ToColorRef(bgHeader);
+        uint captionColor = translucentBackdrop ? Win32.DWMWA_COLOR_DEFAULT : Theme.ToColorRef(bgHeader);
         Win32.DwmSetWindowAttribute(_hwnd, Win32.DWMWA_CAPTION_COLOR, &captionColor, sizeof(uint));
         uint textColor = Theme.ToColorRef(textPrimary);
         Win32.DwmSetWindowAttribute(_hwnd, Win32.DWMWA_TEXT_COLOR, &textColor, sizeof(uint));
@@ -726,11 +834,16 @@ internal sealed unsafe class MainWindow : IDisposable
             Win32.ShowWindow(_hwnd, Win32.SW_SHOW);
 
         Win32.TryFocusWindow(_hwnd);
+        if (DistributionInfo.IsRustyFiles)
+        {
+            _backdrop.NotifyShown();
+            UpdateGlassPollTimer();
+        }
         VisibilityChanged?.Invoke(true);
         KickAnimations();
         _startupService.EnsureScheduledTaskStatusLoaded();
 
-        if (_settings.AutoCheckUpdates)
+        if (!DistributionInfo.IsRustyFiles && _settings.AutoCheckUpdates)
         {
             _ = _updateService.CheckIfStaleAsync();
         }
@@ -784,6 +897,8 @@ internal sealed unsafe class MainWindow : IDisposable
         _pressedHitId = null;
         _hoverIsHand = false;
         Win32.ShowWindow(_hwnd, Win32.SW_HIDE);
+        if (DistributionInfo.IsRustyFiles)
+            UpdateGlassPollTimer();
         _hitRegions.Clear();
         _hitRegions.TrimExcess();
         _sliderRegions.Clear();
@@ -1306,9 +1421,20 @@ internal sealed unsafe class MainWindow : IDisposable
             bool topChanged = _settings.AlwaysOnTop != nextSettings.AlwaysOnTop;
             bool langChanged = !string.Equals(_settings.Language, nextSettings.Language, StringComparison.OrdinalIgnoreCase);
             bool themeChanged = !string.Equals(_settings.Theme, nextSettings.Theme, StringComparison.OrdinalIgnoreCase);
+            bool followRfChanged = DistributionInfo.IsRustyFiles &&
+                _settings.FollowRustyFilesAppearance != nextSettings.FollowRustyFilesAppearance;
+            bool materialChanged = DistributionInfo.IsRustyFiles &&
+                !string.Equals(_settings.WindowMaterial, nextSettings.WindowMaterial, StringComparison.OrdinalIgnoreCase);
             _settings = nextSettings;
             if (topChanged)
                 ApplyAlwaysOnTop(_settings.AlwaysOnTop);
+            if (followRfChanged)
+                ApplyEffectiveRustyFilesAppearance(forceLanguageSync: _settings.FollowRustyFilesAppearance);
+            else if (materialChanged && _hwnd != 0)
+            {
+                ApplyDwmTheme();
+                RustyFilesAppearanceUpdated?.Invoke(_settings.FollowRustyFilesAppearance ? _rustyFilesLook : null);
+            }
             if (themeChanged)
             {
                 _iconRenderer.InvalidateThemeDependentIcons();
@@ -1531,6 +1657,15 @@ internal sealed unsafe class MainWindow : IDisposable
                     inst.ExitRequested?.Invoke();
                     return 0;
 
+                case WM_APP_SHOW_INSTANCE:
+                    inst.ShowAndFocus(settingsTab: wParam == 1);
+                    return 0;
+
+                case Win32.WM_SETTINGCHANGE:
+                    if (DistributionInfo.IsRustyFiles)
+                        inst.SystemSettingsChanged?.Invoke();
+                    break;
+
                 case TrayController.WM_TRAYICON:
                     inst._trayMessageCallback?.Invoke(wParam, lParam);
                     return 0;
@@ -1551,6 +1686,20 @@ internal sealed unsafe class MainWindow : IDisposable
                         Win32.KillTimer(hwnd, TIMER_CARD_DRAG_HOLD);
                         if (inst._pendingCardDragSessionId != null && inst._draggingCardSessionId == null)
                             inst.BeginSessionCardDrag(inst._cardDragDownX, inst._cardDragDownY);
+                        return 0;
+                    }
+                    if (wParam == TIMER_GLASS_POLL)
+                    {
+                        if (DistributionInfo.IsRustyFiles &&
+                            inst._backdrop.PollGlassState(hwnd, inst._d2d, inst._rustyFilesLook, inst._settings.FollowRustyFilesAppearance, inst._settings.WindowMaterial, inst._dpi))
+                        {
+                            inst.ApplyDwmTheme();
+                            Win32.InvalidateRect(hwnd, null, false);
+                        }
+                        else if (DistributionInfo.IsRustyFiles)
+                        {
+                            inst.UpdateGlassPollTimer();
+                        }
                         return 0;
                     }
                     if (wParam == TIMER_IDLE_RELEASE)
@@ -1780,6 +1929,8 @@ internal sealed unsafe class MainWindow : IDisposable
             };
             Win32.TrackMouseEvent(&tme);
             _trackingMouse = true;
+            if (DistributionInfo.IsRustyFiles)
+                _backdrop.NotifyPointerEnter();
         }
 
         int x = unchecked((short)(lParam & 0xFFFF));
@@ -2013,6 +2164,8 @@ internal sealed unsafe class MainWindow : IDisposable
 
     private bool ShouldShowUpdateBar()
     {
+        if (DistributionInfo.IsRustyFiles)
+            return false;
         return !_updateSnapshot.Dismissed && _updateSnapshot.Phase is
             UpdatePhase.Available or
             UpdatePhase.Downloading or
@@ -2086,7 +2239,7 @@ internal sealed unsafe class MainWindow : IDisposable
             _hitRegions.Clear();
             _sliderRegions.Clear();
 
-            _d2d.Clear(Theme.BgWindow);
+            _d2d.Clear(Theme.BgWindow, Theme.WindowBgAlpha);
 
             int headerH = S(62);
             int barH = ShouldShowUpdateBar() ? S(44) : 0;
@@ -2112,7 +2265,7 @@ internal sealed unsafe class MainWindow : IDisposable
                     _scrollYFloat = clamped;
                     _hitRegions.Clear();
                     _sliderRegions.Clear();
-                    _d2d.Clear(Theme.BgWindow);
+                    _d2d.Clear(Theme.BgWindow, Theme.WindowBgAlpha);
                     DrawScrollableBody(w, h, topChromeH, nowMs);
                 }
             }
@@ -2174,7 +2327,7 @@ internal sealed unsafe class MainWindow : IDisposable
 
     private void DrawHeader(int w, int headerH, double nowMs)
     {
-        _d2d.FillRect(0, 0, w, headerH, Theme.BgHeader);
+        _d2d.FillRect(0, 0, w, headerH, Theme.BgHeader, Theme.HeaderBgAlpha);
         _d2d.FillSpecularRim(0, 0, w, MathF.Max(1.5f, SF(1.8f)),
             Theme.Accent, Theme.AccentHover, Theme.IsLight ? 0.50f : 0.78f);
         _d2d.FillRect(0, headerH - 1, w, 1, Theme.BorderSubtle);
@@ -2264,7 +2417,7 @@ internal sealed unsafe class MainWindow : IDisposable
         int navY = (headerH - navH) / 2;
 
         _d2d.FillAndStrokeRoundedRect(navX, navY, navW, navH, SF(11),
-            Theme.BgCard, 1f, Theme.BorderSubtle, 1f);
+            Theme.BgCard, Theme.CardBgAlpha, Theme.BorderSubtle, 1f);
 
         int btnY = navY + pillPad;
         int btnH = navH - pillPad * 2;
@@ -3071,7 +3224,7 @@ internal sealed unsafe class MainWindow : IDisposable
             int icoBox = S(36);
             int icoY = y + S(12);
             _d2d.FillAndStrokeRoundedRect(cx + pad, icoY, icoBox, icoBox, SF(9),
-                Theme.BgCard, 1f, Theme.BlendRgb(Theme.BorderSubtle, Theme.Accent, focusHovT), 1f);
+                Theme.BgCard, Theme.CardBgAlpha, Theme.BlendRgb(Theme.BorderSubtle, Theme.Accent, focusHovT), 1f);
 
             int icoSz = S(22);
             DrawAppIconOrMonogram(s.AppKey, s.ExePath, s.DisplayName,
@@ -3228,7 +3381,7 @@ internal sealed unsafe class MainWindow : IDisposable
         int iconBox = S(58);
         int iconBoxY = y + (cardH - iconBox) / 2;
         _d2d.FillAndStrokeRoundedRect(x + pad, iconBoxY, iconBox, iconBox, SF(14),
-            Theme.BgCard, 1f, Theme.BlendRgb(Theme.BorderSubtle, Theme.Accent, focusHov), 1f);
+            Theme.BgCard, Theme.CardBgAlpha, Theme.BlendRgb(Theme.BorderSubtle, Theme.Accent, focusHov), 1f);
 
         if (playing == null)
         {
@@ -3942,7 +4095,7 @@ internal sealed unsafe class MainWindow : IDisposable
     {
         int stripH = S(42);
         _d2d.FillAndStrokeRoundedRect(x, y, w, stripH, SF(10),
-            Theme.BgCard, 1f, Theme.BorderSubtle, 1f);
+            Theme.BgCard, Theme.CardBgAlpha, Theme.BorderSubtle, 1f);
 
         int pad = S(16);
         string label = $"{Strings.QuickPriorityLabel}:";
@@ -4560,7 +4713,7 @@ internal sealed unsafe class MainWindow : IDisposable
         y += S(22);
 
         int infoH = S(96);
-        _d2d.FillAndStrokeRoundedRect(x, y, w, infoH, SF(10), Theme.BgCard, 1f, Theme.BorderSubtle, 1f);
+        _d2d.FillAndStrokeRoundedRect(x, y, w, infoH, SF(10), Theme.BgCard, Theme.CardBgAlpha, Theme.BorderSubtle, 1f);
         int ix = x + S(16);
         int ir = x + w - S(16);
         _d2d.DrawText(Strings.ShortcutSecondary, ix, y + S(12), ir, y + S(32), 12, Win32.FW_NORMAL, Theme.TextSecondary, _dpi);
@@ -4584,6 +4737,15 @@ internal sealed unsafe class MainWindow : IDisposable
         y = DrawThemeGalleryCard(x, y, w, headerH);
         y += S(22);
 
+        if (DistributionInfo.IsRustyFiles)
+        {
+            _d2d.DrawText(Strings.SecWindowMaterial, x, y, x + w, y + S(20), 11, Win32.FW_BOLD, Theme.TextMuted, _dpi);
+            y += S(24);
+
+            y = DrawWindowMaterialCard(x, y, w, headerH);
+            y += S(22);
+        }
+
         _d2d.DrawText(Strings.SecVolumeBarStyle, x, y, x + w, y + S(20), 11, Win32.FW_BOLD, Theme.TextMuted, _dpi);
         y += S(24);
 
@@ -4591,11 +4753,87 @@ internal sealed unsafe class MainWindow : IDisposable
         return y;
     }
 
+    private int DrawWindowMaterialCard(int x, int y, int w, int headerH)
+    {
+        int pad = S(16);
+        int cardH = S(104);
+        _d2d.FillAndStrokeRoundedRect(x, y, w, cardH, SF(10), Theme.BgCard, Theme.CardBgAlpha, Theme.BorderSubtle, 1f);
+
+        string curPref = WindowBackdropController.NormalizeMaterialPreference(_settings.WindowMaterial);
+        var effectiveMat = WindowBackdropController.ResolveEffectiveMaterial(
+            _rustyFilesLook, _settings.FollowRustyFilesAppearance, curPref);
+        string effectiveName = effectiveMat switch
+        {
+            RustyFilesMaterial.Mica => "Mica",
+            RustyFilesMaterial.MicaAlt => "Mica Alt",
+            RustyFilesMaterial.Acrylic => "Acrylic",
+            RustyFilesMaterial.Glass => "HyperGlass",
+            _ => "Solid"
+        };
+        string badgeText = curPref == "auto" && _settings.FollowRustyFilesAppearance
+            ? $"RustyFiles • {effectiveName}"
+            : effectiveName;
+
+        int badgeW = Math.Clamp(_d2d.MeasureTextWidth(badgeText, 11, Win32.FW_SEMIBOLD, _dpi) + S(24), S(78), S(210));
+        int badgeH = S(28);
+        int badgeX = x + w - pad - badgeW;
+        int badgeY = y + S(14);
+        int textRight = badgeX - S(12);
+
+        _d2d.DrawText(Strings.WindowMaterialTitle, x + pad, y + S(12), textRight, y + S(32), 13, Win32.FW_SEMIBOLD, Theme.TextPrimary, _dpi);
+        _d2d.DrawText(Strings.WindowMaterialSub, x + pad, y + S(32), textRight, y + S(50), 11, Win32.FW_NORMAL, Theme.TextSecondary, _dpi);
+        _d2d.FillAndStrokeRoundedRect(badgeX, badgeY, badgeW, badgeH, SF(8), Theme.BgCardElevated, 1f, Theme.BorderSubtle, 1f);
+        _d2d.DrawText(badgeText, badgeX + S(8), badgeY, badgeX + badgeW - S(8), badgeY + badgeH,
+            11, Win32.FW_SEMIBOLD, Theme.Accent, _dpi, centered: true);
+
+        ReadOnlySpan<(string Key, string Label)> materials =
+        [
+            ("auto", Strings.MaterialAuto),
+            ("solid", "Solid"),
+            ("mica", "Mica"),
+            ("mica_alt", "Mica Alt"),
+            ("acrylic", "Acrylic"),
+            ("glass", "HyperGlass")
+        ];
+
+        int rowY = y + S(58);
+        int rowH = S(32);
+        int gap = S(8);
+        int pillW = (w - pad * 2 - gap * (materials.Length - 1)) / materials.Length;
+        for (int i = 0; i < materials.Length; i++)
+        {
+            var m = materials[i];
+            int px = x + pad + i * (pillW + gap);
+            int pw = i == materials.Length - 1 ? (x + w - pad - px) : pillW;
+            bool active = string.Equals(curPref, m.Key, StringComparison.OrdinalIgnoreCase);
+            string id = $"rf_material_{m.Key}";
+            float hovT = active ? 0f : GetHoverT(id);
+
+            uint bg = active ? Theme.AccentSoft : Theme.BlendRgb(Theme.BgControl, Theme.BgControlHover, hovT);
+            uint fg = active ? Theme.Accent : Theme.TextPrimary;
+            uint br = active ? Theme.Accent : Theme.BorderSubtle;
+            _d2d.FillAndStrokeRoundedRect(px, rowY, pw, rowH, SF(8), bg, 1f, br, active ? 1f : 0.85f, active ? 1.3f : 1f);
+            _d2d.DrawText(m.Label, px + S(4), rowY, px + pw - S(4), rowY + rowH, 11,
+                active ? Win32.FW_SEMIBOLD : Win32.FW_MEDIUM, fg, _dpi, centered: true);
+
+            if (rowY + rowH > headerH)
+            {
+                string capturedKey = m.Key;
+                RegisterScrollableHit(
+                    new Win32.RECT { Left = px, Top = rowY, Right = px + pw, Bottom = rowY + rowH },
+                    id,
+                    () => _stateStore.UpdateSettings(s => s.WindowMaterial = capturedKey));
+            }
+        }
+
+        return y + cardH;
+    }
+
     private int DrawVolumeBarCustomizerCard(int x, int y, int w, int headerH)
     {
         int pad = S(16);
         int cardH = S(206);
-        _d2d.FillAndStrokeRoundedRect(x, y, w, cardH, SF(10), Theme.BgCard, 1f, Theme.BorderSubtle, 1f);
+        _d2d.FillAndStrokeRoundedRect(x, y, w, cardH, SF(10), Theme.BgCard, Theme.CardBgAlpha, Theme.BorderSubtle, 1f);
 
         string curStyle = Theme.NormalizeVolumeBarStyle(_settings.VolumeBarStyle);
         bool hasAnyOverride = curStyle != "accent" ||
@@ -4866,12 +5104,15 @@ internal sealed unsafe class MainWindow : IDisposable
             () => _stateStore.UpdateSettings(s => s.AlwaysOnTop = !s.AlwaysOnTop));
         y += S(8);
 
-        y = DrawToggleSettingRow(x, y, w, headerH, "set_auto_update",
-            Strings.SetAutoUpdateTitle,
-            _updateService.IsStoreManaged ? Strings.SetAutoUpdateSubStore : Strings.SetAutoUpdateSub,
-            _settings.AutoCheckUpdates,
-            () => _stateStore.UpdateSettings(s => s.AutoCheckUpdates = !s.AutoCheckUpdates));
-        y += S(8);
+        if (!DistributionInfo.IsRustyFiles)
+        {
+            y = DrawToggleSettingRow(x, y, w, headerH, "set_auto_update",
+                Strings.SetAutoUpdateTitle,
+                _updateService.IsStoreManaged ? Strings.SetAutoUpdateSubStore : Strings.SetAutoUpdateSub,
+                _settings.AutoCheckUpdates,
+                () => _stateStore.UpdateSettings(s => s.AutoCheckUpdates = !s.AutoCheckUpdates));
+            y += S(8);
+        }
 
         y = DrawUpdateCheckRow(x, y, w, headerH);
 
@@ -4890,7 +5131,7 @@ internal sealed unsafe class MainWindow : IDisposable
         }
 
         int pathH = S(42);
-        _d2d.FillAndStrokeRoundedRect(x, y, w, pathH, SF(10), Theme.BgCard, 1f, Theme.BorderSubtle, 1f);
+        _d2d.FillAndStrokeRoundedRect(x, y, w, pathH, SF(10), Theme.BgCard, Theme.CardBgAlpha, Theme.BorderSubtle, 1f);
         _d2d.DrawText($"{Strings.StateFileLabel}: {_stateStore.FilePath}",
             x + S(16), y, x + w - S(16), y + pathH, 11, Win32.FW_NORMAL, Theme.TextMuted, _dpi);
 
@@ -4902,7 +5143,9 @@ internal sealed unsafe class MainWindow : IDisposable
         var presets = Theme.Presets;
         var customs = Theme.CustomPalettes;
         int customCount = Math.Min(customs.Count, 12);
-        int totalItems = presets.Length + customCount;
+        bool hasRfTile = DistributionInfo.IsRustyFiles;
+        int rfOffset = hasRfTile ? 1 : 0;
+        int totalItems = rfOffset + presets.Length + customCount;
 
         int pad = S(16);
         int cols = w >= S(640) ? 4 : (w >= S(440) ? 3 : 2);
@@ -4915,11 +5158,13 @@ internal sealed unsafe class MainWindow : IDisposable
         int gridTopOffset = S(58);
         int cardH = gridTopOffset + rows * tileH + Math.Max(0, rows - 1) * rowGap + S(16);
 
-        _d2d.FillAndStrokeRoundedRect(x, y, w, cardH, SF(10), Theme.BgCard, 1f, Theme.BorderSubtle, 1f);
+        _d2d.FillAndStrokeRoundedRect(x, y, w, cardH, SF(10), Theme.BgCard, Theme.CardBgAlpha, Theme.BorderSubtle, 1f);
 
-        var active = Theme.FindById(Theme.CurrentId) ?? presets[0];
+        bool followingRf = hasRfTile && _settings.FollowRustyFilesAppearance;
+        var active = followingRf ? (_rustyFilesLook?.Palette ?? Theme.Current) : (Theme.FindById(Theme.CurrentId) ?? presets[0]);
+        string activeThemeLabel = followingRf ? "RustyFiles" : Strings.ThemeName(active.Id);
         int customBtnW = Math.Clamp(_d2d.MeasureTextWidth(Strings.BtnCustomTheme, 12, Win32.FW_SEMIBOLD, _dpi) + S(24), S(92), S(168));
-        int activePillW = Math.Clamp(_d2d.MeasureTextWidth(Strings.ThemeName(active.Id), 11, Win32.FW_SEMIBOLD, _dpi) + S(44), S(128), S(200));
+        int activePillW = Math.Clamp(_d2d.MeasureTextWidth(activeThemeLabel, 11, Win32.FW_SEMIBOLD, _dpi) + S(44), S(128), S(200));
         int ctrlH = S(30);
         int customBtnX = x + w - pad - customBtnW;
         int ctrlY = y + S(12);
@@ -4935,7 +5180,7 @@ internal sealed unsafe class MainWindow : IDisposable
         _d2d.FillCircle(pillSwX, pillSwY, pillSwSz, active.SwatchBg);
         _d2d.StrokeCircle(pillSwX, pillSwY, pillSwSz, Theme.BorderStrong, MathF.Max(1.1f, SF(1.1f)));
         _d2d.FillCircle(pillSwX + (pillSwSz - S(6)) * 0.5f, pillSwY + (pillSwSz - S(6)) * 0.5f, S(6), active.SwatchAccent);
-        _d2d.DrawText(Strings.ThemeName(active.Id), pillSwX + pillSwSz + S(8), ctrlY, activePillX + activePillW - S(10), ctrlY + ctrlH,
+        _d2d.DrawText(activeThemeLabel, pillSwX + pillSwSz + S(8), ctrlY, activePillX + activePillW - S(10), ctrlY + ctrlH,
             11, Win32.FW_SEMIBOLD, Theme.TextPrimary, _dpi);
 
         if (ctrlY + ctrlH > headerH)
@@ -4952,7 +5197,11 @@ internal sealed unsafe class MainWindow : IDisposable
 
         for (int i = 0; i < totalItems; i++)
         {
-            var pal = i < presets.Length ? presets[i] : customs[i - presets.Length];
+            bool isRfTile = hasRfTile && i == 0;
+            int idx = i - rfOffset;
+            var pal = isRfTile
+                ? (_rustyFilesLook?.Palette ?? presets[0])
+                : (idx < presets.Length ? presets[idx] : customs[idx - presets.Length]);
             int row = i / cols;
             int col = i % cols;
             int tx = x + pad + col * (colW + colGap);
@@ -4961,8 +5210,10 @@ internal sealed unsafe class MainWindow : IDisposable
             if (ty + tileH < _bodyClipTop || ty > _bodyClipBottom)
                 continue;
 
-            bool selected = string.Equals(Theme.CurrentId, pal.Id, StringComparison.OrdinalIgnoreCase);
-            string hitId = $"theme_card_{pal.Id}";
+            bool selected = isRfTile
+                ? followingRf
+                : (!followingRf && string.Equals(Theme.CurrentId, pal.Id, StringComparison.OrdinalIgnoreCase));
+            string hitId = isRfTile ? "theme_card_rustyfiles" : $"theme_card_{pal.Id}";
             float hovT = GetHoverT(hitId);
 
             if (selected || hovT > 0.01f)
@@ -5019,32 +5270,46 @@ internal sealed unsafe class MainWindow : IDisposable
             }
 
             int labelY = ty + previewH + S(2);
-            int actionW = pal.IsCustom ? S(40) : 0;
+            int actionW = (!isRfTile && pal.IsCustom) ? S(40) : 0;
             int labelRight = tx + tw - actionW;
-            string labelText = pal.IsCustom ? (pal.CustomName ?? pal.Id) : Strings.ThemeName(pal.Id);
+            string labelText = isRfTile
+                ? "RustyFiles"
+                : (pal.IsCustom ? (pal.CustomName ?? pal.Id) : Strings.ThemeName(pal.Id));
             _d2d.DrawText(labelText, tx + S(2), labelY, labelRight, ty + tileH,
                 11, selected ? Win32.FW_SEMIBOLD : Win32.FW_MEDIUM,
                 selected ? Theme.Accent : Theme.TextPrimary, _dpi);
 
             if (ty + tileH > headerH)
             {
-                string targetThemeId = pal.Id;
-                RegisterScrollableHit(
-                    new Win32.RECT { Left = tx, Top = ty, Right = tx + tw - actionW, Bottom = ty + tileH },
-                    hitId,
-                    () => _stateStore.UpdateSettings(s =>
-                    {
-                        s.Theme = targetThemeId;
-                        if (string.Equals(s.VolumeBarStyle, "custom", StringComparison.OrdinalIgnoreCase))
+                if (isRfTile)
+                {
+                    RegisterScrollableHit(
+                        new Win32.RECT { Left = tx, Top = ty, Right = tx + tw, Bottom = ty + tileH },
+                        hitId,
+                        () => _stateStore.UpdateSettings(s => s.FollowRustyFilesAppearance = true));
+                }
+                else
+                {
+                    string targetThemeId = pal.Id;
+                    RegisterScrollableHit(
+                        new Win32.RECT { Left = tx, Top = ty, Right = tx + tw - actionW, Bottom = ty + tileH },
+                        hitId,
+                        () => _stateStore.UpdateSettings(s =>
                         {
-                            s.VolumeBarStyle = "accent";
-                            s.VolumeBarFillHex = string.Empty;
-                            s.VolumeBarTrackHex = string.Empty;
-                            s.VolumeBarThumbHex = string.Empty;
-                        }
-                    }));
+                            if (DistributionInfo.IsRustyFiles)
+                                s.FollowRustyFilesAppearance = false;
+                            s.Theme = targetThemeId;
+                            if (string.Equals(s.VolumeBarStyle, "custom", StringComparison.OrdinalIgnoreCase))
+                            {
+                                s.VolumeBarStyle = "accent";
+                                s.VolumeBarFillHex = string.Empty;
+                                s.VolumeBarTrackHex = string.Empty;
+                                s.VolumeBarThumbHex = string.Empty;
+                            }
+                        }));
+                }
 
-                if (pal.IsCustom)
+                if (!isRfTile && pal.IsCustom)
                 {
                     int actSz = S(18);
                     int delX = tx + tw - actSz;
@@ -5119,7 +5384,7 @@ internal sealed unsafe class MainWindow : IDisposable
         if (ignored.Count == 0)
         {
             int emptyH = S(46);
-            _d2d.FillAndStrokeRoundedRect(x, y, w, emptyH, SF(10), Theme.BgCard, 1f, Theme.BorderSubtle, 1f);
+            _d2d.FillAndStrokeRoundedRect(x, y, w, emptyH, SF(10), Theme.BgCard, Theme.CardBgAlpha, Theme.BorderSubtle, 1f);
             _d2d.DrawText(Strings.IgnoredAppsEmpty, x + S(16), y, x + w - S(16), y + emptyH,
                 11, Win32.FW_NORMAL, Theme.TextSecondary, _dpi);
             return y + emptyH;
@@ -5129,7 +5394,7 @@ internal sealed unsafe class MainWindow : IDisposable
         {
             var entry = ignored[i];
             int rowH = S(48);
-            _d2d.FillAndStrokeRoundedRect(x, y, w, rowH, SF(10), Theme.BgCard, 1f, Theme.BorderSubtle, 1f);
+            _d2d.FillAndStrokeRoundedRect(x, y, w, rowH, SF(10), Theme.BgCard, Theme.CardBgAlpha, Theme.BorderSubtle, 1f);
 
             int pad = S(16);
             int icoSz = S(22);
@@ -5186,7 +5451,7 @@ internal sealed unsafe class MainWindow : IDisposable
         int rowH = S(62);
         if (y + rowH < _bodyClipTop || y > _bodyClipBottom)
             return y + rowH;
-        _d2d.FillAndStrokeRoundedRect(x, y, w, rowH, SF(10), Theme.BgCard, 1f, Theme.BorderSubtle, 1f);
+        _d2d.FillAndStrokeRoundedRect(x, y, w, rowH, SF(10), Theme.BgCard, Theme.CardBgAlpha, Theme.BorderSubtle, 1f);
 
         int pad = S(16);
         string hitId = $"hk_set_{targetId}";
@@ -5255,10 +5520,46 @@ internal sealed unsafe class MainWindow : IDisposable
     private int DrawUpdateCheckRow(int x, int y, int w, int headerH)
     {
         int rowH = S(62);
-        _d2d.FillAndStrokeRoundedRect(x, y, w, rowH, SF(10), Theme.BgCard, 1f, Theme.BorderSubtle, 1f);
+        _d2d.FillAndStrokeRoundedRect(x, y, w, rowH, SF(10), Theme.BgCard, Theme.CardBgAlpha, Theme.BorderSubtle, 1f);
 
         var snap = _updateSnapshot;
         int pad = S(16);
+
+        if (DistributionInfo.IsRustyFiles)
+        {
+            int rfBtnH = S(32);
+            int rfBtnY = y + (rowH - rfBtnH) / 2;
+            int rfWhatsNewW = Math.Clamp(_d2d.MeasureTextWidth(Strings.BtnWhatsNew, 11, Win32.FW_SEMIBOLD, _dpi) + S(22), S(86), S(132));
+            int rfWhatsNewX = x + w - pad - rfWhatsNewW;
+            int rfBadgeW = _d2d.MeasureTextWidth(Strings.BadgeRustyFilesManaged, 10, Win32.FW_SEMIBOLD, _dpi) + S(20);
+            int rfBadgeX = rfWhatsNewX - S(8) - rfBadgeW;
+            int rfRightLimit = rfBadgeX - S(12);
+
+            string rfTitle = Strings.SetUpdateCheckTitle;
+            int rfTitleW = _d2d.MeasureTextWidth(rfTitle, 13, Win32.FW_SEMIBOLD, _dpi) + S(8);
+            int rfTitleRight = Math.Min(rfRightLimit, x + pad + rfTitleW);
+            _d2d.DrawText(rfTitle, x + pad, y + S(10), rfTitleRight, y + S(31), 13, Win32.FW_SEMIBOLD, Theme.TextPrimary, _dpi);
+
+            string rfVer = $"v{snap.CurrentVersion}";
+            int rfBx = rfTitleRight + S(6);
+            int rfVerW = _d2d.MeasureTextWidth(rfVer, 10, Win32.FW_SEMIBOLD, _dpi) + S(18);
+            if (rfBx + rfVerW <= rfRightLimit)
+                DrawPillBadge(rfBx, y + S(10), rfVer, Theme.Accent, Theme.AccentSoft);
+
+            _d2d.DrawText(Strings.SetUpdateSubRustyFilesManaged(snap.CurrentVersion), x + pad, y + S(32), rfRightLimit, y + S(52),
+                11, Win32.FW_NORMAL, Theme.TextSecondary, _dpi);
+
+            DrawPillBadge(rfBadgeX, y + (rowH - S(22)) / 2, Strings.BadgeRustyFilesManaged, Theme.TextSecondary, Theme.BgControl);
+
+            if (y + rowH > headerH)
+            {
+                DrawActionButton("set_upd_whatsnew", Strings.BtnWhatsNew, rfWhatsNewX, rfBtnY, rfWhatsNewW, rfBtnH,
+                    Theme.BgControl, Theme.BgControlHover, Theme.Accent, Theme.BorderStrong,
+                    OpenWhatsNew);
+            }
+
+            return y + rowH;
+        }
 
         string btnLabel;
         uint btnBg;
@@ -5370,7 +5671,7 @@ internal sealed unsafe class MainWindow : IDisposable
     private int DrawLanguageDropdownRow(int x, int y, int w, int headerH)
     {
         int rowH = S(62);
-        _d2d.FillAndStrokeRoundedRect(x, y, w, rowH, SF(10), Theme.BgCard, 1f, Theme.BorderSubtle, 1f);
+        _d2d.FillAndStrokeRoundedRect(x, y, w, rowH, SF(10), Theme.BgCard, Theme.CardBgAlpha, Theme.BorderSubtle, 1f);
 
         int pad = S(16);
         int comboW = S(210);
@@ -5697,6 +5998,8 @@ internal sealed unsafe class MainWindow : IDisposable
                     () =>
                     {
                         CloseOpenDropdown();
+                        if (DistributionInfo.IsRustyFiles)
+                            Strings.SetRuntimeLanguageOverride(null);
                         _stateStore.UpdateSettings(s => s.Language = code);
                     }));
             }
@@ -5773,7 +6076,7 @@ internal sealed unsafe class MainWindow : IDisposable
     private int DrawElevationTaskCard(int x, int y, int w, int headerH)
     {
         int rowH = S(74);
-        _d2d.FillAndStrokeRoundedRect(x, y, w, rowH, SF(10), Theme.BgCard, 1f, Theme.BorderSubtle, 1f);
+        _d2d.FillAndStrokeRoundedRect(x, y, w, rowH, SF(10), Theme.BgCard, Theme.CardBgAlpha, Theme.BorderSubtle, 1f);
 
         int pad = S(16);
         bool isElev = _startupService.IsElevated;
@@ -5887,7 +6190,7 @@ internal sealed unsafe class MainWindow : IDisposable
     private int DrawBrowserBridgeCard(int x, int y, int w, int headerH)
     {
         int rowH = S(104);
-        _d2d.FillAndStrokeRoundedRect(x, y, w, rowH, SF(10), Theme.BgCard, 1f, Theme.BorderSubtle, 1f);
+        _d2d.FillAndStrokeRoundedRect(x, y, w, rowH, SF(10), Theme.BgCard, Theme.CardBgAlpha, Theme.BorderSubtle, 1f);
 
         float bridgeGlow = GetBridgePulseIntensity(_highlightBridgeStartMs, NowMs());
         if (bridgeGlow > 0.01f)
@@ -5977,7 +6280,7 @@ internal sealed unsafe class MainWindow : IDisposable
     private int DrawUtilityActionsRow(int x, int y, int w, int headerH)
     {
         int rowH = S(56);
-        _d2d.FillAndStrokeRoundedRect(x, y, w, rowH, SF(10), Theme.BgCard, 1f, Theme.BorderSubtle, 1f);
+        _d2d.FillAndStrokeRoundedRect(x, y, w, rowH, SF(10), Theme.BgCard, Theme.CardBgAlpha, Theme.BorderSubtle, 1f);
 
         int pad = S(16);
         int gap = S(10);
@@ -6042,7 +6345,7 @@ internal sealed unsafe class MainWindow : IDisposable
         int rowH = S(62);
         if (y + rowH < _bodyClipTop || y > _bodyClipBottom)
             return y + rowH;
-        _d2d.FillAndStrokeRoundedRect(x, y, w, rowH, SF(10), Theme.BgCard, 1f, Theme.BorderSubtle, 1f);
+        _d2d.FillAndStrokeRoundedRect(x, y, w, rowH, SF(10), Theme.BgCard, Theme.CardBgAlpha, Theme.BorderSubtle, 1f);
 
         int pad = S(16);
         int swW = S(46);
@@ -6073,7 +6376,7 @@ internal sealed unsafe class MainWindow : IDisposable
         if (y + rowH < _bodyClipTop || y > _bodyClipBottom)
             return y + rowH;
         const string rowId = "set_site_vol_mem";
-        _d2d.FillAndStrokeRoundedRect(x, y, w, rowH, SF(10), Theme.BgCard, 1f, Theme.BorderSubtle, 1f);
+        _d2d.FillAndStrokeRoundedRect(x, y, w, rowH, SF(10), Theme.BgCard, Theme.CardBgAlpha, Theme.BorderSubtle, 1f);
 
         int pad = S(16);
         int swW = S(46);
@@ -6129,7 +6432,7 @@ internal sealed unsafe class MainWindow : IDisposable
         int rowH = S(62);
         if (y + rowH < _bodyClipTop || y > _bodyClipBottom)
             return y + rowH;
-        _d2d.FillAndStrokeRoundedRect(x, y, w, rowH, SF(10), Theme.BgCard, 1f, Theme.BorderSubtle, 1f);
+        _d2d.FillAndStrokeRoundedRect(x, y, w, rowH, SF(10), Theme.BgCard, Theme.CardBgAlpha, Theme.BorderSubtle, 1f);
 
         int pad = S(16);
         int btnSz = S(28);
@@ -6159,7 +6462,7 @@ internal sealed unsafe class MainWindow : IDisposable
     private int DrawEmptyCard(int x, int y, int w, string heading, string detail)
     {
         int h = S(76);
-        _d2d.FillAndStrokeRoundedRect(x, y, w, h, SF(10), Theme.BgCard, 1f, Theme.BorderSubtle, 1f);
+        _d2d.FillAndStrokeRoundedRect(x, y, w, h, SF(10), Theme.BgCard, Theme.CardBgAlpha, Theme.BorderSubtle, 1f);
         _d2d.DrawText(heading, x + S(16), y + S(14), x + w - S(16), y + S(36), 13, Win32.FW_SEMIBOLD, Theme.TextPrimary, _dpi);
         _d2d.DrawWrappedText(detail, x + S(16), y + S(38), x + w - S(16), y + S(66), 11, Win32.FW_NORMAL, Theme.TextSecondary, _dpi);
         return y + h;
@@ -6634,12 +6937,18 @@ internal sealed unsafe class MainWindow : IDisposable
         if (_hwnd != 0)
         {
             Win32.KillTimer(_hwnd, TIMER_CARD_DRAG_HOLD);
+            Win32.KillTimer(_hwnd, TIMER_GLASS_POLL);
             StopUiAnimTimer();
             StopEqAnimTimer();
             Win32.KillTimer(_hwnd, TIMER_IDLE_RELEASE);
+            _backdrop.Dispose();
             Win32.WTSUnRegisterSessionNotification(_hwnd);
             Win32.DestroyWindow(_hwnd);
             _hwnd = 0;
+        }
+        else
+        {
+            _backdrop.Dispose();
         }
         _d2d.Dispose();
         if (_windowBigIcon != 0)

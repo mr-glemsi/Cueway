@@ -1,0 +1,21 @@
+[package]
+name = "cueway-rf-glass"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Minimal C-ABI wrapper around rustyfiles' rf-glass crate for Cueway RustyFiles Add-on Edition"
+
+[lib]
+name = "cueway_rf_glass"
+crate-type = ["cdylib"]
+
+[dependencies]
+rf-glass = { git = "https://github.com/gelenmedya/rustyfiles", rev = "f64254b4266e63ea3f983492613996b239dc37a7" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

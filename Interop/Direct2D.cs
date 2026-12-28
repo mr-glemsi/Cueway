@@ -5,9 +5,29 @@ namespace Cueway.Interop;
 internal static unsafe partial class Direct2D
 {
     public static readonly Guid IID_ID2D1Factory = new("06152247-6f50-465a-9245-118bfd3b6007");
+    public static readonly Guid IID_ID2D1Factory1 = new("bb12d362-daee-4b9a-aa1d-14ba401cfa1f");
     public static readonly Guid IID_IDWriteFactory = new("b859ee5a-d838-4b5b-a2e8-1adc7d93db48");
+    public static readonly Guid IID_IDXGIDevice = new("54ec77fa-1377-44e6-8c32-88fd5f44c84c");
+    public static readonly Guid IID_IDXGIFactory2 = new("50c83a1c-e072-4c48-87b0-3630fa36a6d0");
+    public static readonly Guid IID_IDXGISurface = new("cafcb56c-6ac3-4889-bf47-9e23bbd260ec");
+    public static readonly Guid IID_IDCompositionDevice = new("c37ea93a-e7aa-450d-b16f-9746cb0407f3");
 
     public const int D2DERR_RECREATE_TARGET = unchecked((int)0x8899000C);
+    public const int DXGI_ERROR_DEVICE_REMOVED = unchecked((int)0x887A0005);
+    public const int DXGI_ERROR_DEVICE_RESET = unchecked((int)0x887A0007);
+
+    public const uint D3D_DRIVER_TYPE_HARDWARE = 1;
+    public const uint D3D_DRIVER_TYPE_WARP = 5;
+    public const uint D3D11_CREATE_DEVICE_BGRA_SUPPORT = 0x20;
+    public const uint D3D11_SDK_VERSION = 7;
+
+    public const uint DXGI_FORMAT_UNKNOWN = 0;
+    public const uint DXGI_USAGE_RENDER_TARGET_OUTPUT = 0x20;
+    public const uint DXGI_SCALING_STRETCH = 0;
+    public const uint DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL = 3;
+    public const uint DXGI_ALPHA_MODE_PREMULTIPLIED = 1;
+    public const uint D2D1_BITMAP_OPTIONS_TARGET = 0x00000001;
+    public const uint D2D1_BITMAP_OPTIONS_CANNOT_DRAW = 0x00000002;
 
     public const uint D2D1_FACTORY_TYPE_SINGLE_THREADED = 0;
     public const uint DWRITE_FACTORY_TYPE_SHARED = 0;
@@ -69,6 +89,58 @@ internal static unsafe partial class Direct2D
         uint factoryType,
         in Guid iid,
         out nint factory);
+
+    [LibraryImport("d3d11.dll")]
+    public static partial int D3D11CreateDevice(
+        nint pAdapter,
+        uint driverType,
+        nint software,
+        uint flags,
+        uint* pFeatureLevels,
+        uint featureLevels,
+        uint sdkVersion,
+        out nint ppDevice,
+        out uint pFeatureLevel,
+        out nint ppImmediateContext);
+
+    [LibraryImport("dxgi.dll")]
+    public static partial int CreateDXGIFactory1(in Guid riid, out nint ppFactory);
+
+    [LibraryImport("dcomp.dll")]
+    public static partial int DCompositionCreateDevice(nint dxgiDevice, in Guid iid, out nint dcompositionDevice);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct D2D1_BITMAP_PROPERTIES1
+    {
+        public D2D1_PIXEL_FORMAT pixelFormat;
+        public float dpiX;
+        public float dpiY;
+        public uint bitmapOptions;
+        public nint colorContext;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct DXGI_SAMPLE_DESC
+    {
+        public uint Count;
+        public uint Quality;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct DXGI_SWAP_CHAIN_DESC1
+    {
+        public uint Width;
+        public uint Height;
+        public uint Format;
+        public int Stereo;
+        public DXGI_SAMPLE_DESC SampleDesc;
+        public uint BufferUsage;
+        public uint BufferCount;
+        public uint Scaling;
+        public uint SwapEffect;
+        public uint AlphaMode;
+        public uint Flags;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     public struct D2D1_COLOR_F
@@ -286,6 +358,129 @@ internal static unsafe partial class Direct2D
         if (comPtr == 0) return;
         nint* vtbl = *(nint**)comPtr;
         ((delegate* unmanaged[Stdcall]<nint, uint>)vtbl[2])(comPtr);
+    }
+
+    public static int QueryInterface(nint comPtr, in Guid iid, out nint ppv)
+    {
+        ppv = 0;
+        if (comPtr == 0) return unchecked((int)0x80004003);
+        Guid g = iid;
+        nint* vtbl = *(nint**)comPtr;
+        fixed (nint* p = &ppv)
+            return ((delegate* unmanaged[Stdcall]<nint, Guid*, nint*, int>)vtbl[0])(comPtr, &g, p);
+    }
+
+    // ID2D1Factory1 ([17]): CreateDevice
+    public static int Factory1_CreateDevice(nint factory1, nint dxgiDevice, out nint d2dDevice)
+    {
+        d2dDevice = 0;
+        nint* vtbl = *(nint**)factory1;
+        fixed (nint* p = &d2dDevice)
+            return ((delegate* unmanaged[Stdcall]<nint, nint, nint*, int>)vtbl[17])(factory1, dxgiDevice, p);
+    }
+
+    // ID2D1Device (+0 [4]): CreateDeviceContext
+    public static int D2DDevice_CreateDeviceContext(nint d2dDevice, uint options, out nint deviceContext)
+    {
+        deviceContext = 0;
+        nint* vtbl = *(nint**)d2dDevice;
+        fixed (nint* p = &deviceContext)
+            return ((delegate* unmanaged[Stdcall]<nint, uint, nint*, int>)vtbl[4])(d2dDevice, options, p);
+    }
+
+    // ID2D1DeviceContext ([62]): CreateBitmapFromDxgiSurface
+    public static int DeviceContext_CreateBitmapFromDxgiSurface(
+        nint dc,
+        nint dxgiSurface,
+        in D2D1_BITMAP_PROPERTIES1 props,
+        out nint bitmap)
+    {
+        bitmap = 0;
+        D2D1_BITMAP_PROPERTIES1 pProps = props;
+        nint* vtbl = *(nint**)dc;
+        fixed (nint* p = &bitmap)
+            return ((delegate* unmanaged[Stdcall]<nint, nint, D2D1_BITMAP_PROPERTIES1*, nint*, int>)vtbl[62])(dc, dxgiSurface, &pProps, p);
+    }
+
+    // ID2D1DeviceContext ([74]): SetTarget
+    public static void DeviceContext_SetTarget(nint dc, nint targetImage)
+    {
+        nint* vtbl = *(nint**)dc;
+        ((delegate* unmanaged[Stdcall]<nint, nint, void>)vtbl[74])(dc, targetImage);
+    }
+
+    // IDXGIFactory2 ([24]): CreateSwapChainForComposition
+    public static int DxgiFactory2_CreateSwapChainForComposition(
+        nint factory2,
+        nint d3dDevice,
+        in DXGI_SWAP_CHAIN_DESC1 desc,
+        out nint swapChain)
+    {
+        swapChain = 0;
+        DXGI_SWAP_CHAIN_DESC1 d = desc;
+        nint* vtbl = *(nint**)factory2;
+        fixed (nint* p = &swapChain)
+            return ((delegate* unmanaged[Stdcall]<nint, nint, DXGI_SWAP_CHAIN_DESC1*, nint, nint*, int>)vtbl[24])(factory2, d3dDevice, &d, 0, p);
+    }
+
+    // IDXGISwapChain1 ([8] Present, [9] GetBuffer, [13] ResizeBuffers)
+    public static int SwapChain_Present(nint swapChain, uint syncInterval, uint flags)
+    {
+        nint* vtbl = *(nint**)swapChain;
+        return ((delegate* unmanaged[Stdcall]<nint, uint, uint, int>)vtbl[8])(swapChain, syncInterval, flags);
+    }
+
+    public static int SwapChain_GetBuffer(nint swapChain, uint bufferIndex, in Guid riid, out nint surface)
+    {
+        surface = 0;
+        Guid g = riid;
+        nint* vtbl = *(nint**)swapChain;
+        fixed (nint* p = &surface)
+            return ((delegate* unmanaged[Stdcall]<nint, uint, Guid*, nint*, int>)vtbl[9])(swapChain, bufferIndex, &g, p);
+    }
+
+    public static int SwapChain_ResizeBuffers(nint swapChain, uint bufferCount, uint width, uint height, uint newFormat, uint swapChainFlags)
+    {
+        nint* vtbl = *(nint**)swapChain;
+        return ((delegate* unmanaged[Stdcall]<nint, uint, uint, uint, uint, uint, int>)vtbl[13])(
+            swapChain, bufferCount, width, height, newFormat, swapChainFlags);
+    }
+
+    // IDCompositionDevice ([3] Commit, [6] CreateTargetForHwnd, [7] CreateVisual)
+    public static int DCompDevice_Commit(nint dcompDevice)
+    {
+        nint* vtbl = *(nint**)dcompDevice;
+        return ((delegate* unmanaged[Stdcall]<nint, int>)vtbl[3])(dcompDevice);
+    }
+
+    public static int DCompDevice_CreateTargetForHwnd(nint dcompDevice, nint hwnd, int topmost, out nint target)
+    {
+        target = 0;
+        nint* vtbl = *(nint**)dcompDevice;
+        fixed (nint* p = &target)
+            return ((delegate* unmanaged[Stdcall]<nint, nint, int, nint*, int>)vtbl[6])(dcompDevice, hwnd, topmost, p);
+    }
+
+    public static int DCompDevice_CreateVisual(nint dcompDevice, out nint visual)
+    {
+        visual = 0;
+        nint* vtbl = *(nint**)dcompDevice;
+        fixed (nint* p = &visual)
+            return ((delegate* unmanaged[Stdcall]<nint, nint*, int>)vtbl[7])(dcompDevice, p);
+    }
+
+    // IDCompositionTarget ([3] SetRoot)
+    public static int DCompTarget_SetRoot(nint target, nint visual)
+    {
+        nint* vtbl = *(nint**)target;
+        return ((delegate* unmanaged[Stdcall]<nint, nint, int>)vtbl[3])(target, visual);
+    }
+
+    // IDCompositionVisual ([15] SetContent)
+    public static int DCompVisual_SetContent(nint visual, nint content)
+    {
+        nint* vtbl = *(nint**)visual;
+        return ((delegate* unmanaged[Stdcall]<nint, nint, int>)vtbl[15])(visual, content);
     }
 
     // ID2D1Factory

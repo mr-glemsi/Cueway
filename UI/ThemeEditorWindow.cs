@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using Cueway.Config;
 using Cueway.Interop;
 using Cueway.Localization;
+using Cueway.RustyFiles;
 
 namespace Cueway.UI;
 
@@ -31,7 +32,7 @@ internal sealed unsafe class ThemeEditorWindow : IDisposable
     private readonly Action _onPreviewChanged;
     private readonly Action<string, bool>? _onStatusBanner;
     private readonly List<HitRegion> _hitRegions = [];
-    private readonly Dictionary<(int PtSize, int Weight, string Face, uint Dpi), nint> _fontCache = new();
+    private readonly Dictionary<(int PtSize, int ScalePct, int Weight, string Face, uint Dpi), nint> _fontCache = new();
 
     private nint _hwnd;
     private nint _editHwnd;
@@ -140,6 +141,8 @@ internal sealed unsafe class ThemeEditorWindow : IDisposable
             }
 
             ApplyDwmTheme();
+            if (DistributionInfo.IsRustyFiles)
+                HyperGlassBridge.ExcludeFromCapture(_hwnd, true);
         }
     }
 
@@ -167,8 +170,9 @@ internal sealed unsafe class ThemeEditorWindow : IDisposable
 
         nint oldFont = _editFont;
         var (editFace, editWeight) = Strings.ResolveFont(Win32.FW_SEMIBOLD);
+        int editPx = Math.Max(10, (int)MathF.Round(S(13) * Theme.TextScaleFactor));
         nint newFont = Win32.CreateFontW(
-            -S(13), 0, 0, 0, editWeight, 0, 0, 0,
+            -editPx, 0, 0, 0, editWeight, 0, 0, 0,
             1, 0, 0, Win32.CLEARTYPE_QUALITY, 0, editFace);
         if (newFont != 0)
         {
@@ -378,6 +382,8 @@ internal sealed unsafe class ThemeEditorWindow : IDisposable
         string name = ReadNameInput();
         _previewActive = false;
         Theme.SetPreviewPalette(null);
+        if (DistributionInfo.IsRustyFiles && _stateStore.GetSettingsSnapshot().FollowRustyFilesAppearance)
+            _stateStore.UpdateSettings(s => s.FollowRustyFilesAppearance = false);
         var saved = _stateStore.SaveCustomTheme(
             _editingThemeId,
             name,
@@ -1054,13 +1060,16 @@ internal sealed unsafe class ThemeEditorWindow : IDisposable
     private nint GetOrCreateFont(int ptSize, int weight)
     {
         var (face, actualWeight) = Strings.ResolveFont(weight);
-        var key = (ptSize, actualWeight, face, _dpi);
+        float textScale = Theme.TextScaleFactor;
+        int scalePct = (int)MathF.Round(textScale * 100f);
+        var key = (ptSize, scalePct, actualWeight, face, _dpi);
         if (_fontCache.TryGetValue(key, out nint cached) && cached != 0)
             return cached;
 
         if (_fontCache.Count >= 32) ClearFontCache();
+        int px = Math.Max(9, (int)MathF.Round(S(ptSize) * textScale));
         nint created = Win32.CreateFontW(
-            -S(ptSize), 0, 0, 0, actualWeight, 0, 0, 0,
+            -px, 0, 0, 0, actualWeight, 0, 0, 0,
             1, 0, 0, Win32.CLEARTYPE_QUALITY, 0, face);
         if (created != 0)
             _fontCache[key] = created;
@@ -1126,6 +1135,8 @@ internal sealed unsafe class ThemeEditorWindow : IDisposable
         if (_editBgBrush != 0) { Win32.DeleteObject(_editBgBrush); _editBgBrush = 0; }
         if (_hwnd != 0)
         {
+            if (DistributionInfo.IsRustyFiles)
+                HyperGlassBridge.ExcludeFromCapture(_hwnd, false);
             Win32.DestroyWindow(_hwnd);
             _hwnd = 0;
             _editHwnd = 0;
