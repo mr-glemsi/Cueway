@@ -152,7 +152,7 @@ internal static class Strings
             "de" or "de-de" => "de",
             "fr" or "fr-fr" => "fr",
             "ja" or "ja-jp" or "jp" => "ja",
-            "ko" or "ko-kr" or "kr" => "ko",
+            "ko" or "ko-kr" or "ko_kr" or "kr" => "ko",
             "pt" or "pt-br" or "pt_br" or "pt-pt" => "pt",
             "it" or "it-it" => "it",
             "pl" or "pl-pl" => "pl",
@@ -451,7 +451,7 @@ internal static class Strings
         {
             "dark" => T("Koyu", "Dark", "深色", "Oscuro", "Тёмная", "Dunkel", "Sombre", "ダーク", "다크", "Escuro", "Scuro", "Ciemny", "Tumma"),
             "light" => T("Açık", "Light", "浅色", "Claro", "Светлая", "Hell", "Clair", "ライト", "라이트", "Claro", "Chiaro", "Jasny", "Vaalea"),
-            "midnight" => "AMOLED Black",
+            "midnight" => T("Siyah AMOLED", "AMOLED Black", "AMOLED 黑色", "AMOLED Negro", "AMOLED Чёрный", "AMOLED Schwarz", "AMOLED Noir", "AMOLED ブラック", "AMOLED 검정", "AMOLED Preto", "AMOLED Nero", "AMOLED Czarny", "AMOLED Musta"),
             "amoled_crimson" => T("Kırmızı AMOLED", "AMOLED Crimson", "深红 AMOLED", "AMOLED Carmesí", "AMOLED Кармин", "AMOLED Karmin", "AMOLED Carmin", "AMOLED クリムゾン", "AMOLED 크림슨", "AMOLED Carmesim", "AMOLED Cremisi", "AMOLED Karmazyn", "AMOLED Karmiini"),
             "amoled_cyber" => T("Siber AMOLED", "AMOLED Cyber", "赛博 AMOLED", "AMOLED Cyber", "AMOLED Кибер", "AMOLED Cyber", "AMOLED Cyber", "AMOLED サイバー", "AMOLED 사이버", "AMOLED Cyber", "AMOLED Cyber", "AMOLED Cyber", "AMOLED Kyber"),
             "amoled_emerald" => T("Zümrüt AMOLED", "AMOLED Emerald", "翡翠 AMOLED", "AMOLED Esmeralda", "AMOLED Изумруд", "AMOLED Smaragd", "AMOLED Émeraude", "AMOLED エメラルド", "AMOLED 에메랄드", "AMOLED Esmeralda", "AMOLED Smeraldo", "AMOLED Szmaragd", "AMOLED Smaragdi"),
@@ -2357,6 +2357,16 @@ internal static class Strings
         "Otomatik", "Auto", "自动", "Automático", "Авто",
         "Automatisch", "Auto", "自動", "자동",
         "Automático", "Automatico", "Automatycznie", "Automaattinen");
+
+    public static string MaterialSolid => T(
+        "Düz", "Solid", "纯色", "Sólido", "Сплошной",
+        "Einfarbig", "Uni", "単色", "단색",
+        "Sólido", "Tinta unita", "Jednolity", "Tasainen");
+
+    public static string MaterialAcrylic => T(
+        "Akrilik", "Acrylic", "亚克力", "Acrílico", "Акрил",
+        "Acryl", "Acrylique", "アクリル", "아크릴",
+        "Acrílico", "Acrilico", "Akryl", "Akryyli");
 
     public static string SetUpdateSubRustyFilesManaged(string cur) => Current switch
     {

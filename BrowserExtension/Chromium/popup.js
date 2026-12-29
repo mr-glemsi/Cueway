@@ -1,4 +1,10 @@
 const api = globalThis.browser ?? globalThis.chrome;
+const message = (key, substitutions) => api.i18n.getMessage(key, substitutions);
+
+document.documentElement.lang = message("popupLanguage");
+document.getElementById("connText").textContent = message("offline");
+document.getElementById("browserMeta").textContent = message("browserUnknown");
+document.getElementById("btnReconnect").textContent = message("reconnect");
 
 const NAMES = {
   msedge: "Microsoft Edge",
@@ -18,20 +24,20 @@ function renderStatus(status) {
 
   if (status?.connected) {
     pill.classList.add("ok");
-    connText.textContent = "Connected";
+    connText.textContent = message("connected");
   } else {
     pill.classList.remove("ok");
-    connText.textContent = "Disconnected";
+    connText.textContent = message("disconnected");
   }
 
   const bName = NAMES[status?.browser] || status?.browser || "-";
   const tabs = Array.isArray(status?.tabs) ? status.tabs : [];
-  browserMeta.textContent = `${bName} • ${tabs.length} active media tab(s)`;
+  browserMeta.textContent = message("activeTabs", [bName, String(tabs.length)]);
 
   tabList.replaceChildren();
   if (tabs.length === 0) {
     tabList.className = "empty";
-    tabList.textContent = "No active video/audio tabs detected in this browser yet.";
+    tabList.textContent = message("emptyTabs");
     return;
   }
 
@@ -54,7 +60,7 @@ function renderStatus(status) {
 
     const titleEl = document.createElement("div");
     titleEl.className = "tab-title";
-    titleEl.textContent = String(t.title || host || "Media Tab");
+    titleEl.textContent = String(t.title || host || message("mediaTab"));
 
     const subEl = document.createElement("div");
     subEl.className = "tab-sub";
@@ -84,7 +90,7 @@ btnReconnect.addEventListener("click", async () => {
   const connText = document.getElementById("connText");
   btnReconnect.disabled = true;
   pill.classList.remove("ok");
-  connText.textContent = "Reconnecting...";
+  connText.textContent = message("reconnecting");
 
   try {
     const res = await api.runtime.sendMessage({ type: "popup_reconnect" });
