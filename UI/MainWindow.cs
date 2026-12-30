@@ -4766,9 +4766,9 @@ internal sealed unsafe class MainWindow : IDisposable
         {
             RustyFilesMaterial.Mica => "Mica",
             RustyFilesMaterial.MicaAlt => "Mica Alt",
-            RustyFilesMaterial.Acrylic => "Acrylic",
+            RustyFilesMaterial.Acrylic => Strings.MaterialAcrylic,
             RustyFilesMaterial.Glass => "HyperGlass",
-            _ => "Solid"
+            _ => Strings.MaterialSolid
         };
         string badgeText = curPref == "auto" && _settings.FollowRustyFilesAppearance
             ? $"RustyFiles • {effectiveName}"
@@ -4789,10 +4789,10 @@ internal sealed unsafe class MainWindow : IDisposable
         ReadOnlySpan<(string Key, string Label)> materials =
         [
             ("auto", Strings.MaterialAuto),
-            ("solid", "Solid"),
+            ("solid", Strings.MaterialSolid),
             ("mica", "Mica"),
             ("mica_alt", "Mica Alt"),
-            ("acrylic", "Acrylic"),
+            ("acrylic", Strings.MaterialAcrylic),
             ("glass", "HyperGlass")
         ];
 

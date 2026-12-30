@@ -1,0 +1,43 @@
+{
+  "extensionDescription": {
+    "message": "포커스를 빼앗지 않고 Cueway에서 개별 브라우저 미디어 탭을 직접 제어합니다."
+  },
+  "popupLanguage": {
+    "message": "ko"
+  },
+  "offline": {
+    "message": "오프라인"
+  },
+  "browserUnknown": {
+    "message": "브라우저: -"
+  },
+  "reconnect": {
+    "message": "다시 연결 및 탭 재검색"
+  },
+  "connected": {
+    "message": "연결됨"
+  },
+  "disconnected": {
+    "message": "연결 끊김"
+  },
+  "activeTabs": {
+    "message": "$BROWSER$ • 활성 미디어 탭 $COUNT$개",
+    "placeholders": {
+      "browser": {
+        "content": "$1"
+      },
+      "count": {
+        "content": "$2"
+      }
+    }
+  },
+  "emptyTabs": {
+    "message": "이 브라우저에서 활성 동영상/오디오 탭을 찾지 못했습니다."
+  },
+  "mediaTab": {
+    "message": "미디어 탭"
+  },
+  "reconnecting": {
+    "message": "다시 연결 중..."
+  }
+}

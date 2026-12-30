@@ -1,0 +1,43 @@
+{
+  "extensionDescription": {
+    "message": "Controls individual browser media tabs directly from Cueway without stealing focus."
+  },
+  "popupLanguage": {
+    "message": "en"
+  },
+  "offline": {
+    "message": "Offline"
+  },
+  "browserUnknown": {
+    "message": "Browser: -"
+  },
+  "reconnect": {
+    "message": "Reconnect & Rescan Tabs"
+  },
+  "connected": {
+    "message": "Connected"
+  },
+  "disconnected": {
+    "message": "Disconnected"
+  },
+  "activeTabs": {
+    "message": "$BROWSER$ • $COUNT$ active media tab(s)",
+    "placeholders": {
+      "browser": {
+        "content": "$1"
+      },
+      "count": {
+        "content": "$2"
+      }
+    }
+  },
+  "emptyTabs": {
+    "message": "No active video/audio tabs detected in this browser yet."
+  },
+  "mediaTab": {
+    "message": "Media Tab"
+  },
+  "reconnecting": {
+    "message": "Reconnecting..."
+  }
+}

@@ -108,7 +108,7 @@ internal static class WhatsNewCatalog
                         "In der RustyFiles-Edition wurden die Fenstermaterialien Mica, Mica Alt, Acrylic, Solid und HyperGlass sowie eine Materialauswahl hinzugefügt.",
                         "Ajout des matériaux de fenêtre Mica, Mica Alt, Acrylic, Solid et HyperGlass ainsi qu’un sélecteur de matériau dans l’édition RustyFiles.",
                         "RustyFiles 版に Mica、Mica Alt、Acrylic、Solid、HyperGlass のウィンドウ素材と素材セレクターを追加しました。",
-                        "RustyFiles 에디션에 Mica, Mica Alt, Acrylic, Solid, HyperGlass 창 재질과 창 재질 선택기를 추가했습니다.",
+                        "RustyFiles 에디션에 Mica, Mica Alt, 아크릴, 단색, HyperGlass 창 재질과 창 재질 선택기를 추가했습니다.",
                         "Adicionado suporte aos materiais de janela Mica, Mica Alt, Acrylic, Solid e HyperGlass e um seletor de material na edição RustyFiles.",
                         "Aggiunti i materiali finestra Mica, Mica Alt, Acrylic, Solid e HyperGlass con un selettore di materiale nell’edizione RustyFiles.",
                         "Dodano obsługę materiałów okien Mica, Mica Alt, Acrylic, Solid i HyperGlass oraz przełącznik materiału w edycji RustyFiles.",
