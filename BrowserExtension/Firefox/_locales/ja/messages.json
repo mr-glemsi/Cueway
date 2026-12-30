@@ -1,0 +1,43 @@
+{
+  "extensionDescription": {
+    "message": "フォーカスを奪わず、Cueway からブラウザの各メディアタブを直接制御します。"
+  },
+  "popupLanguage": {
+    "message": "ja"
+  },
+  "offline": {
+    "message": "オフライン"
+  },
+  "browserUnknown": {
+    "message": "ブラウザ: -"
+  },
+  "reconnect": {
+    "message": "再接続してタブを再スキャン"
+  },
+  "connected": {
+    "message": "接続済み"
+  },
+  "disconnected": {
+    "message": "未接続"
+  },
+  "activeTabs": {
+    "message": "$BROWSER$ • アクティブなメディアタブ $COUNT$ 件",
+    "placeholders": {
+      "browser": {
+        "content": "$1"
+      },
+      "count": {
+        "content": "$2"
+      }
+    }
+  },
+  "emptyTabs": {
+    "message": "このブラウザで再生中の動画・音声タブはまだ検出されていません。"
+  },
+  "mediaTab": {
+    "message": "メディアタブ"
+  },
+  "reconnecting": {
+    "message": "再接続中..."
+  }
+}

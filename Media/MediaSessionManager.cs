@@ -54,6 +54,7 @@ internal sealed class MediaSessionManager : IDisposable
     private List<MediaSessionInfo> _currentSessions = [];
     private long _postCommandRefreshSeq;
     private long _sessionsChangeVersion;
+    private int _lastSessionScanningEnabled;
     private bool _disposed;
 
     public long SessionsChangeVersion => Volatile.Read(ref _sessionsChangeVersion);
@@ -74,8 +75,46 @@ internal sealed class MediaSessionManager : IDisposable
         _stateStore = stateStore;
         _audioService = audioService;
         _bridgeServer = bridgeServer;
+        bool initialScanEnabled = _stateStore.GetSettingsSnapshot().EnableBrowserSessionScanning;
+        _lastSessionScanningEnabled = initialScanEnabled ? 1 : 0;
+        BrowserSiteScanner.SetSessionScanningEnabled(initialScanEnabled);
         _debounceTimer = new System.Threading.Timer(OnDebounceTimerElapsed, null, Timeout.Infinite, Timeout.Infinite);
         _bridgeServer.SessionsChanged += OnBridgeSessionsChanged;
+        _stateStore.StateChanged += OnStateStoreChanged;
+    }
+
+    private void OnStateStoreChanged()
+    {
+        if (_disposed) return;
+        int desired = _stateStore.GetSettingsSnapshot().EnableBrowserSessionScanning ? 1 : 0;
+        if (Interlocked.Exchange(ref _lastSessionScanningEnabled, desired) == desired)
+            return;
+
+        bool enabled = desired != 0;
+        BrowserSiteScanner.SetSessionScanningEnabled(enabled);
+
+        if (!enabled)
+        {
+            lock (_sessionsLock)
+            {
+                if (_recentSmtcBrowserTabs.Count > 0)
+                {
+                    List<string>? toRemove = null;
+                    foreach (var kv in _recentSmtcBrowserTabs)
+                    {
+                        if (kv.Value.Info.ResolvedViaSessionScan)
+                            (toRemove ??= []).Add(kv.Key);
+                    }
+                    if (toRemove != null)
+                    {
+                        foreach (string k in toRemove)
+                            _recentSmtcBrowserTabs.Remove(k);
+                    }
+                }
+            }
+        }
+
+        _ = RefreshAsync();
     }
 
     private void OnDebounceTimerElapsed(object? state)
@@ -362,6 +401,8 @@ internal sealed class MediaSessionManager : IDisposable
                 await TryEnsureSmtcManagerAsync().ConfigureAwait(false);
 
             var settings = _stateStore.GetSettingsSnapshot();
+            bool sessionScanEnabledAtStart = settings.EnableBrowserSessionScanning;
+            long sessionScanGenAtStart = BrowserSiteScanner.SessionScanGeneration;
             var audioByPid = _audioService.GetAudioStatesByPid();
             var bridgeTabs = _bridgeServer.GetAllTabsSnapshot();
 
@@ -694,6 +735,7 @@ internal sealed class MediaSessionManager : IDisposable
                         string appKey = resolved.AppKey;
                         string displayName = resolved.DisplayName;
                         string? siteKey = null;
+                        bool resolvedViaSessionScan = false;
 
                         if (resolved.IsBrowser)
                         {
@@ -721,9 +763,18 @@ internal sealed class MediaSessionManager : IDisposable
                                 resolved.AppKey, aumid, title, artist, album, isPlaying, browserProcs, GetVisibleWindows);
                             if (site.HasValue)
                             {
-                                siteKey = site.Value.SiteKey;
-                                appKey = $"{resolved.AppKey}:{siteKey}";
-                                displayName = site.Value.DisplayName;
+                                if (site.Value.FromSessionFile &&
+                                    (!BrowserSiteScanner.IsSessionScanningEnabled || BrowserSiteScanner.SessionScanGeneration != sessionScanGenAtStart))
+                                {
+                                    site = null;
+                                }
+                                else
+                                {
+                                    siteKey = site.Value.SiteKey;
+                                    appKey = $"{resolved.AppKey}:{siteKey}";
+                                    displayName = site.Value.DisplayName;
+                                    resolvedViaSessionScan = site.Value.FromSessionFile;
+                                }
                             }
 
                             // Suppress duplicate SMTC entry ONLY when the browser extension bridge already covers that same tab/site
@@ -786,7 +837,8 @@ internal sealed class MediaSessionManager : IDisposable
                             IsVideoLikely = isVideoLikely,
                             IsMuted = isMuted,
                             Volume = volume,
-                            Source = SessionSource.Smtc
+                            Source = SessionSource.Smtc,
+                            ResolvedViaSessionScan = resolvedViaSessionScan
                         };
 
                         collected.Add(info);
@@ -797,7 +849,8 @@ internal sealed class MediaSessionManager : IDisposable
                             _stateStore.RecordDiscoveredApp(info.AppKey, info.DisplayName, info.ExePath);
                         }
 
-                        if (resolved.IsBrowser && !string.IsNullOrEmpty(siteKey) && !string.IsNullOrWhiteSpace(title))
+                        if (resolved.IsBrowser && !string.IsNullOrEmpty(siteKey) && !string.IsNullOrWhiteSpace(title) &&
+                            (!resolvedViaSessionScan || (BrowserSiteScanner.IsSessionScanningEnabled && BrowserSiteScanner.SessionScanGeneration == sessionScanGenAtStart)))
                         {
                             lock (_sessionsLock)
                             {
@@ -813,7 +866,7 @@ internal sealed class MediaSessionManager : IDisposable
             }
 
             // Retain recently played multi-site browser tabs when Companion Extension isn't connected for that browser
-            AppendRetainedSmtcBrowserTabs(collected, bridgeByBrowser, connectedBridgeBrowsers, procsByName, GetVisibleWindows, audioByPid);
+            AppendRetainedSmtcBrowserTabs(collected, bridgeByBrowser, connectedBridgeBrowsers, procsByName, GetVisibleWindows, audioByPid, sessionScanEnabledAtStart && BrowserSiteScanner.IsSessionScanningEnabled);
 
             // Optional mpv Named Pipe IPC integration (only query pipe when an mpv/mpvnet process is running)
             if (!mpvSeenViaSmtc)
@@ -871,6 +924,13 @@ internal sealed class MediaSessionManager : IDisposable
             // 5. Filter out user-ignored apps/sites
             collected.RemoveAll(s => _stateStore.IsAppIgnored(s.AppKey));
 
+            // Guard against stale async session-scan results if user disabled scanning mid-refresh
+            if (!BrowserSiteScanner.IsSessionScanningEnabled && collected.Exists(s => s.ResolvedViaSessionScan))
+            {
+                Interlocked.Exchange(ref _refreshPending, 1);
+                return;
+            }
+
             lock (_sessionsLock)
             {
                 if (_recentSmtcBrowserTabs.Count > 0)
@@ -916,7 +976,8 @@ internal sealed class MediaSessionManager : IDisposable
         HashSet<string> connectedBridgeBrowsers,
         Dictionary<string, List<RunningProcessInfo>> procsByName,
         Func<IReadOnlyList<Win32.VisibleWindowInfo>> getVisibleWindows,
-        Dictionary<uint, AudioProcessState> audioByPid)
+        Dictionary<uint, AudioProcessState> audioByPid,
+        bool sessionScanAllowed)
     {
         long now = Environment.TickCount64;
         List<(string Key, MediaSessionInfo Info, long LastSeenTick)> candidates;
@@ -926,22 +987,27 @@ internal sealed class MediaSessionManager : IDisposable
             if (_recentSmtcBrowserTabs.Count == 0)
                 return;
 
-            // If BrowserBridge is connected or supplying tabs for a browser, prune passive SMTC tab cache for that browser
-            if (bridgeByBrowser.Count > 0 || connectedBridgeBrowsers.Count > 0)
+            // Prune passive tabs sourced from session scanning when disabled, or covered by BrowserBridge
+            List<string>? prunedKeys = null;
+            foreach (var kv in _recentSmtcBrowserTabs)
             {
-                List<string>? bridgedKeys = null;
-                foreach (string k in _recentSmtcBrowserTabs.Keys)
+                if (!sessionScanAllowed && kv.Value.Info.ResolvedViaSessionScan)
                 {
-                    string? bk = BrowserSiteScanner.ExtractBrowserKeyFromAppKey(k);
+                    (prunedKeys ??= []).Add(kv.Key);
+                    continue;
+                }
+                if (bridgeByBrowser.Count > 0 || connectedBridgeBrowsers.Count > 0)
+                {
+                    string? bk = BrowserSiteScanner.ExtractBrowserKeyFromAppKey(kv.Key);
                     if (!string.IsNullOrEmpty(bk) &&
                         (bridgeByBrowser.ContainsKey(bk) || connectedBridgeBrowsers.Contains(bk)))
-                        (bridgedKeys ??= []).Add(k);
+                        (prunedKeys ??= []).Add(kv.Key);
                 }
-                if (bridgedKeys != null)
-                {
-                    foreach (string k in bridgedKeys)
-                        _recentSmtcBrowserTabs.Remove(k);
-                }
+            }
+            if (prunedKeys != null)
+            {
+                foreach (string k in prunedKeys)
+                    _recentSmtcBrowserTabs.Remove(k);
             }
 
             candidates = new List<(string, MediaSessionInfo, long)>(_recentSmtcBrowserTabs.Count);
@@ -1007,7 +1073,8 @@ internal sealed class MediaSessionManager : IDisposable
                 IsMuted = isMuted,
                 Volume = volume,
                 Source = SessionSource.Smtc,
-                IsPassiveTab = true
+                IsPassiveTab = true,
+                ResolvedViaSessionScan = cached.ResolvedViaSessionScan
             });
             collectedKeys.Add(cached.AppKey);
         }
@@ -2415,6 +2482,7 @@ internal sealed class MediaSessionManager : IDisposable
             try { _debounceTimer.Dispose(); } catch { }
         }
         _bridgeServer.SessionsChanged -= OnBridgeSessionsChanged;
+        _stateStore.StateChanged -= OnStateStoreChanged;
         if (_smtcManager != null)
         {
             try

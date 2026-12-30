@@ -11,6 +11,8 @@
       margin: 0;
       padding: 14px;
       width: 310px;
+      box-sizing: border-box;
+      overflow-x: hidden;
       background: #101217;
       color: #EEF1F6;
       font-family: "Segoe UI", system-ui, sans-serif;
@@ -20,12 +22,14 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
+      gap: 8px;
       margin-bottom: 10px;
     }
     .brand {
       display: flex;
       align-items: center;
       gap: 8px;
+      flex-shrink: 0;
       font-weight: 700;
       font-size: 14px;
     }
@@ -38,6 +42,8 @@
       display: inline-flex;
       align-items: center;
       gap: 6px;
+      min-width: 0;
+      max-width: 185px;
       padding: 3px 9px;
       border-radius: 999px;
       font-size: 11px;
@@ -45,10 +51,16 @@
       background: #181C25;
       border: 1px solid #252B38;
     }
+    #connText {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
     .dot {
       width: 7px;
       height: 7px;
       border-radius: 50%;
+      flex-shrink: 0;
       background: #F2727D;
     }
     .pill.ok {
@@ -62,6 +74,8 @@
     .meta {
       color: #9AA3B5;
       font-size: 11px;
+      line-height: 1.35;
+      overflow-wrap: break-word;
       margin-bottom: 10px;
     }
     .list {
@@ -115,6 +129,8 @@
       padding: 12px;
       color: #9CA3AF;
       font-size: 12px;
+      line-height: 1.4;
+      overflow-wrap: break-word;
       text-align: center;
       margin-bottom: 12px;
     }
@@ -125,6 +141,9 @@
       color: #0B1018;
       font-weight: 600;
       font-size: 12px;
+      line-height: 1.3;
+      white-space: normal;
+      overflow-wrap: break-word;
       padding: 8px 12px;
       border-radius: 8px;
       cursor: pointer;
@@ -145,7 +164,7 @@
       <img src="icon48.png" alt="Cueway" />
       <span>Cueway</span>
     </div>
-    <span id="connPill" class="pill"><span class="dot"></span><span id="connText">Offline</span></span>
+    <span id="connPill" class="pill" role="status" aria-live="polite"><span class="dot" aria-hidden="true"></span><span id="connText">Offline</span></span>
   </div>
   <div class="meta" id="browserMeta">Browser: -</div>
   <div id="tabList" class="list"></div>

@@ -1,0 +1,43 @@
+{
+  "extensionDescription": {
+    "message": "Controla abas de mídia do navegador individualmente pelo Cueway sem roubar o foco."
+  },
+  "popupLanguage": {
+    "message": "pt-BR"
+  },
+  "offline": {
+    "message": "Offline"
+  },
+  "browserUnknown": {
+    "message": "Navegador: -"
+  },
+  "reconnect": {
+    "message": "Reconectar e reescanear abas"
+  },
+  "connected": {
+    "message": "Conectado"
+  },
+  "disconnected": {
+    "message": "Desconectado"
+  },
+  "activeTabs": {
+    "message": "$BROWSER$ • Abas de mídia ativas: $COUNT$",
+    "placeholders": {
+      "browser": {
+        "content": "$1"
+      },
+      "count": {
+        "content": "$2"
+      }
+    }
+  },
+  "emptyTabs": {
+    "message": "Nenhuma aba de vídeo ou áudio ativa foi detectada neste navegador ainda."
+  },
+  "mediaTab": {
+    "message": "Aba de mídia"
+  },
+  "reconnecting": {
+    "message": "Reconectando..."
+  }
+}

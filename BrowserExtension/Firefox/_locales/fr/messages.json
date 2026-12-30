@@ -1,0 +1,43 @@
+{
+  "extensionDescription": {
+    "message": "Contrôle individuellement les onglets multimédias du navigateur depuis Cueway sans voler le focus."
+  },
+  "popupLanguage": {
+    "message": "fr"
+  },
+  "offline": {
+    "message": "Hors ligne"
+  },
+  "browserUnknown": {
+    "message": "Navigateur : -"
+  },
+  "reconnect": {
+    "message": "Reconnecter et analyser les onglets"
+  },
+  "connected": {
+    "message": "Connecté"
+  },
+  "disconnected": {
+    "message": "Déconnecté"
+  },
+  "activeTabs": {
+    "message": "$BROWSER$ • Onglets multimédias actifs : $COUNT$",
+    "placeholders": {
+      "browser": {
+        "content": "$1"
+      },
+      "count": {
+        "content": "$2"
+      }
+    }
+  },
+  "emptyTabs": {
+    "message": "Aucun onglet vidéo ou audio actif n’a encore été détecté dans ce navigateur."
+  },
+  "mediaTab": {
+    "message": "Onglet multimédia"
+  },
+  "reconnecting": {
+    "message": "Reconnexion..."
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "extensionDescription": {
+    "message": "Controla pestañas multimedia del navegador de forma independiente desde Cueway sin robar el foco."
+  },
+  "popupLanguage": {
+    "message": "es"
+  },
+  "offline": {
+    "message": "Sin conexión"
+  },
+  "browserUnknown": {
+    "message": "Navegador: -"
+  },
+  "reconnect": {
+    "message": "Reconectar y volver a explorar pestañas"
+  },
+  "connected": {
+    "message": "Conectado"
+  },
+  "disconnected": {
+    "message": "Desconectado"
+  },
+  "activeTabs": {
+    "message": "$BROWSER$ • Pestañas multimedia activas: $COUNT$",
+    "placeholders": {
+      "browser": {
+        "content": "$1"
+      },
+      "count": {
+        "content": "$2"
+      }
+    }
+  },
+  "emptyTabs": {
+    "message": "Aún no se han detectado pestañas con vídeo o audio activos en este navegador."
+  },
+  "mediaTab": {
+    "message": "Pestaña multimedia"
+  },
+  "reconnecting": {
+    "message": "Reconectando..."
+  }
+}

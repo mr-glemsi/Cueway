@@ -1,0 +1,43 @@
+{
+  "extensionDescription": {
+    "message": "Controlla le singole schede multimediali del browser direttamente da Cueway senza rubare il focus."
+  },
+  "popupLanguage": {
+    "message": "it"
+  },
+  "offline": {
+    "message": "Offline"
+  },
+  "browserUnknown": {
+    "message": "Browser: -"
+  },
+  "reconnect": {
+    "message": "Riconnetti e riscansiona schede"
+  },
+  "connected": {
+    "message": "Connesso"
+  },
+  "disconnected": {
+    "message": "Disconnesso"
+  },
+  "activeTabs": {
+    "message": "$BROWSER$ • Schede multimediali attive: $COUNT$",
+    "placeholders": {
+      "browser": {
+        "content": "$1"
+      },
+      "count": {
+        "content": "$2"
+      }
+    }
+  },
+  "emptyTabs": {
+    "message": "Nessuna scheda video o audio attiva rilevata in questo browser."
+  },
+  "mediaTab": {
+    "message": "Scheda multimediale"
+  },
+  "reconnecting": {
+    "message": "Riconnessione..."
+  }
+}

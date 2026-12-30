@@ -1,0 +1,43 @@
+{
+  "extensionDescription": {
+    "message": "Hallitsee selaimen yksittäisiä mediavälilehtiä suoraan Cuewaysta viemättä ikkunan kohdistusta."
+  },
+  "popupLanguage": {
+    "message": "fi"
+  },
+  "offline": {
+    "message": "Offline"
+  },
+  "browserUnknown": {
+    "message": "Selain: -"
+  },
+  "reconnect": {
+    "message": "Yhdistä uudelleen ja etsi välilehdet"
+  },
+  "connected": {
+    "message": "Yhdistetty"
+  },
+  "disconnected": {
+    "message": "Ei yhteyttä"
+  },
+  "activeTabs": {
+    "message": "$BROWSER$ • Aktiiviset mediavälilehdet: $COUNT$",
+    "placeholders": {
+      "browser": {
+        "content": "$1"
+      },
+      "count": {
+        "content": "$2"
+      }
+    }
+  },
+  "emptyTabs": {
+    "message": "Tässä selaimessa ei ole vielä havaittu aktiivisia video- tai äänivälilehtiä."
+  },
+  "mediaTab": {
+    "message": "Mediavälilehti"
+  },
+  "reconnecting": {
+    "message": "Yhdistetään..."
+  }
+}

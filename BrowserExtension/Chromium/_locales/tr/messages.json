@@ -1,0 +1,43 @@
+{
+  "extensionDescription": {
+    "message": "Odak çalmadan Cueway üzerinden tekil tarayıcı medya sekmelerini doğrudan kontrol eder."
+  },
+  "popupLanguage": {
+    "message": "tr"
+  },
+  "offline": {
+    "message": "Çevrimdışı"
+  },
+  "browserUnknown": {
+    "message": "Tarayıcı: -"
+  },
+  "reconnect": {
+    "message": "Yeniden Bağlan ve Sekmeleri Tara"
+  },
+  "connected": {
+    "message": "Bağlı"
+  },
+  "disconnected": {
+    "message": "Bağlı Değil"
+  },
+  "activeTabs": {
+    "message": "$BROWSER$ • $COUNT$ aktif medya sekmesi",
+    "placeholders": {
+      "browser": {
+        "content": "$1"
+      },
+      "count": {
+        "content": "$2"
+      }
+    }
+  },
+  "emptyTabs": {
+    "message": "Bu tarayıcıda henüz aktif video/ses sekmesi algılanmadı."
+  },
+  "mediaTab": {
+    "message": "Medya Sekmesi"
+  },
+  "reconnecting": {
+    "message": "Yeniden bağlanıyor..."
+  }
+}

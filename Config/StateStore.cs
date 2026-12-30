@@ -69,10 +69,13 @@ internal sealed class StateStore : IDisposable
         }
 
         _state = LoadInternal();
+        bool sessionScanEnabled;
         lock (_lock)
         {
             RebuildCachesLocked();
+            sessionScanEnabled = _state.Settings.EnableBrowserSessionScanning;
         }
+        Media.BrowserSiteScanner.SetSessionScanningEnabled(sessionScanEnabled);
         Strings.SetLanguage(_state.Settings.Language);
         UI.Theme.SetCustomThemes(_state.Settings.CustomThemes);
         UI.Theme.SetTheme(_state.Settings.Theme);
@@ -313,6 +316,7 @@ internal sealed class StateStore : IDisposable
             MicDuckingEnabled = s.MicDuckingEnabled,
             DuckVolumePercent = s.DuckVolumePercent,
             RememberSiteVolumeEnabled = s.RememberSiteVolumeEnabled,
+            EnableBrowserSessionScanning = s.EnableBrowserSessionScanning,
             SuppressBrowserOutputNotice = s.SuppressBrowserOutputNotice,
             ReducedAnimations = s.ReducedAnimations,
             HeadphoneGuardEnabled = s.HeadphoneGuardEnabled,
@@ -411,6 +415,7 @@ internal sealed class StateStore : IDisposable
 
     public void UpdateSettings(Action<AppSettings> mutator)
     {
+        bool sessionScanEnabled;
         lock (_lock)
         {
             mutator(_state.Settings);
@@ -419,13 +424,16 @@ internal sealed class StateStore : IDisposable
             UI.Theme.SetCustomThemes(_state.Settings.CustomThemes);
             UI.Theme.SetTheme(_state.Settings.Theme);
             RebuildCachesLocked();
+            sessionScanEnabled = _state.Settings.EnableBrowserSessionScanning;
             ScheduleDeferredSaveLocked();
         }
+        Media.BrowserSiteScanner.SetSessionScanningEnabled(sessionScanEnabled);
         StateChanged?.Invoke();
     }
 
     public void ResetSettingsToDefaults()
     {
+        bool sessionScanEnabled;
         lock (_lock)
         {
             string currentLang = _state.Settings.Language;
@@ -452,8 +460,10 @@ internal sealed class StateStore : IDisposable
             UI.Theme.SetCustomThemes(_state.Settings.CustomThemes);
             UI.Theme.SetTheme(_state.Settings.Theme);
             RebuildCachesLocked();
+            sessionScanEnabled = _state.Settings.EnableBrowserSessionScanning;
             ScheduleDeferredSaveLocked();
         }
+        Media.BrowserSiteScanner.SetSessionScanningEnabled(sessionScanEnabled);
         StateChanged?.Invoke();
     }
 

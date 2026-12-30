@@ -25,6 +25,7 @@ public sealed class AppSettings
     public bool MicDuckingEnabled { get; set; } = false;
     public int DuckVolumePercent { get; set; } = 25;
     public bool RememberSiteVolumeEnabled { get; set; } = true;
+    public bool EnableBrowserSessionScanning { get; set; } = true;
     public bool SuppressBrowserOutputNotice { get; set; } = false;
     public bool ReducedAnimations { get; set; } = false;
     public bool HeadphoneGuardEnabled { get; set; } = false;

@@ -1,0 +1,43 @@
+{
+  "extensionDescription": {
+    "message": "Steuert einzelne Medien-Tabs im Browser direkt über Cueway ohne Fokusverlust."
+  },
+  "popupLanguage": {
+    "message": "de"
+  },
+  "offline": {
+    "message": "Offline"
+  },
+  "browserUnknown": {
+    "message": "Browser: -"
+  },
+  "reconnect": {
+    "message": "Neu verbinden & Tabs erneut scannen"
+  },
+  "connected": {
+    "message": "Verbunden"
+  },
+  "disconnected": {
+    "message": "Getrennt"
+  },
+  "activeTabs": {
+    "message": "$BROWSER$ • Aktive Medien-Tabs: $COUNT$",
+    "placeholders": {
+      "browser": {
+        "content": "$1"
+      },
+      "count": {
+        "content": "$2"
+      }
+    }
+  },
+  "emptyTabs": {
+    "message": "In diesem Browser wurden noch keine aktiven Video- oder Audio-Tabs erkannt."
+  },
+  "mediaTab": {
+    "message": "Medien-Tab"
+  },
+  "reconnecting": {
+    "message": "Verbinde neu..."
+  }
+}

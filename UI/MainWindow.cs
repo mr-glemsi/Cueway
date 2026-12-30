@@ -5043,6 +5043,8 @@ internal sealed unsafe class MainWindow : IDisposable
         y += S(24);
 
         y = DrawBrowserBridgeCard(x, y, w, headerH);
+        y += S(8);
+        y = DrawBrowserSessionScanRow(x, y, w, headerH);
 
         // 2. SYSTEM & STARTUP
         y += S(22);
@@ -6365,6 +6367,56 @@ internal sealed unsafe class MainWindow : IDisposable
                 new Win32.RECT { Left = swX - S(10), Top = y + S(8), Right = x + w - S(6), Bottom = y + rowH - S(8) },
                 id,
                 onToggle);
+        }
+
+        return y + rowH;
+    }
+
+    private int DrawBrowserSessionScanRow(int x, int y, int w, int headerH)
+    {
+        const string id = "set_browser_session_scan";
+        int pad = S(16);
+        int swW = S(46);
+        int swH = S(24);
+        int swX = x + w - pad - swW;
+        int textLeft = x + pad;
+        int textRight = swX - S(16);
+        float textW = MathF.Max(S(140), textRight - textLeft);
+
+        bool enabled = _settings.EnableBrowserSessionScanning;
+        string title = Strings.SetBrowserSessionScanTitle;
+        string subtitle = Strings.SetBrowserSessionScanSub;
+        string offNote = Strings.SetBrowserSessionScanOffNote;
+
+        int titleTop = y + S(12);
+        int titleH = S(21);
+        int subTop = titleTop + titleH + S(3);
+        int subH = _d2d.MeasureWrappedTextHeight(subtitle, textW, 11, Win32.FW_NORMAL, _dpi);
+        int noteTop = subTop + subH + S(6);
+        int noteH = enabled ? 0 : _d2d.MeasureWrappedTextHeight(offNote, textW, 11, Win32.FW_SEMIBOLD, _dpi);
+        int rowH = Math.Max(S(74), (enabled ? (subTop + subH) : (noteTop + noteH)) - y + S(12));
+
+        if (y + rowH < _bodyClipTop || y > _bodyClipBottom)
+            return y + rowH;
+
+        _d2d.FillAndStrokeRoundedRect(x, y, w, rowH, SF(10), Theme.BgCard, Theme.CardBgAlpha, Theme.BorderSubtle, 1f);
+
+        _d2d.DrawText(title, textLeft, titleTop, textRight, titleTop + titleH, 13, Win32.FW_SEMIBOLD, Theme.TextPrimary, _dpi);
+        _d2d.DrawWrappedText(subtitle, textLeft, subTop, textRight, subTop + subH + S(2), 11, Win32.FW_NORMAL, Theme.TextSecondary, _dpi, ellipsis: false);
+        if (!enabled)
+        {
+            _d2d.DrawWrappedText(offNote, textLeft, noteTop, textRight, noteTop + noteH + S(2), 11, Win32.FW_SEMIBOLD, Theme.Green, _dpi, ellipsis: false);
+        }
+
+        int swY = y + (rowH - swH) / 2;
+        DrawToggleSwitch(swX, swY, swW, swH, id, enabled);
+
+        if (y + rowH > headerH)
+        {
+            RegisterScrollableHit(
+                new Win32.RECT { Left = swX - S(10), Top = y + S(8), Right = x + w - S(6), Bottom = y + rowH - S(8) },
+                id,
+                () => _stateStore.UpdateSettings(s => s.EnableBrowserSessionScanning = !s.EnableBrowserSessionScanning));
         }
 
         return y + rowH;

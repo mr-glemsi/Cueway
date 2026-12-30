@@ -1,0 +1,43 @@
+{
+  "extensionDescription": {
+    "message": "Управляет отдельными медиавкладками браузера напрямую из Cueway без перехвата фокуса."
+  },
+  "popupLanguage": {
+    "message": "ru"
+  },
+  "offline": {
+    "message": "Не в сети"
+  },
+  "browserUnknown": {
+    "message": "Браузер: -"
+  },
+  "reconnect": {
+    "message": "Переподключиться и обновить вкладки"
+  },
+  "connected": {
+    "message": "Подключено"
+  },
+  "disconnected": {
+    "message": "Отключено"
+  },
+  "activeTabs": {
+    "message": "$BROWSER$ • Активные медиавкладки: $COUNT$",
+    "placeholders": {
+      "browser": {
+        "content": "$1"
+      },
+      "count": {
+        "content": "$2"
+      }
+    }
+  },
+  "emptyTabs": {
+    "message": "В этом браузере пока не обнаружено активных вкладок с видео или аудио."
+  },
+  "mediaTab": {
+    "message": "Медиавкладка"
+  },
+  "reconnecting": {
+    "message": "Переподключение..."
+  }
+}

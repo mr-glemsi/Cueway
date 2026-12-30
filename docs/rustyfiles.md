@@ -152,12 +152,13 @@ In the **Themes** tab, the first card in the theme gallery is a live **RustyFile
 
 ---
 
-## 7. Network Behavior (RustyFiles Edition)
+## 7. Network & Privacy Behavior (RustyFiles Edition)
 
 - **Zero** self-update requests (GitHub API / Releases / Microsoft Store).
 - **Zero** telemetry, analytics, or crash uploads.
 - **Zero** automatic video tutorial downloads (`Guide\CuewayGuide.exe` is excluded).
 - **Localhost-only WebSocket**: binds `127.0.0.1:47621` strictly for local browser extensions (`chrome-extension://`, `moz-extension://`, `extension://` origin validation).
+- **Optional local browser session scanning**: to detect supported open media tabs when Cueway Companion is not installed, Cueway can read local Chromium (`Sessions`) and Firefox/Gecko (`recovery.jsonlz4`) session files strictly in memory (nothing is logged or transmitted). This option (`EnableBrowserSessionScanning`) is enabled by default across all editions and can be disabled anytime in **Settings → Browser Extension Bridge → Scan browser sessions**. Turning it off immediately stops profile directory/session file reads and clears in-memory session-scan caches while Cueway Companion (`127.0.0.1:47621`), Windows media sessions, and desktop audio controls continue working normally.
 - **User-initiated links only**: clicking Chrome Web Store / Edge Add-ons / Firefox Add-ons buttons in Settings opens the respective store page in the user's browser.
 
 ---

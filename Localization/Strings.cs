@@ -2409,4 +2409,49 @@ internal static class Strings
         "Un'altra edizione di Cueway è già in esecuzione. Chiudi prima l'edizione attiva per evitare conflitti di tasti multimediali e bridge del browser.",
         "Inna edycja Cueway jest już uruchomiona. Najpierw zamknij działającą wersję, aby uniknąć konfliktów klawiszy multimedialnych i mostka przeglądarki.",
         "Toinen Cueway-versio on jo käynnissä. Sulje käynnissä oleva versio ensin, jotta medianäppäimet ja selainyhteys eivät mene ristiin.");
+
+    public static string SetBrowserSessionScanTitle => T(
+        "Tarayıcı oturumlarını tara",
+        "Scan browser sessions",
+        "扫描浏览器会话",
+        "Escanear sesiones del navegador",
+        "Сканировать сессии браузера",
+        "Browsersitzungen scannen",
+        "Analyser les sessions du navigateur",
+        "ブラウザセッションをスキャン",
+        "브라우저 세션 스캔",
+        "Verificar sessões do navegador",
+        "Scansiona sessioni del browser",
+        "Skanuj sesje przeglądarki",
+        "Skannaa selainistunnot");
+
+    public static string SetBrowserSessionScanSub => T(
+        "Companion eklentisi olmadan desteklenen açık sekmeleri algılamak için tarayıcının yerel oturum dosyalarını okur. Bu dosyalar açık sekmelerin adreslerini ve başlıklarını içerir. Veriler cihazınızdan dışarı gönderilmez.",
+        "Reads local browser session files to detect supported open tabs without the Companion extension. These files contain the addresses and titles of open tabs. No browsing data leaves your device.",
+        "在未安装 Companion 扩展时读取浏览器本地会话文件，以检测受支持的已打开标签页。这些文件包含已打开标签页的地址和标题。任何浏览数据都不会离开您的设备。",
+        "Lee los archivos de sesión locales del navegador para detectar pestañas abiertas compatibles sin la extensión Companion. Estos archivos contienen las direcciones y títulos de las pestañas abiertas. Ningún dato de navegación sale de tu dispositivo.",
+        "Читает локальные файлы сессий браузера для определения поддерживаемых открытых вкладок без расширения Companion. Эти файлы содержат адреса и заголовки открытых вкладок. Данные просмотра не покидают ваше устройство.",
+        "Liest lokale Browsersitzungsdateien, um unterstützte offene Tabs ohne die Companion-Erweiterung zu erkennen. Diese Dateien enthalten Adressen und Titel offener Tabs. Keine Browserdaten verlassen Ihr Gerät.",
+        "Lit les fichiers de session locaux du navigateur pour détecter les onglets ouverts pris en charge sans l’extension Companion. Ces fichiers contiennent les adresses et titres des onglets ouverts. Aucune donnée de navigation ne quitte votre appareil.",
+        "Companion 拡張機能なしで対応する開いているタブを検出するため、ブラウザのローカルセッションファイルを読み取ります。これらのファイルには開いているタブのアドレスとタイトルが含まれます。閲覧データがデバイス外に送信されることはありません。",
+        "Companion 확장 프로그램 없이 지원되는 열린 탭을 감지하기 위해 브라우저의 로컬 세션 파일을 읽습니다. 이 파일에는 열린 탭의 주소와 제목이 포함됩니다. 탐색 데이터는 기기 외부로 전송되지 않습니다.",
+        "Lê arquivos locais de sessão do navegador para detectar abas abertas compatíveis sem a extensão Companion. Esses arquivos contêm os endereços e títulos das abas abertas. Nenhum dado de navegação sai do seu dispositivo.",
+        "Legge i file di sessione locali del browser per rilevare le schede aperte supportate senza l’estensione Companion. Questi file contengono gli indirizzi e i titoli delle schede aperte. Nessun dato di navigazione lascia il tuo dispositivo.",
+        "Odczytuje lokalne pliki sesji przeglądarki, aby wykrywać obsługiwane otwarte karty bez rozszerzenia Companion. Pliki te zawierają adresy i tytuły otwartych kart. Żadne dane przeglądania nie opuszczają Twojego urządzenia.",
+        "Lukee selaimen paikallisia istuntotiedostoja tunnistaakseen tuetut avoimet välilehdet ilman Companion-laajennusta. Nämä tiedostot sisältävät avointen välilehtien osoitteet ja otsikot. Mitään selaustietoja ei lähetetä laitteeltasi.");
+
+    public static string SetBrowserSessionScanOffNote => T(
+        "Companion eklentisi çalışmaya devam eder.",
+        "The Companion extension continues to work.",
+        "Companion 扩展仍可正常工作。",
+        "La extensión Companion sigue funcionando.",
+        "Расширение Companion продолжает работать.",
+        "Die Companion-Erweiterung funktioniert weiterhin.",
+        "L’extension Companion continue de fonctionner.",
+        "Companion 拡張機能は引き続き動作します。",
+        "Companion 확장 프로그램은 계속 작동합니다.",
+        "A extensão Companion continua funcionando.",
+        "L’estensione Companion continua a funzionare.",
+        "Rozszerzenie Companion nadal działa.",
+        "Companion-laajennus toimii edelleen.");
 }

@@ -29,6 +29,7 @@ internal sealed class MediaSessionInfo
     public required SessionSource Source { get; init; }
     public bool IsPassiveTab { get; init; }
     public bool IsActiveTab { get; init; }
+    public bool ResolvedViaSessionScan { get; init; }
 
     private string? _cachedFormattedTitle;
 

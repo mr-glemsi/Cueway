@@ -1,0 +1,43 @@
+{
+  "extensionDescription": {
+    "message": "无需抢占焦点，直接通过 Cueway 独立控制各个浏览器媒体标签页。"
+  },
+  "popupLanguage": {
+    "message": "zh-CN"
+  },
+  "offline": {
+    "message": "离线"
+  },
+  "browserUnknown": {
+    "message": "浏览器：-"
+  },
+  "reconnect": {
+    "message": "重新连接并重新扫描标签页"
+  },
+  "connected": {
+    "message": "已连接"
+  },
+  "disconnected": {
+    "message": "未连接"
+  },
+  "activeTabs": {
+    "message": "$BROWSER$ • $COUNT$ 个活跃媒体标签页",
+    "placeholders": {
+      "browser": {
+        "content": "$1"
+      },
+      "count": {
+        "content": "$2"
+      }
+    }
+  },
+  "emptyTabs": {
+    "message": "尚未在此浏览器中检测到活跃的视频或音频标签页。"
+  },
+  "mediaTab": {
+    "message": "媒体标签页"
+  },
+  "reconnecting": {
+    "message": "正在重新连接..."
+  }
+}

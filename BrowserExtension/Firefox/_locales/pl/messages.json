@@ -1,0 +1,43 @@
+{
+  "extensionDescription": {
+    "message": "Steruje poszczególnymi kartami multimedialnymi w przeglądarce bezpośrednio z Cueway bez odbierania fokusu."
+  },
+  "popupLanguage": {
+    "message": "pl"
+  },
+  "offline": {
+    "message": "Offline"
+  },
+  "browserUnknown": {
+    "message": "Przeglądarka: -"
+  },
+  "reconnect": {
+    "message": "Połącz ponownie i przeskanuj karty"
+  },
+  "connected": {
+    "message": "Połączono"
+  },
+  "disconnected": {
+    "message": "Rozłączono"
+  },
+  "activeTabs": {
+    "message": "$BROWSER$ • Aktywne karty multimedialne: $COUNT$",
+    "placeholders": {
+      "browser": {
+        "content": "$1"
+      },
+      "count": {
+        "content": "$2"
+      }
+    }
+  },
+  "emptyTabs": {
+    "message": "Nie wykryto jeszcze aktywnych kart z wideo lub dźwiękiem w tej przeglądarce."
+  },
+  "mediaTab": {
+    "message": "Karta multimedialna"
+  },
+  "reconnecting": {
+    "message": "Ponowne łączenie..."
+  }
+}

@@ -10,14 +10,118 @@ namespace Cueway.Media;
 
 internal static unsafe partial class BrowserSiteScanner
 {
-    public readonly record struct OpenTabInfo(string SiteKey, string DisplayName, string Title, string Url, bool SoundPlaying);
-    public readonly record struct ResolvedSiteInfo(string SiteKey, string DisplayName);
+    public readonly record struct OpenTabInfo(string SiteKey, string DisplayName, string Title, string Url, bool SoundPlaying, bool FromSessionFile = false);
+    public readonly record struct ResolvedSiteInfo(string SiteKey, string DisplayName, bool FromSessionFile = false);
     private readonly record struct BrowserWindowInfo(nint Hwnd, string Title);
 
-    private static readonly Dictionary<string, (long Tick, List<OpenTabInfo> Tabs)> Cache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly object ScanLifecycleLock = new();
+    private static int _sessionScanningEnabled; // Disabled until StateStore loads persisted user preference
+    private static long _sessionScanGeneration;
+    private static CancellationTokenSource? _sessionScanCts;
+
+    internal static string? ChromiumUserDataRootOverride { get; set; }
+    internal static string? GeckoProfilesRootOverride { get; set; }
+    internal static Action<string>? SessionFileAccessHook { get; set; }
+
+    private static readonly Dictionary<string, (long Tick, List<OpenTabInfo> Tabs, bool FromSessionFile)> Cache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<string, (string Path, long LastWriteTicks, long Length, List<OpenTabInfo> Tabs)> GeckoFileCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<string, (string Signature, List<OpenTabInfo> Tabs)> ChromiumFileCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly object CacheLock = new();
+
+    public static bool IsSessionScanningEnabled => Volatile.Read(ref _sessionScanningEnabled) != 0;
+    public static long SessionScanGeneration => Volatile.Read(ref _sessionScanGeneration);
+
+    public static long SetSessionScanningEnabled(bool enabled)
+    {
+        CancellationTokenSource? toDispose = null;
+        long gen;
+        bool clearAll;
+        bool clearForEnable;
+
+        lock (ScanLifecycleLock)
+        {
+            int desired = enabled ? 1 : 0;
+            int prev = Volatile.Read(ref _sessionScanningEnabled);
+            if (prev == desired && (enabled || _sessionScanCts == null))
+            {
+                return Volatile.Read(ref _sessionScanGeneration);
+            }
+
+            Volatile.Write(ref _sessionScanningEnabled, desired);
+            gen = Interlocked.Increment(ref _sessionScanGeneration);
+
+            toDispose = _sessionScanCts;
+            _sessionScanCts = enabled ? new CancellationTokenSource() : null;
+            clearAll = !enabled;
+            clearForEnable = enabled;
+        }
+
+        if (toDispose != null)
+        {
+            try { toDispose.Cancel(); } catch { }
+            try { toDispose.Dispose(); } catch { }
+        }
+
+        if (clearAll)
+        {
+            ClearSessionScanCaches();
+        }
+        else if (clearForEnable)
+        {
+            lock (CacheLock)
+            {
+                Cache.Clear();
+            }
+            lock (StickyLock)
+            {
+                NegativeStickySiteCache.Clear();
+            }
+        }
+
+        return gen;
+    }
+
+    public static void ClearSessionScanCaches()
+    {
+        lock (CacheLock)
+        {
+            Cache.Clear();
+            GeckoFileCache.Clear();
+            ChromiumFileCache.Clear();
+        }
+        lock (StickyLock)
+        {
+            StickySiteCache.Clear();
+            NegativeStickySiteCache.Clear();
+        }
+        lock (PwaCacheLock)
+        {
+            PwaAumidCache.Clear();
+        }
+    }
+
+    private static bool TryBeginSessionFileScan(out long generation, out CancellationToken ct)
+    {
+        lock (ScanLifecycleLock)
+        {
+            if (Volatile.Read(ref _sessionScanningEnabled) == 0)
+            {
+                generation = 0;
+                ct = default;
+                return false;
+            }
+
+            generation = Volatile.Read(ref _sessionScanGeneration);
+            _sessionScanCts ??= new CancellationTokenSource();
+            ct = _sessionScanCts.Token;
+            return !ct.IsCancellationRequested;
+        }
+    }
+
+    private static bool IsSessionScanCurrent(long generation, CancellationToken ct)
+        => Volatile.Read(ref _sessionScanningEnabled) != 0 &&
+           Volatile.Read(ref _sessionScanGeneration) == generation &&
+           !ct.IsCancellationRequested;
 
     private static readonly Dictionary<string, ResolvedSiteInfo> StickySiteCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<string, long> NegativeStickySiteCache = new(StringComparer.OrdinalIgnoreCase);
@@ -412,6 +516,9 @@ internal static unsafe partial class BrowserSiteScanner
         if (KnownChromiumPwaIds.TryGetValue(crxId, out var known))
             return known;
 
+        if (!TryBeginSessionFileScan(out long scanGen, out var ct))
+            return null;
+
         string cacheKey = $"{browserAppKey.ToLowerInvariant()}|{crxId}";
         lock (PwaCacheLock)
         {
@@ -421,48 +528,63 @@ internal static unsafe partial class BrowserSiteScanner
 
         ResolvedSiteInfo resolved = default;
         string userDataRoot = GetChromiumUserDataRoot(browserAppKey);
-        if (!string.IsNullOrEmpty(userDataRoot) && Directory.Exists(userDataRoot))
+        if (!string.IsNullOrEmpty(userDataRoot))
         {
-            try
+            if (!IsSessionScanCurrent(scanGen, ct))
+                return null;
+            SessionFileAccessHook?.Invoke(userDataRoot);
+            if (Directory.Exists(userDataRoot))
             {
-                string targetFolder = $"_crx_{crxId}";
-                var candidateDirs = new List<string>();
-
-                string direct = Path.Combine(userDataRoot, "Web Applications", targetFolder);
-                if (Directory.Exists(direct))
-                    candidateDirs.Add(direct);
-
-                foreach (string dir in Directory.EnumerateDirectories(userDataRoot))
+                try
                 {
-                    string webAppDir = Path.Combine(dir, "Web Applications", targetFolder);
-                    if (Directory.Exists(webAppDir))
-                        candidateDirs.Add(webAppDir);
-                }
+                    string targetFolder = $"_crx_{crxId}";
+                    var candidateDirs = new List<string>();
 
-                foreach (string appDir in candidateDirs)
-                {
-                    foreach (string icoPath in Directory.EnumerateFiles(appDir, "*.ico"))
+                    string direct = Path.Combine(userDataRoot, "Web Applications", targetFolder);
+                    if (Directory.Exists(direct))
+                        candidateDirs.Add(direct);
+
+                    foreach (string dir in Directory.EnumerateDirectories(userDataRoot))
                     {
-                        string iconName = Path.GetFileNameWithoutExtension(icoPath);
-                        string? site = DetectSite(iconName, allowStandaloneX: true);
-                        if (!string.IsNullOrEmpty(site))
-                        {
-                            resolved = new ResolvedSiteInfo(site, FormatSiteDisplayName(site));
-                            break;
-                        }
+                        if (!IsSessionScanCurrent(scanGen, ct))
+                            return null;
+                        string webAppDir = Path.Combine(dir, "Web Applications", targetFolder);
+                        if (Directory.Exists(webAppDir))
+                            candidateDirs.Add(webAppDir);
                     }
-                    if (!string.IsNullOrEmpty(resolved.SiteKey))
-                        break;
+
+                    foreach (string appDir in candidateDirs)
+                    {
+                        if (!IsSessionScanCurrent(scanGen, ct))
+                            return null;
+                        foreach (string icoPath in Directory.EnumerateFiles(appDir, "*.ico"))
+                        {
+                            string iconName = Path.GetFileNameWithoutExtension(icoPath);
+                            string? site = DetectSite(iconName, allowStandaloneX: true);
+                            if (!string.IsNullOrEmpty(site))
+                            {
+                                resolved = new ResolvedSiteInfo(site, FormatSiteDisplayName(site), FromSessionFile: true);
+                                break;
+                            }
+                        }
+                        if (!string.IsNullOrEmpty(resolved.SiteKey))
+                            break;
+                    }
                 }
-            }
-            catch
-            {
-                // Ignore transient profile read errors for PWA lookup
+                catch
+                {
+                    // Ignore transient profile read errors for PWA lookup
+                }
             }
         }
 
+        if (!IsSessionScanCurrent(scanGen, ct))
+            return null;
+
         lock (PwaCacheLock)
         {
+            if (!IsSessionScanCurrent(scanGen, ct))
+                return null;
             if (PwaAumidCache.Count >= 128)
                 PwaAumidCache.Clear();
             PwaAumidCache[cacheKey] = resolved;
@@ -563,15 +685,21 @@ internal static unsafe partial class BrowserSiteScanner
         }
 
         // 2. Sticky cache hit for this exact track/video title BEFORE triggering tab/disk scans
+        long scanGenAtStart = Volatile.Read(ref _sessionScanGeneration);
+        bool allowSessionScan = IsSessionScanningEnabled;
+
         if (!isPwaAumid && TryGetSticky(browserAppKey, smtcTitle, out var sticky))
-            return sticky;
+        {
+            if (!sticky.FromSessionFile || allowSessionScan)
+                return sticky;
+        }
 
         // 3. Open tab inspection (skipped for PWA AUMIDs so main browser tabs never hijack a PWA)
         List<OpenTabInfo> openTabs = [];
         if (!isPwaAumid)
         {
             openTabs = GeckoBrowsers.Contains(browserAppKey)
-                ? GetGeckoOpenTabs(browserAppKey)
+                ? (allowSessionScan ? GetGeckoOpenTabs(browserAppKey) : [])
                 : GetChromiumOpenTabs(browserAppKey, visibleWindows);
 
             if (openTabs.Count > 0)
@@ -591,7 +719,12 @@ internal static unsafe partial class BrowserSiteScanner
 
                 if (bestTab.HasValue && bestScore >= 10)
                 {
-                    var info = new ResolvedSiteInfo(bestTab.Value.SiteKey, bestTab.Value.DisplayName);
+                    if (bestTab.Value.FromSessionFile &&
+                        (!IsSessionScanningEnabled || Volatile.Read(ref _sessionScanGeneration) != scanGenAtStart))
+                    {
+                        return null;
+                    }
+                    var info = new ResolvedSiteInfo(bestTab.Value.SiteKey, bestTab.Value.DisplayName, bestTab.Value.FromSessionFile);
                     RememberSticky(browserAppKey, smtcTitle, info);
                     return info;
                 }
@@ -617,7 +750,14 @@ internal static unsafe partial class BrowserSiteScanner
             }
 
             if (bestPlayingTab.HasValue)
-                return new ResolvedSiteInfo(bestPlayingTab.Value.SiteKey, bestPlayingTab.Value.DisplayName);
+            {
+                if (bestPlayingTab.Value.FromSessionFile &&
+                    (!IsSessionScanningEnabled || Volatile.Read(ref _sessionScanGeneration) != scanGenAtStart))
+                {
+                    return null;
+                }
+                return new ResolvedSiteInfo(bestPlayingTab.Value.SiteKey, bestPlayingTab.Value.DisplayName, bestPlayingTab.Value.FromSessionFile);
+            }
         }
 
         // 5. Fallback window title match (score < 20)
@@ -629,7 +769,14 @@ internal static unsafe partial class BrowserSiteScanner
         {
             var soundTab = openTabs.FirstOrDefault(t => t.SoundPlaying);
             if (!string.IsNullOrEmpty(soundTab.SiteKey))
-                return new ResolvedSiteInfo(soundTab.SiteKey, soundTab.DisplayName);
+            {
+                if (soundTab.FromSessionFile &&
+                    (!IsSessionScanningEnabled || Volatile.Read(ref _sessionScanGeneration) != scanGenAtStart))
+                {
+                    return null;
+                }
+                return new ResolvedSiteInfo(soundTab.SiteKey, soundTab.DisplayName, soundTab.FromSessionFile);
+            }
         }
 
         if (!isPwaAumid)
@@ -663,7 +810,7 @@ internal static unsafe partial class BrowserSiteScanner
         }
 
         List<OpenTabInfo> openTabs = GeckoBrowsers.Contains(browserAppKey)
-            ? GetGeckoOpenTabs(browserAppKey)
+            ? (IsSessionScanningEnabled ? GetGeckoOpenTabs(browserAppKey) : [])
             : GetChromiumOpenTabs(browserAppKey, visibleWindows);
 
         if (openTabs.Count == 0)
@@ -853,6 +1000,9 @@ internal static unsafe partial class BrowserSiteScanner
 
     private static List<OpenTabInfo> GetGeckoOpenTabs(string browserAppKey)
     {
+        if (!TryBeginSessionFileScan(out long scanGen, out var ct))
+            return [];
+
         lock (CacheLock)
         {
             long now = Environment.TickCount64;
@@ -860,21 +1010,31 @@ internal static unsafe partial class BrowserSiteScanner
                 return cached.Tabs;
         }
 
-        var tabs = ScanGeckoProfiles(browserAppKey);
+        var tabs = ScanGeckoProfiles(browserAppKey, scanGen, ct);
+        if (!IsSessionScanCurrent(scanGen, ct))
+            return [];
+
         lock (CacheLock)
         {
-            Cache[browserAppKey] = (Environment.TickCount64, tabs);
+            if (!IsSessionScanCurrent(scanGen, ct))
+                return [];
+            Cache[browserAppKey] = (Environment.TickCount64, tabs, true);
         }
         return tabs;
     }
 
     private static List<OpenTabInfo> GetChromiumOpenTabs(string browserAppKey, List<BrowserWindowInfo> visibleWindows)
     {
+        bool allowSessionScan = IsSessionScanningEnabled;
         lock (CacheLock)
         {
             long now = Environment.TickCount64;
-            if (Cache.TryGetValue(browserAppKey, out var cached) && now - cached.Tick < 4500)
+            if (Cache.TryGetValue(browserAppKey, out var cached) &&
+                now - cached.Tick < 4500 &&
+                (!cached.FromSessionFile || allowSessionScan))
+            {
                 return cached.Tabs;
+            }
         }
 
         var combined = new List<OpenTabInfo>();
@@ -909,27 +1069,41 @@ internal static unsafe partial class BrowserSiteScanner
                                (!string.IsNullOrEmpty(cleanTitle) ? DetectSiteCore(cleanTitle, allowStandaloneX: true) : null);
                 if (!string.IsNullOrEmpty(site))
                 {
-                    combined.Add(new OpenTabInfo(site, FormatSiteDisplayName(site), cleanTitle, string.Empty, soundPlaying));
+                    combined.Add(new OpenTabInfo(site, FormatSiteDisplayName(site), cleanTitle, string.Empty, soundPlaying, FromSessionFile: false));
                 }
             }
         }
 
-        // Secondary fallback: Chromium SNSS Sessions files only when UIA yielded no tabs (e.g. minimized windows)
-        if (combined.Count == 0)
+        // Secondary fallback: Chromium SNSS Sessions files only when UIA yielded no tabs and session scanning is enabled
+        bool fromSessionFile = false;
+        long snssGen = 0;
+        CancellationToken snssCt = default;
+        if (combined.Count == 0 && TryBeginSessionFileScan(out snssGen, out snssCt))
         {
-            var snssTabs = ScanChromiumProfiles(browserAppKey);
-            combined.AddRange(snssTabs);
+            var snssTabs = ScanChromiumProfiles(browserAppKey, snssGen, snssCt);
+            if (!IsSessionScanCurrent(snssGen, snssCt))
+                return [];
+            if (snssTabs.Count > 0)
+            {
+                combined.AddRange(snssTabs);
+                fromSessionFile = true;
+            }
         }
 
         lock (CacheLock)
         {
-            Cache[browserAppKey] = (Environment.TickCount64, combined);
+            if (fromSessionFile && !IsSessionScanCurrent(snssGen, snssCt))
+                return [];
+            Cache[browserAppKey] = (Environment.TickCount64, combined, fromSessionFile);
         }
         return combined;
     }
 
     private static string GetChromiumUserDataRoot(string browserAppKey)
     {
+        if (!string.IsNullOrWhiteSpace(ChromiumUserDataRootOverride))
+            return ChromiumUserDataRootOverride;
+
         string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
 
@@ -946,12 +1120,18 @@ internal static unsafe partial class BrowserSiteScanner
         };
     }
 
-    private static List<OpenTabInfo> ScanChromiumProfiles(string browserAppKey)
+    private static List<OpenTabInfo> ScanChromiumProfiles(string browserAppKey, long scanGen, CancellationToken ct)
     {
         var result = new List<OpenTabInfo>();
-        string userDataRoot = GetChromiumUserDataRoot(browserAppKey);
+        if (!IsSessionScanCurrent(scanGen, ct))
+            return result;
 
-        if (string.IsNullOrEmpty(userDataRoot) || !Directory.Exists(userDataRoot))
+        string userDataRoot = GetChromiumUserDataRoot(browserAppKey);
+        if (string.IsNullOrEmpty(userDataRoot))
+            return result;
+
+        SessionFileAccessHook?.Invoke(userDataRoot);
+        if (!Directory.Exists(userDataRoot))
             return result;
 
         var profileDirs = new List<string>();
@@ -963,6 +1143,9 @@ internal static unsafe partial class BrowserSiteScanner
 
             foreach (string dir in Directory.EnumerateDirectories(userDataRoot))
             {
+                if (!IsSessionScanCurrent(scanGen, ct))
+                    return [];
+
                 string name = Path.GetFileName(dir);
                 if (name.Equals("System Profile", StringComparison.OrdinalIgnoreCase) ||
                     name.Equals("Guest Profile", StringComparison.OrdinalIgnoreCase))
@@ -981,6 +1164,9 @@ internal static unsafe partial class BrowserSiteScanner
         var sigBuilder = new StringBuilder();
         foreach (string profileDir in profileDirs)
         {
+            if (!IsSessionScanCurrent(scanGen, ct))
+                return [];
+
             string sessionsDir = Path.Combine(profileDir, "Sessions");
             try
             {
@@ -988,6 +1174,9 @@ internal static unsafe partial class BrowserSiteScanner
                 FileInfo? latestSession = null;
                 foreach (var f in new DirectoryInfo(sessionsDir).EnumerateFiles())
                 {
+                    if (!IsSessionScanCurrent(scanGen, ct))
+                        return [];
+
                     if (f.Name.StartsWith("Tabs_", StringComparison.OrdinalIgnoreCase))
                     {
                         if (latestTabs == null || f.LastWriteTimeUtc > latestTabs.LastWriteTimeUtc)
@@ -1021,12 +1210,14 @@ internal static unsafe partial class BrowserSiteScanner
             }
         }
 
-        if (fileTargets.Count == 0)
-            return result;
+        if (fileTargets.Count == 0 || !IsSessionScanCurrent(scanGen, ct))
+            return [];
 
         string signature = sigBuilder.ToString();
         lock (CacheLock)
         {
+            if (!IsSessionScanCurrent(scanGen, ct))
+                return [];
             if (ChromiumFileCache.TryGetValue(browserAppKey, out var cached) &&
                 string.Equals(cached.Signature, signature, StringComparison.Ordinal))
             {
@@ -1037,28 +1228,39 @@ internal static unsafe partial class BrowserSiteScanner
         var tabMap = new Dictionary<int, (string Url, string Title)>();
         foreach (var target in fileTargets)
         {
-            ParseSnssFile(target.Path, expectedCommandId: target.CommandId, tabMap);
+            if (!IsSessionScanCurrent(scanGen, ct))
+                return [];
+            ParseSnssFile(target.Path, expectedCommandId: target.CommandId, tabMap, scanGen, ct);
         }
+
+        if (!IsSessionScanCurrent(scanGen, ct))
+            return [];
 
         foreach (var entry in tabMap.Values)
         {
             string? site = DetectSiteFromUrl(entry.Url) ?? DetectSite(entry.Title, allowStandaloneX: true);
             if (!string.IsNullOrEmpty(site))
             {
-                result.Add(new OpenTabInfo(site, FormatSiteDisplayName(site), entry.Title, entry.Url, SoundPlaying: false));
+                result.Add(new OpenTabInfo(site, FormatSiteDisplayName(site), entry.Title, entry.Url, SoundPlaying: false, FromSessionFile: true));
             }
         }
 
         lock (CacheLock)
         {
+            if (!IsSessionScanCurrent(scanGen, ct))
+                return [];
             ChromiumFileCache[browserAppKey] = (signature, result);
         }
 
         return result;
     }
 
-    private static void ParseSnssFile(string path, byte expectedCommandId, Dictionary<int, (string Url, string Title)> tabMap)
+    private static void ParseSnssFile(string path, byte expectedCommandId, Dictionary<int, (string Url, string Title)> tabMap, long scanGen, CancellationToken ct)
     {
+        if (!IsSessionScanCurrent(scanGen, ct))
+            return;
+
+        SessionFileAccessHook?.Invoke(path);
         byte[]? rented = null;
         try
         {
@@ -1073,6 +1275,8 @@ internal static unsafe partial class BrowserSiteScanner
                 rented = ArrayPool<byte>.Shared.Rent(targetLen);
                 while (readTotal < targetLen)
                 {
+                    if (!IsSessionScanCurrent(scanGen, ct))
+                        return;
                     int n = fs.Read(rented, readTotal, targetLen - readTotal);
                     if (n <= 0) break;
                     readTotal += n;
@@ -1087,6 +1291,9 @@ internal static unsafe partial class BrowserSiteScanner
             int pos = 8;
             while (pos + 2 <= readTotal)
             {
+                if (!IsSessionScanCurrent(scanGen, ct))
+                    return;
+
                 ushort size = (ushort)(rented[pos] | (rented[pos + 1] << 8));
                 pos += 2;
                 if (size == 0 || pos + size > readTotal)
@@ -1160,21 +1367,36 @@ internal static unsafe partial class BrowserSiteScanner
         }
     }
 
-    private static List<OpenTabInfo> ScanGeckoProfiles(string browserAppKey)
+    private static List<OpenTabInfo> ScanGeckoProfiles(string browserAppKey, long scanGen, CancellationToken ct)
     {
         var result = new List<OpenTabInfo>();
-        string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-        string root = browserAppKey.ToLowerInvariant() switch
-        {
-            "zen" => Path.Combine(appData, "zen", "Profiles"),
-            "firefox" => Path.Combine(appData, "Mozilla", "Firefox", "Profiles"),
-            "waterfox" => Path.Combine(appData, "Waterfox", "Profiles"),
-            "floorp" => Path.Combine(appData, "Floorp", "Profiles"),
-            "librewolf" => Path.Combine(appData, "LibreWolf", "Profiles"),
-            _ => string.Empty
-        };
+        if (!IsSessionScanCurrent(scanGen, ct))
+            return result;
 
-        if (string.IsNullOrEmpty(root) || !Directory.Exists(root))
+        string root;
+        if (!string.IsNullOrWhiteSpace(GeckoProfilesRootOverride))
+        {
+            root = GeckoProfilesRootOverride;
+        }
+        else
+        {
+            string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            root = browserAppKey.ToLowerInvariant() switch
+            {
+                "zen" => Path.Combine(appData, "zen", "Profiles"),
+                "firefox" => Path.Combine(appData, "Mozilla", "Firefox", "Profiles"),
+                "waterfox" => Path.Combine(appData, "Waterfox", "Profiles"),
+                "floorp" => Path.Combine(appData, "Floorp", "Profiles"),
+                "librewolf" => Path.Combine(appData, "LibreWolf", "Profiles"),
+                _ => string.Empty
+            };
+        }
+
+        if (string.IsNullOrEmpty(root))
+            return result;
+
+        SessionFileAccessHook?.Invoke(root);
+        if (!Directory.Exists(root))
             return result;
 
         try
@@ -1184,6 +1406,9 @@ internal static unsafe partial class BrowserSiteScanner
             long bestLength = 0;
             foreach (string dir in Directory.EnumerateDirectories(root))
             {
+                if (!IsSessionScanCurrent(scanGen, ct))
+                    return [];
+
                 string f = Path.Combine(dir, "sessionstore-backups", "recovery.jsonlz4");
                 var fi = new FileInfo(f);
                 if (!fi.Exists) continue;
@@ -1196,10 +1421,12 @@ internal static unsafe partial class BrowserSiteScanner
                 }
             }
 
-            if (bestFile == null) return result;
+            if (bestFile == null || !IsSessionScanCurrent(scanGen, ct)) return [];
 
             lock (CacheLock)
             {
+                if (!IsSessionScanCurrent(scanGen, ct))
+                    return [];
                 if (GeckoFileCache.TryGetValue(browserAppKey, out var cached) &&
                     string.Equals(cached.Path, bestFile.FullName, StringComparison.OrdinalIgnoreCase) &&
                     cached.LastWriteTicks == bestTicks &&
@@ -1212,6 +1439,7 @@ internal static unsafe partial class BrowserSiteScanner
             if (bestLength <= 12 || bestLength > 16 * 1024 * 1024)
                 return result;
 
+            SessionFileAccessHook?.Invoke(bestFile.FullName);
             byte[]? rawRented = null;
             byte[]? jsonRented = null;
             try
@@ -1225,11 +1453,16 @@ internal static unsafe partial class BrowserSiteScanner
                     rawRented = ArrayPool<byte>.Shared.Rent(targetLen);
                     while (rawLen < targetLen)
                     {
+                        if (!IsSessionScanCurrent(scanGen, ct))
+                            return [];
                         int n = fs.Read(rawRented, rawLen, targetLen - rawLen);
                         if (n <= 0) break;
                         rawLen += n;
                     }
                 }
+
+                if (!IsSessionScanCurrent(scanGen, ct))
+                    return [];
 
                 if (!TryDecompressMozLz4(rawRented.AsSpan(0, rawLen), out jsonRented, out int jsonLen) || jsonRented == null)
                     return result;
@@ -1240,11 +1473,15 @@ internal static unsafe partial class BrowserSiteScanner
 
                 foreach (var win in windows.EnumerateArray())
                 {
+                    if (!IsSessionScanCurrent(scanGen, ct))
+                        return [];
                     if (!win.TryGetProperty("tabs", out var tabs) || tabs.ValueKind != JsonValueKind.Array)
                         continue;
 
                     foreach (var tab in tabs.EnumerateArray())
                     {
+                        if (!IsSessionScanCurrent(scanGen, ct))
+                            return [];
                         if (!tab.TryGetProperty("entries", out var entries) || entries.ValueKind != JsonValueKind.Array)
                             continue;
 
@@ -1266,7 +1503,7 @@ internal static unsafe partial class BrowserSiteScanner
 
                         if (!string.IsNullOrEmpty(site))
                         {
-                            result.Add(new OpenTabInfo(site, FormatSiteDisplayName(site), title, url, soundPlaying));
+                            result.Add(new OpenTabInfo(site, FormatSiteDisplayName(site), title, url, soundPlaying, FromSessionFile: true));
                         }
                     }
                 }
@@ -1279,6 +1516,8 @@ internal static unsafe partial class BrowserSiteScanner
 
             lock (CacheLock)
             {
+                if (!IsSessionScanCurrent(scanGen, ct))
+                    return [];
                 GeckoFileCache[browserAppKey] = (bestFile.FullName, bestTicks, bestLength, result);
             }
         }

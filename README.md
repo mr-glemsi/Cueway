@@ -44,7 +44,9 @@ Cueway works with desktop players on its own. Add the companion to pause one tab
 | Edge | [Microsoft Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/cueway-companion/cebckhofejojabmcfeinkdclglibafmk) |
 | Firefox, Zen | [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/cueway-companion/) |
 
-The extension talks to Cueway on your PC over `127.0.0.1:47621`. It makes no external network requests. [Read the privacy policy](PRIVACY.md).
+The extension talks to Cueway on your PC over `127.0.0.1:47621` and follows your browser language across all 13 supported languages. It makes no external network requests.
+
+Without the extension, Cueway can read local browser session files (containing open tab addresses and titles) in memory to recognize supported media sites; nothing leaves your PC. This is enabled by default and can be turned off anytime in **Settings → Scan browser sessions** without affecting Cueway Companion or desktop media controls. [Read the privacy policy](PRIVACY.md).
 
 ## What you can control
 
