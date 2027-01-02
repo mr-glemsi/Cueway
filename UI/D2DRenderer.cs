@@ -1502,6 +1502,140 @@ internal sealed unsafe class D2DRenderer : IDisposable
         FillRoundedRect(cx - bw * 0.5f, bodyY, bw, bh, MathF.Max(1.6f, Theme.ScaleF(2f, dpi)), rgb);
     }
 
+    public void DrawSearchGlyph(float x, float y, float sz, uint rgb, uint dpi)
+    {
+        float sw = MathF.Max(1.3f, Theme.ScaleF(1.4f, dpi));
+        float r = sz * 0.62f;
+        StrokeCircle(x, y, r, rgb, sw);
+        float startX = x + r * 0.84f;
+        float startY = y + r * 0.84f;
+        DrawLine(startX, startY, x + sz * 0.96f, y + sz * 0.96f, rgb, sw);
+    }
+
+    public void DrawGripGlyph(float x, float y, float w, float h, uint rgb, float alpha, uint dpi)
+    {
+        float dot = MathF.Max(2f, Theme.ScaleF(2.2f, dpi));
+        float colGap = MathF.Max(dot + 2f, w * 0.48f);
+        float rowGap = MathF.Max(dot + 2.5f, h * 0.30f);
+        float startX = x + (w - (dot + colGap)) * 0.5f;
+        float startY = y + (h - (dot + rowGap * 2f)) * 0.5f;
+        for (int r = 0; r < 3; r++)
+        {
+            for (int c = 0; c < 2; c++)
+                FillCircle(startX + c * colGap, startY + r * rowGap, dot, rgb, alpha);
+        }
+    }
+
+    public void DrawCheckmarkGlyph(float cx, float cy, float sz, uint rgb, uint dpi)
+    {
+        float sw = MathF.Max(1.5f, Theme.ScaleF(1.7f, dpi));
+        DrawLine(cx - sz * 0.30f, cy + sz * 0.02f, cx - sz * 0.06f, cy + sz * 0.25f, rgb, sw);
+        DrawLine(cx - sz * 0.06f, cy + sz * 0.25f, cx + sz * 0.32f, cy - sz * 0.22f, rgb, sw);
+    }
+
+    public void DrawBrowserGlyph(float cx, float cy, float sz, int browserKind, uint rgb, uint dpi)
+    {
+        float sw = MathF.Max(1.25f, Theme.ScaleF(1.35f, dpi));
+        float r = sz * 0.42f;
+        switch (browserKind)
+        {
+            case 0: // Chrome / Chromium: outer ring + inner core + 3 tangent spokes
+                StrokeCircle(cx - r, cy - r, r * 2f, rgb, sw);
+                StrokeCircle(cx - r * 0.42f, cy - r * 0.42f, r * 0.84f, rgb, sw);
+                DrawLine(cx, cy - r * 0.42f, cx + r * 0.88f, cy - r * 0.42f, rgb, sw);
+                DrawLine(cx - r * 0.36f, cy + r * 0.21f, cx - r * 0.80f, cy - r * 0.56f, rgb, sw);
+                DrawLine(cx + r * 0.36f, cy + r * 0.21f, cx - r * 0.08f, cy + r * 0.96f, rgb, sw);
+                break;
+            case 1: // Edge: clean modern 'e' swirl
+                DrawArc(cx, cy, r, 42f, 360f, rgb, sw);
+                DrawLine(cx - r * 0.46f, cy, cx + r, cy, rgb, sw);
+                DrawArc(cx + r * 0.02f, cy + r * 0.02f, r * 0.48f, 105f, 185f, rgb, sw);
+                break;
+            default: // Firefox: globe + sweeping crescent wrap + top-right flame tip
+                StrokeCircle(cx - r * 0.42f, cy - r * 0.42f, r * 0.84f, rgb, sw);
+                DrawArc(cx, cy, r, -25f, 220f, rgb, sw * 1.15f);
+                DrawLine(cx + r * 0.88f, cy - r * 0.42f, cx + r * 0.36f, cy - r * 0.95f, rgb, sw);
+                DrawLine(cx + r * 0.36f, cy - r * 0.95f, cx + r * 0.12f, cy - r * 0.44f, rgb, sw);
+                break;
+        }
+    }
+
+    public void DrawSettingIconGlyph(float cx, float cy, float sz, int iconKind, uint rgb, uint dpi)
+    {
+        float sw = MathF.Max(1.3f, Theme.ScaleF(1.4f, dpi));
+        float r = sz * 0.38f;
+        switch (iconKind)
+        {
+            case 0: // Auto-Pause: circle with two pause bars
+                StrokeCircle(cx - r, cy - r, r * 2f, rgb, sw);
+                FillRoundedRect(cx - r * 0.36f, cy - r * 0.38f, r * 0.24f, r * 0.76f, 1f, rgb);
+                FillRoundedRect(cx + r * 0.12f, cy - r * 0.38f, r * 0.24f, r * 0.76f, 1f, rgb);
+                break;
+            case 1: // Smart Ducking: wave bars stepping down
+                FillRoundedRect(cx - r * 0.80f, cy - r * 0.62f, r * 0.34f, r * 1.24f, 1.2f, rgb);
+                FillRoundedRect(cx - r * 0.17f, cy - r * 0.22f, r * 0.34f, r * 0.84f, 1.2f, rgb);
+                FillRoundedRect(cx + r * 0.46f, cy + r * 0.16f, r * 0.34f, r * 0.46f, 1.2f, rgb);
+                break;
+            case 2: // Mic Ducking: microphone capsule + stand
+                DrawRoundedRect(cx - r * 0.32f, cy - r * 0.88f, r * 0.64f, r * 1.05f, r * 0.32f, rgb, sw);
+                DrawArc(cx, cy - r * 0.10f, r * 0.62f, 10f, 170f, rgb, sw);
+                DrawLine(cx, cy + r * 0.52f, cx, cy + r * 0.90f, rgb, sw);
+                DrawLine(cx - r * 0.40f, cy + r * 0.90f, cx + r * 0.40f, cy + r * 0.90f, rgb, sw);
+                break;
+            case 3: // Ducking Slider: two horizontal fader bars with knobs
+                DrawLine(cx - r * 0.85f, cy - r * 0.36f, cx + r * 0.85f, cy - r * 0.36f, rgb, sw);
+                FillCircle(cx - r * 0.50f, cy - r * 0.36f - r * 0.24f, r * 0.48f, rgb);
+                DrawLine(cx - r * 0.85f, cy + r * 0.38f, cx + r * 0.85f, cy + r * 0.38f, rgb, sw);
+                FillCircle(cx + r * 0.10f, cy + r * 0.38f - r * 0.24f, r * 0.48f, rgb);
+                break;
+            case 4: // Volume Memory: bookmark / save badge
+                DrawLine(cx - r * 0.52f, cy - r * 0.82f, cx + r * 0.52f, cy - r * 0.82f, rgb, sw);
+                DrawLine(cx - r * 0.52f, cy - r * 0.82f, cx - r * 0.52f, cy + r * 0.82f, rgb, sw);
+                DrawLine(cx + r * 0.52f, cy - r * 0.82f, cx + r * 0.52f, cy + r * 0.82f, rgb, sw);
+                DrawLine(cx - r * 0.52f, cy + r * 0.82f, cx, cy + r * 0.38f, rgb, sw);
+                DrawLine(cx + r * 0.52f, cy + r * 0.82f, cx, cy + r * 0.38f, rgb, sw);
+                break;
+            case 5: // Headphone Guard: arch + earcups
+                DrawArc(cx, cy + r * 0.10f, r * 0.78f, 180f, 360f, rgb, sw);
+                FillRoundedRect(cx - r * 0.92f, cy + r * 0.05f, r * 0.36f, r * 0.72f, 2f, rgb);
+                FillRoundedRect(cx + r * 0.56f, cy + r * 0.05f, r * 0.36f, r * 0.72f, 2f, rgb);
+                break;
+            case 6: // Fullscreen Game Guard: controller outline + d-pad + dots
+                DrawRoundedRect(cx - r * 0.92f, cy - r * 0.52f, r * 1.84f, r * 1.08f, r * 0.46f, rgb, sw);
+                DrawLine(cx - r * 0.55f, cy, cx - r * 0.25f, cy, rgb, sw);
+                DrawLine(cx - r * 0.40f, cy - r * 0.16f, cx - r * 0.40f, cy + r * 0.16f, rgb, sw);
+                FillCircle(cx + r * 0.25f, cy - r * 0.22f, r * 0.22f, rgb);
+                FillCircle(cx + r * 0.48f, cy + r * 0.02f, r * 0.22f, rgb);
+                break;
+            case 7: // Tray Scroll Wheel: mouse outline + wheel
+                DrawRoundedRect(cx - r * 0.56f, cy - r * 0.84f, r * 1.12f, r * 1.68f, r * 0.56f, rgb, sw);
+                FillRoundedRect(cx - r * 0.12f, cy - r * 0.46f, r * 0.24f, r * 0.44f, 1.2f, rgb);
+                break;
+            case 8: // Volume Step: ascending 3 bars
+                FillRoundedRect(cx - r * 0.78f, cy + r * 0.22f, r * 0.34f, r * 0.50f, 1.2f, rgb);
+                FillRoundedRect(cx - r * 0.17f, cy - r * 0.18f, r * 0.34f, r * 0.90f, 1.2f, rgb);
+                FillRoundedRect(cx + r * 0.44f, cy - r * 0.62f, r * 0.34f, r * 1.34f, 1.2f, rgb);
+                break;
+            case 9: // OSD: mini toast card
+                DrawRoundedRect(cx - r * 0.88f, cy - r * 0.56f, r * 1.76f, r * 1.12f, r * 0.26f, rgb, sw);
+                FillRoundedRect(cx - r * 0.56f, cy - r * 0.16f, r * 1.12f, r * 0.32f, 1.5f, rgb);
+                break;
+            case 10: // Timeline Scrubbing: track + playhead dot
+                DrawLine(cx - r * 0.88f, cy, cx + r * 0.88f, cy, rgb, sw);
+                FillCircle(cx - r * 0.26f, cy - r * 0.30f, r * 0.60f, rgb);
+                break;
+            case 11: // Seek Seconds: double fast-forward chevrons
+                DrawLine(cx - r * 0.62f, cy - r * 0.48f, cx - r * 0.08f, cy, rgb, sw);
+                DrawLine(cx - r * 0.08f, cy, cx - r * 0.62f, cy + r * 0.48f, rgb, sw);
+                DrawLine(cx + r * 0.06f, cy - r * 0.48f, cx + r * 0.60f, cy, rgb, sw);
+                DrawLine(cx + r * 0.60f, cy, cx + r * 0.06f, cy + r * 0.48f, rgb, sw);
+                break;
+            default: // Long Press Threshold: clock
+                DrawClockGlyph(cx - r, cy - r, r * 2f, rgb, dpi);
+                break;
+        }
+    }
+
     public void DrawEqBars(float x, float y, float h, uint rgb, long nowTick, bool animate, uint dpi, float phaseOffset = 0f)
     {
         float barW = MathF.Max(2f, Theme.ScaleF(2.3f, dpi));

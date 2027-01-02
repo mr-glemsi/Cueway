@@ -79,6 +79,7 @@ internal sealed class StateStore : IDisposable
         Strings.SetLanguage(_state.Settings.Language);
         UI.Theme.SetCustomThemes(_state.Settings.CustomThemes);
         UI.Theme.SetTheme(_state.Settings.Theme);
+        UI.Theme.SetUseWindowsAccent(_state.Settings.UseWindowsAccent);
     }
 
     private AppState LoadInternal()
@@ -172,6 +173,7 @@ internal sealed class StateStore : IDisposable
             s.VolumeBarThumbHex = UI.Theme.NormalizeOptionalHex(s.VolumeBarThumbHex);
         }
         UI.Theme.SetVolumeBarStyle(s.VolumeBarStyle, s.VolumeBarFillHex, s.VolumeBarTrackHex, s.VolumeBarThumbHex);
+        UI.Theme.SetUseWindowsAccent(s.UseWindowsAccent);
         s.VolumeStepPercent = Math.Clamp(s.VolumeStepPercent, 1, 20);
         s.DuckVolumePercent = Math.Clamp(s.DuckVolumePercent, 5, 80);
         s.SeekSeconds = Math.Clamp(s.SeekSeconds, 1, 120);
@@ -295,6 +297,7 @@ internal sealed class StateStore : IDisposable
         {
             Language = s.Language,
             Theme = s.Theme,
+            UseWindowsAccent = s.UseWindowsAccent,
             FollowRustyFilesAppearance = s.FollowRustyFilesAppearance,
             WindowMaterial = s.WindowMaterial,
             VolumeBarStyle = s.VolumeBarStyle,
@@ -423,6 +426,7 @@ internal sealed class StateStore : IDisposable
             Strings.SetLanguage(_state.Settings.Language);
             UI.Theme.SetCustomThemes(_state.Settings.CustomThemes);
             UI.Theme.SetTheme(_state.Settings.Theme);
+            UI.Theme.SetUseWindowsAccent(_state.Settings.UseWindowsAccent);
             RebuildCachesLocked();
             sessionScanEnabled = _state.Settings.EnableBrowserSessionScanning;
             ScheduleDeferredSaveLocked();
@@ -459,11 +463,35 @@ internal sealed class StateStore : IDisposable
             ClearDuplicateHotkeyLocked(_state.Settings.HotkeyPromotePlaying, exceptGlobalSlot: GlobalHotkeySlot.PromotePlaying);
             UI.Theme.SetCustomThemes(_state.Settings.CustomThemes);
             UI.Theme.SetTheme(_state.Settings.Theme);
+            UI.Theme.SetUseWindowsAccent(_state.Settings.UseWindowsAccent);
             RebuildCachesLocked();
             sessionScanEnabled = _state.Settings.EnableBrowserSessionScanning;
             ScheduleDeferredSaveLocked();
         }
         Media.BrowserSiteScanner.SetSessionScanningEnabled(sessionScanEnabled);
+        StateChanged?.Invoke();
+    }
+
+    public void ResetGlobalHotkeysToDefaults()
+    {
+        lock (_lock)
+        {
+            var s = _state.Settings;
+            s.HotkeyToggleWindow = string.Empty;
+            s.HotkeyManualLock = string.Empty;
+            s.HotkeyPlayPause = string.Empty;
+            s.HotkeyNextTrack = string.Empty;
+            s.HotkeyPreviousTrack = string.Empty;
+            s.HotkeyPromotePlaying = string.Empty;
+            s.HotkeySeekForward = string.Empty;
+            s.HotkeySeekBackward = string.Empty;
+            s.HotkeyVolumeUp = string.Empty;
+            s.HotkeyVolumeDown = string.Empty;
+            s.HotkeyVolumeMute = string.Empty;
+            s.HotkeyCycleAudioDevice = string.Empty;
+            RebuildCachesLocked();
+            ScheduleDeferredSaveLocked();
+        }
         StateChanged?.Invoke();
     }
 

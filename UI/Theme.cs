@@ -844,6 +844,9 @@ internal static class Theme
     private static volatile ThemePalette[] _customPalettes = [];
     private static volatile ThemePalette? _previewPalette;
     private static volatile ThemePalette? _runtimeOverride;
+    private static volatile ThemePalette? _accentAdjustedCurrent;
+    private static bool _useWindowsAccent;
+    private static uint? _windowsAccentRgb;
     private static volatile string? _runtimeFontFamily;
     private static float _textScaleFactor = 1f;
     private static float _windowBgAlpha = 1f;
@@ -855,8 +858,9 @@ internal static class Theme
     private static uint? _volumeBarTrack;
     private static uint? _volumeBarThumb;
 
-    public static ThemePalette Current => _previewPalette ?? _runtimeOverride ?? _current;
+    public static ThemePalette Current => _previewPalette ?? _runtimeOverride ?? _accentAdjustedCurrent ?? _current;
     public static string CurrentId => _current.Id;
+    public static bool UseWindowsAccent => _useWindowsAccent;
     public static bool HasRuntimeOverride => _runtimeOverride != null;
     public static string? RuntimeFontFamily => _runtimeFontFamily;
     public static float TextScaleFactor => Volatile.Read(ref _textScaleFactor);
@@ -942,6 +946,96 @@ internal static class Theme
     {
         string normalized = NormalizeId(id);
         _current = FindById(normalized) ?? Presets[0];
+        RebuildAccentAdjustedPalette();
+    }
+
+    public static void SetUseWindowsAccent(bool enabled)
+    {
+        _useWindowsAccent = enabled;
+        _windowsAccentRgb = enabled && TryReadWindowsAccentColor(out uint rgb) ? rgb : null;
+        RebuildAccentAdjustedPalette();
+    }
+
+    public static bool IsAmoledPreset(ThemePalette p)
+        => p.Id.StartsWith("amoled", StringComparison.OrdinalIgnoreCase);
+
+    public static bool TryReadWindowsAccentColor(out uint rgb)
+    {
+        rgb = 0;
+        try
+        {
+            object? abgrObj = Microsoft.Win32.Registry.GetValue(
+                @"HKEY_CURRENT_USER\Software\Microsoft\Windows\DWM", "AccentColor", null);
+            if (abgrObj is int abgrInt)
+            {
+                uint abgr = unchecked((uint)abgrInt);
+                uint r = abgr & 0xFF;
+                uint g = (abgr >> 8) & 0xFF;
+                uint b = (abgr >> 16) & 0xFF;
+                rgb = (r << 16) | (g << 8) | b;
+                return true;
+            }
+            object? argbObj = Microsoft.Win32.Registry.GetValue(
+                @"HKEY_CURRENT_USER\Software\Microsoft\Windows\DWM", "ColorizationColor", null);
+            if (argbObj is int argbInt)
+            {
+                rgb = unchecked((uint)argbInt) & 0xFFFFFFu;
+                return true;
+            }
+        }
+        catch { }
+        return false;
+    }
+
+    private static void RebuildAccentAdjustedPalette()
+    {
+        if (!_useWindowsAccent || !_windowsAccentRgb.HasValue)
+        {
+            _accentAdjustedCurrent = null;
+            return;
+        }
+        var p = _current;
+        uint acc = _windowsAccentRgb.Value & 0xFFFFFFu;
+        float accLum = RelativeLuminance(acc);
+        uint accHover = accLum > 0.65f ? BlendRgb(acc, 0x000000, 0.14f) : BlendRgb(acc, 0xFFFFFF, 0.20f);
+        uint accSoft = p.IsLight ? BlendRgb(0xFFFFFF, acc, 0.16f) : BlendRgb(p.BgCard, acc, 0.24f);
+        uint onAcc = accLum >= 0.56f ? 0x111827u : 0xFFFFFFu;
+        _accentAdjustedCurrent = new ThemePalette
+        {
+            Id = p.Id,
+            CustomName = p.CustomName,
+            IsLight = p.IsLight,
+            BgWindow = p.BgWindow,
+            BgHeader = p.BgHeader,
+            BgCard = p.BgCard,
+            BgCardElevated = p.BgCardElevated,
+            BgCardHover = p.BgCardHover,
+            BgControl = p.BgControl,
+            BgControlHover = p.BgControlHover,
+            BgOsd = p.BgOsd,
+            BorderSubtle = p.BorderSubtle,
+            BorderStrong = p.BorderStrong,
+            Accent = acc,
+            AccentHover = accHover,
+            AccentSoft = accSoft,
+            OnAccent = onAcc,
+            Green = p.Green,
+            GreenSoft = p.GreenSoft,
+            Amber = p.Amber,
+            AmberSoft = p.AmberSoft,
+            Red = p.Red,
+            RedSoft = p.RedSoft,
+            TextPrimary = p.TextPrimary,
+            TextSecondary = p.TextSecondary,
+            TextMuted = p.TextMuted,
+            SwitchOffTrack = p.SwitchOffTrack,
+            SwitchKnob = p.SwitchKnob,
+            SwatchBg = p.SwatchBg,
+            SwatchAccent = acc,
+            SliderFill = p.SliderFill,
+            SliderTrack = p.SliderTrack,
+            SliderThumb = p.SliderThumb
+        };
     }
 
     public static void SetCustomThemes(IReadOnlyList<CustomThemePreset>? presets)
@@ -973,6 +1067,7 @@ internal static class Theme
         var refreshed = FindById(_current.Id);
         if (refreshed != null)
             _current = refreshed;
+        RebuildAccentAdjustedPalette();
     }
 
     public static void SetPreviewPalette(ThemePalette? palette)

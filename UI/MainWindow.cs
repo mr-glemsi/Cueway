@@ -190,6 +190,25 @@ internal sealed unsafe class MainWindow : IDisposable
     private readonly Dictionary<string, (float X, float ContentY)> _sessCardTargetPos = new(StringComparer.Ordinal);
     private readonly Dictionary<string, float> _sessCardLiftAnim = new(StringComparer.Ordinal);
 
+    private enum AppsFilterKind { All, Active, DesktopApps, WebSites, Ignored }
+    private enum ThemeFilterKind { All, Amoled, Dark, Light, Custom }
+
+    private AppsFilterKind _appsFilter = AppsFilterKind.All;
+    private string _appsSearchText = string.Empty;
+    private bool _appsSearchFocused;
+    private ThemeFilterKind _themeFilter = ThemeFilterKind.All;
+    private int _lastMouseX = -1;
+    private int _lastMouseY = -1;
+    private string? _hoveredAppsRowKey;
+
+    // Apps tab drag-and-drop reordering state
+    private string? _draggingPrioAppKey;
+    private int _draggingPrioStartIdx = -1;
+    private int _draggingPrioTargetIdx = -1;
+    private int _prioDragMouseY;
+    private int _prioListContentTop;
+    private int _prioListRowStride;
+
     private RouterStateSnapshot _snapshot;
     private AppSettings _settings;
     private List<DiscoveredApp> _priorityApps;
@@ -350,21 +369,24 @@ internal sealed unsafe class MainWindow : IDisposable
             return Strings.DockDefaultOutput;
         string s = name.Trim();
         int parenIdx = s.IndexOf('(');
-        if (parenIdx > 2 && parenIdx < 20)
+        if (parenIdx > 2 && parenIdx < 24)
         {
             int closeIdx = s.IndexOf(')', parenIdx);
             if (closeIdx > parenIdx + 1)
             {
                 string prefix = s[..parenIdx].Trim();
-                string inner = s[(parenIdx + 1)..closeIdx].Replace("(R)", "", StringComparison.OrdinalIgnoreCase).Trim();
+                string inner = s[(parenIdx + 1)..closeIdx]
+                    .Replace("(R)", "", StringComparison.OrdinalIgnoreCase)
+                    .Replace("High Definition Audio", "", StringComparison.OrdinalIgnoreCase)
+                    .Trim();
                 string fold = prefix.Replace('İ', 'i').Replace('I', 'i').ToLowerInvariant().Replace("\u0307", "");
                 if (fold is "speakers" or "speaker" or "hoparlör" or "hoparlor" or "headphones" or "headphone" or "headset" or "kulaklık" or "kulaklik")
                 {
-                    s = string.IsNullOrEmpty(inner) ? prefix : $"{prefix} ({inner})";
+                    s = string.IsNullOrEmpty(inner) ? prefix : inner;
                 }
             }
         }
-        return s.Length <= 19 ? s : $"{s[..17]}…";
+        return s.Length <= 30 ? s : $"{s[..28]}…";
     }
 
     public void RefreshOutputDevices()
@@ -751,11 +773,26 @@ internal sealed unsafe class MainWindow : IDisposable
         }, TaskScheduler.Default);
     }
 
+    private void CancelPrioRowDrag(bool releaseCapture = true)
+    {
+        if (_draggingPrioAppKey == null)
+            return;
+        _draggingPrioAppKey = null;
+        _draggingPrioStartIdx = -1;
+        _draggingPrioTargetIdx = -1;
+        if (releaseCapture)
+            Win32.ReleaseCapture();
+        RequestRepaint();
+    }
+
     private void SwitchToTab(TabKind nextTab)
     {
         CancelSessionCardDrag();
+        CancelPrioRowDrag();
         CancelHotkeyCapture();
         CloseOpenDropdown();
+        _appsSearchFocused = false;
+        _hoveredAppsRowKey = null;
         if (_activeTab != nextTab)
         {
             if (!_settings.ReducedAnimations)
@@ -1800,9 +1837,13 @@ internal sealed unsafe class MainWindow : IDisposable
 
                 case Win32.WM_MOUSELEAVE:
                     inst._trackingMouse = false;
-                    if (inst._draggingCardSessionId == null)
+                    inst._lastMouseX = -1;
+                    inst._lastMouseY = -1;
+                    bool hadAppRowHover = inst._hoveredAppsRowKey != null;
+                    inst._hoveredAppsRowKey = null;
+                    if (inst._draggingCardSessionId == null && inst._draggingPrioAppKey == null)
                         inst._hoverIsHand = false;
-                    if (inst._hoverId != null && inst._draggingSliderId == null && inst._draggingCardSessionId == null)
+                    if ((inst._hoverId != null || hadAppRowHover) && inst._draggingSliderId == null && inst._draggingCardSessionId == null && inst._draggingPrioAppKey == null)
                     {
                         inst._hoverId = null;
                         inst.KickAnimations();
@@ -1820,6 +1861,7 @@ internal sealed unsafe class MainWindow : IDisposable
                 case Win32.WM_CAPTURECHANGED:
                     inst._pressedHitId = null;
                     inst.CancelSessionCardDrag(releaseCapture: false);
+                    inst.CancelPrioRowDrag(releaseCapture: false);
                     if (inst._draggingSliderId != null)
                     {
                         inst._draggingSliderId = null;
@@ -1841,14 +1883,18 @@ internal sealed unsafe class MainWindow : IDisposable
                     if ((wParam & 0xFFFF) == Win32.WA_INACTIVE)
                     {
                         inst._pressedHitId = null;
+                        inst._appsSearchFocused = false;
                         inst.CancelSessionCardDrag();
+                        inst.CancelPrioRowDrag();
                         inst.CancelHotkeyCapture();
                     }
                     break;
 
                 case Win32.WM_KILLFOCUS:
                     inst._pressedHitId = null;
+                    inst._appsSearchFocused = false;
                     inst.CancelSessionCardDrag();
+                    inst.CancelPrioRowDrag();
                     inst.CancelHotkeyCapture();
                     break;
 
@@ -1859,6 +1905,11 @@ internal sealed unsafe class MainWindow : IDisposable
                             inst.AnswerGuideInvite(false);
                         else if (wParam == 0x0D && (lParam & (1 << 30)) == 0)
                             inst.AnswerGuideInvite(true);
+                        return 0;
+                    }
+                    if (wParam == 0x1B && inst._draggingPrioAppKey != null)
+                    {
+                        inst.CancelPrioRowDrag();
                         return 0;
                     }
                     if (wParam == 0x1B && inst._draggingCardSessionId != null)
@@ -1876,6 +1927,55 @@ internal sealed unsafe class MainWindow : IDisposable
                         inst.CloseOpenDropdown();
                         inst.RequestRepaint();
                         return 0;
+                    }
+                    if (inst._activeTab == TabKind.Apps && inst._capturingTargetId == null && !inst.ModalOpen)
+                    {
+                        if (wParam == 0x46 && (Win32.GetAsyncKeyState(0x11) & 0x8000) != 0) // Ctrl+F
+                        {
+                            inst._appsSearchFocused = true;
+                            inst.RequestRepaint();
+                            return 0;
+                        }
+                        if (inst._appsSearchFocused)
+                        {
+                            if (wParam == 0x1B) // Escape
+                            {
+                                if (!string.IsNullOrEmpty(inst._appsSearchText))
+                                    inst._appsSearchText = string.Empty;
+                                else
+                                    inst._appsSearchFocused = false;
+                                inst._scrollY = 0; inst._scrollYFloat = 0f; inst._scrollTargetY = 0;
+                                inst.RequestRepaint();
+                                return 0;
+                            }
+                            if (wParam == 0x08 && inst._appsSearchText.Length > 0) // Backspace
+                            {
+                                inst._appsSearchText = inst._appsSearchText[..^1];
+                                inst._scrollY = 0; inst._scrollYFloat = 0f; inst._scrollTargetY = 0;
+                                inst.RequestRepaint();
+                                return 0;
+                            }
+                            if (wParam == 0x0D) // Enter
+                            {
+                                inst._appsSearchFocused = false;
+                                inst.RequestRepaint();
+                                return 0;
+                            }
+                        }
+                    }
+                    break;
+
+                case 0x0102: // WM_CHAR
+                    if (inst._activeTab == TabKind.Apps && inst._appsSearchFocused && inst._capturingTargetId == null && !inst.ModalOpen)
+                    {
+                        char ch = (char)wParam;
+                        if (!char.IsControl(ch) && inst._appsSearchText.Length < 48)
+                        {
+                            inst._appsSearchText += ch;
+                            inst._scrollY = 0; inst._scrollYFloat = 0f; inst._scrollTargetY = 0;
+                            inst.RequestRepaint();
+                            return 0;
+                        }
                     }
                     break;
 
@@ -1935,6 +2035,22 @@ internal sealed unsafe class MainWindow : IDisposable
 
         int x = unchecked((short)(lParam & 0xFFFF));
         int y = unchecked((short)((lParam >> 16) & 0xFFFF));
+        _lastMouseX = x;
+        _lastMouseY = y;
+
+        if (_draggingPrioAppKey != null)
+        {
+            _prioDragMouseY = y;
+            if (_prioListRowStride > 0 && _priorityApps.Count > 1)
+            {
+                int relY = (y + _scrollY) - _prioListContentTop;
+                _draggingPrioTargetIdx = Math.Clamp(relY / _prioListRowStride, 0, _priorityApps.Count - 1);
+            }
+            _hoverIsHand = true;
+            Win32.SetCursor(_cursorHand != 0 ? _cursorHand : _cursorArrow);
+            KickAnimations();
+            return;
+        }
 
         if (_pendingCardDragSessionId != null && _draggingCardSessionId == null)
         {
@@ -1964,6 +2080,15 @@ internal sealed unsafe class MainWindow : IDisposable
             _dragPreviewVolume = vol;
             _hoverIsHand = true;
             Win32.SetCursor(_cursorHand != 0 ? _cursorHand : _cursorArrow);
+
+            if (string.Equals(_draggingSessionId, "__setting_duck_vol__", StringComparison.Ordinal))
+            {
+                int snappedPct = Math.Clamp((int)MathF.Round((5f + vol * 75f) / 5f) * 5, 5, 80);
+                if (_settings.DuckVolumePercent != snappedPct)
+                    _stateStore.UpdateSettings(s => s.DuckVolumePercent = snappedPct);
+                RequestRepaint();
+                return;
+            }
 
             long nowTick = Environment.TickCount64;
             if (nowTick - _lastSliderDispatchTick >= 35)
@@ -2006,12 +2131,36 @@ internal sealed unsafe class MainWindow : IDisposable
         _hoverIsHand = topHit != null && topHit.IsButton;
         Win32.SetCursor(_hoverIsHand && _cursorHand != 0 ? _cursorHand : _cursorArrow);
 
-        if (!string.Equals(_hoverId, nextHover, StringComparison.Ordinal))
+        bool appsRowChanged = false;
+        if (_activeTab == TabKind.Apps && !ModalOpen && _openDropdown == DropdownKind.None)
+        {
+            string? nextRowKey = null;
+            if (y >= _bodyClipTop && y <= _bodyClipBottom && _prioListRowStride > 0)
+            {
+                int rowSlot = (y + _scrollY - _prioListContentTop) / _prioListRowStride;
+                if (rowSlot >= 0 && rowSlot < _lastVisiblePrioKeys.Count)
+                    nextRowKey = _lastVisiblePrioKeys[rowSlot];
+            }
+            if (!string.Equals(_hoveredAppsRowKey, nextRowKey, StringComparison.OrdinalIgnoreCase))
+            {
+                _hoveredAppsRowKey = nextRowKey;
+                appsRowChanged = true;
+            }
+        }
+        else if (_hoveredAppsRowKey != null)
+        {
+            _hoveredAppsRowKey = null;
+            appsRowChanged = true;
+        }
+
+        if (!string.Equals(_hoverId, nextHover, StringComparison.Ordinal) || appsRowChanged)
         {
             _hoverId = nextHover;
             KickAnimations();
         }
     }
+
+    private readonly List<string> _lastVisiblePrioKeys = [];
 
     private bool HandleLeftButtonDown(nint lParam)
     {
@@ -2019,6 +2168,33 @@ internal sealed unsafe class MainWindow : IDisposable
         int y = unchecked((short)((lParam >> 16) & 0xFFFF));
 
         var topHit = FindHit(x, y);
+        if (_appsSearchFocused && (topHit == null || !topHit.Id.StartsWith("apps_search", StringComparison.Ordinal)))
+        {
+            _appsSearchFocused = false;
+            RequestRepaint();
+        }
+        if (topHit != null && topHit.Id.StartsWith("prio_grip_", StringComparison.Ordinal) &&
+            _activeTab == TabKind.Apps &&
+            _appsFilter == AppsFilterKind.All &&
+            string.IsNullOrEmpty(_appsSearchText) &&
+            _priorityApps.Count >= 2)
+        {
+            string appKey = topHit.Id["prio_grip_".Length..];
+            int idx = _priorityApps.FindIndex(a => string.Equals(a.AppKey, appKey, StringComparison.OrdinalIgnoreCase));
+            if (idx >= 0)
+            {
+                _draggingPrioAppKey = appKey;
+                _draggingPrioStartIdx = idx;
+                _draggingPrioTargetIdx = idx;
+                _prioDragMouseY = y;
+                _pressedHitId = null;
+                _hoverIsHand = true;
+                Win32.SetCursor(_cursorHand != 0 ? _cursorHand : _cursorArrow);
+                if (_hwnd != 0) Win32.SetCapture(_hwnd);
+                KickAnimations();
+                return true;
+            }
+        }
         if (topHit != null && topHit.Id.EndsWith("_mute", StringComparison.Ordinal))
         {
             _pressedHitId = topHit.Id;
@@ -2069,7 +2245,15 @@ internal sealed unsafe class MainWindow : IDisposable
         _lastSliderDispatchTick = Environment.TickCount64;
 
         Win32.SetCapture(_hwnd);
-        _ = _engine.SetSessionVolumeAsync(slider.SessionId, vol, commitMemory: false);
+        if (string.Equals(slider.SessionId, "__setting_duck_vol__", StringComparison.Ordinal))
+        {
+            int snappedPct = Math.Clamp((int)MathF.Round((5f + vol * 75f) / 5f) * 5, 5, 80);
+            _stateStore.UpdateSettings(s => s.DuckVolumePercent = snappedPct);
+        }
+        else
+        {
+            _ = _engine.SetSessionVolumeAsync(slider.SessionId, vol, commitMemory: false);
+        }
         RequestRepaint();
         return true;
     }
@@ -2078,6 +2262,27 @@ internal sealed unsafe class MainWindow : IDisposable
     {
         int x = unchecked((short)(lParam & 0xFFFF));
         int y = unchecked((short)((lParam >> 16) & 0xFFFF));
+
+        if (_draggingPrioAppKey != null)
+        {
+            string draggedKey = _draggingPrioAppKey;
+            int fromIdx = _draggingPrioStartIdx;
+            int toIdx = _draggingPrioTargetIdx;
+            _draggingPrioAppKey = null;
+            _draggingPrioStartIdx = -1;
+            _draggingPrioTargetIdx = -1;
+            Win32.ReleaseCapture();
+
+            if (fromIdx >= 0 && toIdx >= 0 && fromIdx != toIdx && toIdx < _priorityApps.Count)
+            {
+                string anchorKey = _priorityApps[toIdx].AppKey;
+                bool placeBefore = toIdx < fromIdx;
+                if (_stateStore.MovePriorityAppRelativeTo(draggedKey, anchorKey, placeBefore))
+                    TriggerPriorityMoveFeedback(draggedKey, movedUp: placeBefore);
+            }
+            RequestRepaint();
+            return;
+        }
 
         if (_pendingCardDragSessionId != null)
         {
@@ -2102,7 +2307,15 @@ internal sealed unsafe class MainWindow : IDisposable
             _draggingSessionId = null;
             _pressedHitId = null;
             Win32.ReleaseCapture();
-            _ = _engine.SetSessionVolumeAsync(targetSession, finalVol, commitMemory: true);
+            if (string.Equals(targetSession, "__setting_duck_vol__", StringComparison.Ordinal))
+            {
+                int snappedPct = Math.Clamp((int)MathF.Round((5f + finalVol * 75f) / 5f) * 5, 5, 80);
+                _stateStore.UpdateSettings(s => s.DuckVolumePercent = snappedPct);
+            }
+            else
+            {
+                _ = _engine.SetSessionVolumeAsync(targetSession, finalVol, commitMemory: true);
+            }
             RequestRepaint();
             return;
         }
@@ -2176,10 +2389,13 @@ internal sealed unsafe class MainWindow : IDisposable
     private int GetTopChromeHeight()
         => S(62) + (ShouldShowUpdateBar() ? S(44) : 0);
 
+    private int GetBottomStatusBarHeight()
+        => S(34);
+
     private void ClampScroll()
     {
         int topH = GetTopChromeHeight();
-        int viewH = Math.Max(1, _clientH - topH);
+        int viewH = Math.Max(1, _clientH - topH - GetBottomStatusBarHeight());
         int maxScroll = Math.Max(0, _contentTotalH - viewH);
         _scrollTargetY = Math.Clamp(_scrollTargetY, 0, maxScroll);
         _scrollYFloat = Math.Clamp(_scrollYFloat, 0f, maxScroll);
@@ -2244,17 +2460,17 @@ internal sealed unsafe class MainWindow : IDisposable
             int headerH = S(62);
             int barH = ShouldShowUpdateBar() ? S(44) : 0;
             int topChromeH = headerH + barH;
-            int dockH = S(32);
-            int dockY = h - S(14) - dockH;
+            int dockH = GetBottomStatusBarHeight();
+            int dockY = h - dockH;
             _bodyClipTop = topChromeH;
-            _bodyClipBottom = Math.Max(topChromeH, dockY - S(4));
+            _bodyClipBottom = Math.Max(topChromeH, dockY);
 
             DrawScrollableBody(w, h, topChromeH, nowMs);
 
             if (_activeTab == TabKind.Settings && _pendingScrollToBrowserBridge)
             {
                 _pendingScrollToBrowserBridge = false;
-                int viewH = Math.Max(1, h - topChromeH);
+                int viewH = Math.Max(1, dockY - topChromeH);
                 int maxScroll = Math.Max(0, _contentTotalH - viewH);
                 int centeredScroll = _settingsBridgeSectionOffset + S(82) - viewH / 2;
                 int clamped = Math.Clamp(centeredScroll, 0, maxScroll);
@@ -2341,12 +2557,8 @@ internal sealed unsafe class MainWindow : IDisposable
 
         int titleX = padX + iconSz + S(10);
 
-        // Right cluster: optional Hook Off / Game Guard badge + Exit button
-        int exitW = Math.Clamp(_d2d.MeasureTextWidth(Strings.BtnExit, 12, Win32.FW_SEMIBOLD, _dpi) + S(28), S(72), S(112));
-        int exitH = S(32);
-        int exitY = (headerH - exitH) / 2;
-        int exitX = w - padX - exitW;
-        int rightEdge = exitX - S(8);
+        // Right cluster: optional Hook Off / Game Guard badge
+        int rightEdge = w - padX;
 
         if (!_settings.MediaHookEnabled)
         {
@@ -2482,14 +2694,21 @@ internal sealed unsafe class MainWindow : IDisposable
                 t.Id,
                 () => SwitchToTab(capturedKind)));
         }
-
-        DrawActionButton("btn_exit", Strings.BtnExit, exitX, exitY, exitW, exitH,
-            Theme.BgCard, Theme.BgControlHover, Theme.TextSecondary, Theme.BorderSubtle,
-            () => ExitRequested?.Invoke(), scrollable: false);
     }
 
     private void DrawFloatingBottomDock(int w, int dockY, int dockH)
     {
+        // Dedicated full-width fixed bottom status bar (never overlaps scrollable content)
+        _d2d.FillRect(0, dockY, w, dockH, Theme.BgHeader, Theme.HeaderBgAlpha);
+        _d2d.FillRect(0, dockY, w, 1, Theme.BorderSubtle);
+
+        // Shield clicks from falling through to anything below
+        _hitRegions.Add(new HitRegion(
+            new Win32.RECT { Left = 0, Top = dockY, Right = w, Bottom = dockY + dockH },
+            "dock_bar_bg",
+            () => { },
+            IsButton: false));
+
         var (browsers, tabs) = _bridgeServer.GetStatusSnapshot();
         string bridgeText = browsers > 0
             ? Strings.BadgeBridgeConnected(browsers, tabs)
@@ -2503,57 +2722,24 @@ internal sealed unsafe class MainWindow : IDisposable
 
         var sleepRem = _engine.GetSleepTimerRemaining();
         bool hasSleep = sleepRem.HasValue && sleepRem.Value > TimeSpan.Zero;
-        string rightText = hasSleep
-            ? $"{(int)sleepRem!.Value.TotalMinutes:D2}:{sleepRem.Value.Seconds:D2}"
-            : (_settings.MediaHookEnabled ? Strings.DockMediaKeysOn : Strings.BadgeMediaHookOff);
-        uint rightCol = hasSleep ? Theme.Amber : (_settings.MediaHookEnabled ? Theme.TextSecondary : Theme.Red);
+        string sleepText = hasSleep ? $"{(int)sleepRem!.Value.TotalMinutes:D2}:{sleepRem.Value.Seconds:D2}" : string.Empty;
+        string hookText = _settings.MediaHookEnabled ? Strings.DockMediaKeysOn : Strings.BadgeMediaHookOff;
+        uint hookCol = _settings.MediaHookEnabled ? Theme.TextSecondary : Theme.Red;
 
-        int seg1W = Math.Max(S(96), _d2d.MeasureTextWidth(bridgeText, 10, Win32.FW_SEMIBOLD, _dpi) + S(26));
-        int seg2W = Math.Clamp(_d2d.MeasureTextWidth(devShort, 10, Win32.FW_SEMIBOLD, _dpi) + S(34), S(96), S(205));
-        int seg3W = Math.Max(S(84), _d2d.MeasureTextWidth(rightText, 10, Win32.FW_SEMIBOLD, _dpi) + (hasSleep ? S(30) : S(20)));
+        int padX = S(16);
+        int innerY = dockY + S(5);
+        int innerH = dockH - S(10);
 
-        int padH = S(10);
-        int divSpace = S(12);
-        int maxInnerW = Math.Max(S(240), w - S(32) - padH * 2 - divSpace * 2);
-        int sumSegW = seg1W + seg2W + seg3W;
-        if (sumSegW > maxInnerW)
-        {
-            float scale = (float)maxInnerW / sumSegW;
-            seg1W = Math.Max(S(64), (int)MathF.Floor(seg1W * scale));
-            seg2W = Math.Max(S(64), (int)MathF.Floor(seg2W * scale));
-            seg3W = Math.Max(S(56), maxInnerW - seg1W - seg2W);
-        }
-        int dockW = padH * 2 + seg1W + seg2W + seg3W + divSpace * 2;
-        int dockX = (w - dockW) / 2;
-        float radius = dockH * 0.5f;
-
-        // Subtle drop shadow + glass capsule
-        _d2d.FillRoundedRect(dockX - S(2), dockY + S(3), dockW + S(4), dockH + S(4), radius + S(2),
-            0x000000, Theme.IsLight ? 0.14f : 0.42f);
-        _d2d.FillAndStrokeRoundedRect(dockX, dockY, dockW, dockH, radius,
-            Theme.BgCardElevated, 0.96f, Theme.BorderStrong, 0.9f, 1.1f);
-
-        // Non-interactive capsule shield so underlying scroll items never leak clicks through gaps
-        _hitRegions.Add(new HitRegion(
-            new Win32.RECT { Left = dockX, Top = dockY, Right = dockX + dockW, Bottom = dockY + dockH },
-            "dock_capsule",
-            () => { },
-            IsButton: false));
-
-        int x1 = dockX + padH;
-        int x2 = x1 + seg1W + divSpace;
-        int x3 = x2 + seg2W + divSpace;
-        int innerY = dockY + S(4);
-        int innerH = dockH - S(8);
-
-        // Segment 1: Browser Bridge (jump to Settings -> Browser Bridge card)
+        // Left: Browser Bridge status
+        int seg1W = Math.Clamp(_d2d.MeasureTextWidth(bridgeText, 10, Win32.FW_SEMIBOLD, _dpi) + S(28), S(90), Math.Max(S(120), w / 3));
+        int x1 = padX;
         float hov1 = GetHoverT("dock_bridge");
         if (hov1 > 0.01f)
-            _d2d.FillRoundedRect(x1, innerY, seg1W, innerH, innerH * 0.5f, bridgeCol, 0.16f * hov1);
+            _d2d.FillRoundedRect(x1, innerY, seg1W, innerH, SF(6), bridgeCol, 0.14f * hov1);
 
         int dotSz = S(6);
-        _d2d.FillCircle(x1 + S(6), dockY + (dockH - dotSz) * 0.5f, dotSz, bridgeCol);
-        _d2d.DrawText(bridgeText, x1 + S(16), dockY, x1 + seg1W - S(4), dockY + dockH,
+        _d2d.FillCircle(x1 + S(8), dockY + (dockH - dotSz) * 0.5f, dotSz, bridgeCol);
+        _d2d.DrawText(bridgeText, x1 + S(18), dockY, x1 + seg1W - S(6), dockY + dockH,
             10, Win32.FW_SEMIBOLD, bridgeCol, _dpi);
         _hitRegions.Add(new HitRegion(
             new Win32.RECT { Left = x1, Top = dockY, Right = x1 + seg1W, Bottom = dockY + dockH },
@@ -2562,7 +2748,7 @@ internal sealed unsafe class MainWindow : IDisposable
             {
                 SwitchToTab(TabKind.Settings);
                 _pendingScrollToBrowserBridge = true;
-                int viewH = Math.Max(1, _clientH - GetTopChromeHeight());
+                int viewH = Math.Max(1, _clientH - GetTopChromeHeight() - GetBottomStatusBarHeight());
                 int destScroll = _settingsBridgeSectionOffset > 0
                     ? Math.Max(0, _settingsBridgeSectionOffset + S(82) - viewH / 2)
                     : 0;
@@ -2576,64 +2762,63 @@ internal sealed unsafe class MainWindow : IDisposable
                 }
             }));
 
-        // Divider 1
-        _d2d.FillRect(x1 + seg1W + divSpace / 2, dockY + S(8), 1, dockH - S(16), Theme.BorderSubtle);
+        // Right: Media Keys status (+ optional Sleep Timer pill to its left)
+        int hookW = Math.Max(S(80), _d2d.MeasureTextWidth(hookText, 10, Win32.FW_SEMIBOLD, _dpi) + S(20));
+        int hookX = w - padX - hookW;
+        float hovHook = GetHoverT("dock_hook");
+        if (hovHook > 0.01f)
+            _d2d.FillRoundedRect(hookX, innerY, hookW, innerH, SF(6), _settings.MediaHookEnabled ? Theme.BgControlHover : Theme.RedSoft, hovHook);
+        _d2d.DrawText(hookText, hookX + S(6), dockY, hookX + hookW - S(6), dockY + dockH,
+            10, Win32.FW_SEMIBOLD, hookCol, _dpi, centered: true);
+        _hitRegions.Add(new HitRegion(
+            new Win32.RECT { Left = hookX, Top = dockY, Right = hookX + hookW, Bottom = dockY + dockH },
+            "dock_hook",
+            () => _stateStore.UpdateSettings(s => s.MediaHookEnabled = !s.MediaHookEnabled)));
 
-        // Segment 2: Active Audio Device
-        bool canPickDevice = activeTarget != null &&
-                             !_snapshot.IsNowPlayingClosed &&
-                             _engine.IsPerAppAudioRoutingSupported &&
-                             activeTarget.ProcessIds.Length > 0;
-        float hov2 = canPickDevice ? GetHoverT("dock_dev") : 0f;
-        if (hov2 > 0.01f)
-            _d2d.FillRoundedRect(x2, innerY, seg2W, innerH, innerH * 0.5f, devCol, 0.18f * hov2);
-
-        _d2d.DrawAudioSwitchGlyph(x2 + S(13), dockY + dockH * 0.5f, S(14), devCol, _dpi);
-        _d2d.DrawText(devShort, x2 + S(22), dockY, x2 + seg2W - S(6), dockY + dockH,
-            10, Win32.FW_SEMIBOLD, devCol, _dpi);
-
-        if (canPickDevice && activeTarget != null)
-        {
-            var captured = activeTarget;
-            _hitRegions.Add(new HitRegion(
-                new Win32.RECT { Left = x2, Top = dockY, Right = x2 + seg2W, Bottom = dockY + dockH },
-                "dock_dev",
-                () => OpenSessionOutputDeviceMenu(captured, new Win32.RECT { Left = x2, Top = dockY, Right = x2 + seg2W, Bottom = dockY + dockH })));
-        }
-
-        // Divider 2
-        _d2d.FillRect(x2 + seg2W + divSpace / 2, dockY + S(8), 1, dockH - S(16), Theme.BorderSubtle);
-
-        // Segment 3: Sleep Timer or Hook Status
-        int seg3MaxRight = Math.Min(x3 + seg3W, dockX + dockW - padH);
+        int rightLimit = hookX - S(8);
         if (hasSleep)
         {
-            float hov3 = GetHoverT("dock_sleep");
-            if (hov3 > 0.01f)
-                _d2d.FillRoundedRect(x3, innerY, seg3MaxRight - x3, innerH, innerH * 0.5f, Theme.Amber, 0.17f * hov3);
+            int sleepW = Math.Max(S(68), _d2d.MeasureTextWidth(sleepText, 10, Win32.FW_SEMIBOLD, _dpi) + S(28));
+            int sleepX = rightLimit - sleepW;
+            float hovSleep = GetHoverT("dock_sleep");
+            _d2d.FillRoundedRect(sleepX, innerY, sleepW, innerH, SF(6), Theme.AmberSoft, 0.72f + 0.28f * hovSleep);
+            _d2d.DrawClockGlyph(sleepX + S(8), dockY + (dockH - S(11)) * 0.5f, S(11), Theme.Amber, _dpi);
+            _d2d.DrawText(sleepText, sleepX + S(22), dockY, sleepX + sleepW - S(6), dockY + dockH,
+                10, Win32.FW_SEMIBOLD, Theme.Amber, _dpi);
             _hitRegions.Add(new HitRegion(
-                new Win32.RECT { Left = x3, Top = dockY, Right = seg3MaxRight, Bottom = dockY + dockH },
+                new Win32.RECT { Left = sleepX, Top = dockY, Right = sleepX + sleepW, Bottom = dockY + dockH },
                 "dock_sleep",
                 () => _engine.CancelSleepTimer()));
-        }
-        else if (!_settings.MediaHookEnabled)
-        {
-            _hitRegions.Add(new HitRegion(
-                new Win32.RECT { Left = x3, Top = dockY, Right = seg3MaxRight, Bottom = dockY + dockH },
-                "dock_hook",
-                () => _stateStore.UpdateSettings(s => s.MediaHookEnabled = true)));
+            rightLimit = sleepX - S(8);
         }
 
-        if (hasSleep)
+        // Center: Active Output Device
+        int leftLimit = x1 + seg1W + S(10);
+        int availCenter = Math.Max(0, rightLimit - leftLimit);
+        if (availCenter >= S(72))
         {
-            _d2d.DrawClockGlyph(x3 + S(8), dockY + (dockH - S(11)) * 0.5f, S(11), rightCol, _dpi);
-            _d2d.DrawText(rightText, x3 + S(22), dockY, seg3MaxRight - S(6), dockY + dockH,
-                10, Win32.FW_SEMIBOLD, rightCol, _dpi);
-        }
-        else
-        {
-            _d2d.DrawText(rightText, x3 + S(4), dockY, seg3MaxRight - S(4), dockY + dockH,
-                10, Win32.FW_SEMIBOLD, rightCol, _dpi, centered: true);
+            int seg2W = Math.Clamp(_d2d.MeasureTextWidth(devShort, 10, Win32.FW_SEMIBOLD, _dpi) + S(32), S(72), Math.Min(S(290), availCenter));
+            int x2 = Math.Clamp((w - seg2W) / 2, leftLimit, Math.Max(leftLimit, rightLimit - seg2W));
+            bool canPickDevice = activeTarget != null &&
+                                 !_snapshot.IsNowPlayingClosed &&
+                                 _engine.IsPerAppAudioRoutingSupported &&
+                                 activeTarget.ProcessIds.Length > 0;
+            float hov2 = canPickDevice ? GetHoverT("dock_dev") : 0f;
+            if (hov2 > 0.01f)
+                _d2d.FillRoundedRect(x2, innerY, seg2W, innerH, SF(6), devCol, 0.16f * hov2);
+
+            _d2d.DrawAudioSwitchGlyph(x2 + S(13), dockY + dockH * 0.5f, S(14), devCol, _dpi);
+            _d2d.DrawText(devShort, x2 + S(23), dockY, x2 + seg2W - S(6), dockY + dockH,
+                10, Win32.FW_SEMIBOLD, devCol, _dpi);
+
+            if (canPickDevice && activeTarget != null)
+            {
+                var captured = activeTarget;
+                _hitRegions.Add(new HitRegion(
+                    new Win32.RECT { Left = x2, Top = dockY, Right = x2 + seg2W, Bottom = dockY + dockH },
+                    "dock_dev",
+                    () => OpenSessionOutputDeviceMenu(captured, new Win32.RECT { Left = x2, Top = dockY, Right = x2 + seg2W, Bottom = dockY + dockH })));
+            }
         }
     }
 
@@ -2907,7 +3092,8 @@ internal sealed unsafe class MainWindow : IDisposable
             slideOffsetX = _tabSlideDir * S(26) * (1f - ease);
         }
 
-        _d2d.PushClip(0, headerH, w, h - headerH);
+        int bodyViewH = Math.Max(1, _bodyClipBottom - headerH);
+        _d2d.PushClip(0, headerH, w, bodyViewH);
         bool didTabSlide = MathF.Abs(slideOffsetX) > 0.25f;
         if (didTabSlide)
             _d2d.PushTransform(Direct2D.D2D1_MATRIX_3X2_F.Translation(slideOffsetX, 0f));
@@ -2926,11 +3112,11 @@ internal sealed unsafe class MainWindow : IDisposable
             _d2d.PopTransform();
         _d2d.PopClip();
 
-        // Bottom clearance keeps content readable above floating dock pill
-        _contentTotalH = (y - startY) + S(74);
+        // Bottom breathing padding above fixed bottom status bar
+        _contentTotalH = (y - startY) + S(24);
         ClampScroll();
 
-        int viewH = h - headerH;
+        int viewH = bodyViewH;
         if (_contentTotalH > viewH && viewH > 20)
         {
             float ratio = (float)viewH / _contentTotalH;
@@ -3003,10 +3189,10 @@ internal sealed unsafe class MainWindow : IDisposable
         {
             _sessGridX = x;
             _sessGridContentTop = y + _scrollY;
-            bool twoCol = w >= S(620);
+            bool twoCol = w >= S(620) && _snapshot.Sessions.Count >= 2;
             int colGap = S(10);
             int colW = twoCol ? (w - colGap) / 2 : w;
-            int cardH = S(112);
+            int cardH = S(108);
             int rowGap = S(10);
 
             _sessGridTwoCol = twoCol;
@@ -3192,13 +3378,13 @@ internal sealed unsafe class MainWindow : IDisposable
             string focusId = $"multi_focus_{s.SessionId}";
             float focusHovT = GetHoverT(focusId);
 
-            uint borderRgb = isLocked ? Theme.Amber : (isPriority ? Theme.Accent : Theme.Green);
+            uint borderRgb = isLocked ? Theme.Amber : (isPriority ? Theme.Accent : Theme.BorderStrong);
             uint cardBg = isPriority
-                ? Theme.BlendRgb(Theme.BgCardElevated, borderRgb, Theme.IsLight ? 0.06f : 0.11f)
+                ? Theme.BlendRgb(Theme.BgCardElevated, borderRgb, Theme.IsLight ? 0.05f : 0.09f)
                 : Theme.BgCardElevated;
 
             _d2d.FillAndStrokeRoundedRect(cx, y, cw, cardH, SF(14),
-                cardBg, 1f, borderRgb, isPriority ? 0.88f : 0.68f, isPriority ? 1.5f : 1.15f);
+                cardBg, 1f, borderRgb, isPriority ? 0.72f : 0.85f, isPriority ? 1.35f : 1f);
 
             // Soft clipped aura highlight
             _d2d.PushClip(cx, y, cw, cardH);
@@ -3350,22 +3536,22 @@ internal sealed unsafe class MainWindow : IDisposable
             ? Theme.BorderSubtle
             : (isLocked
                 ? Theme.Amber
-                : (playing.IsEffectivelyPlaying ? Theme.Green : Theme.BorderStrong));
+                : (isPriorityTarget || playing.IsEffectivelyPlaying ? Theme.Accent : Theme.BorderStrong));
 
         string? devId = (!isClosed && playing != null) ? _engine.GetSessionOutputDeviceId(playing.SessionId) : null;
         uint devColor = GetEffectiveDeviceColor(devId);
 
         _d2d.FillAndStrokeRoundedRect(x, y, w, cardH, SF(14),
             Theme.BgCardElevated, 1f,
-            borderColor, playing == null || isClosed ? 1f : 0.78f, 1.35f);
+            borderColor, playing == null || isClosed ? 1f : 0.62f, 1.25f);
 
-        // Soft clipped ambient Aura Deck radial glows (smoothly crossfading colors)
+        // Soft clipped ambient Aura Deck radial glows (cohesive Accent/Amber glow, never competing green border)
         _d2d.PushClip(x, y, w, cardH);
-        uint targetAura = (playing != null && !isClosed && playing.IsEffectivelyPlaying) ? Theme.Green : Theme.Accent;
+        uint targetAura = isLocked ? Theme.Amber : Theme.Accent;
         uint leftAura = GetAnimatedHeroAura(targetAura);
-        _d2d.FillRadialAura(x + S(52), y + cardH * 0.4f, S(180), S(120), leftAura, Theme.IsLight ? 0.10f : 0.16f);
+        _d2d.FillRadialAura(x + S(52), y + cardH * 0.4f, S(180), S(120), leftAura, Theme.IsLight ? 0.08f : 0.13f);
         if (playing != null && !isClosed)
-            _d2d.FillRadialAura(x + w - S(90), y + cardH * 0.65f, S(160), S(110), devColor, Theme.IsLight ? 0.08f : 0.13f);
+            _d2d.FillRadialAura(x + w - S(90), y + cardH * 0.65f, S(160), S(110), devColor, Theme.IsLight ? 0.07f : 0.11f);
         _d2d.PopClip();
 
         float targetGlow = !isClosed && playing != null && string.Equals(_highlightTargetSessionId, playing.SessionId, StringComparison.Ordinal)
@@ -3373,7 +3559,7 @@ internal sealed unsafe class MainWindow : IDisposable
             : 0f;
         if (targetGlow > 0.01f)
         {
-            uint glowColor = isLocked ? Theme.Amber : (playing!.IsEffectivelyPlaying ? Theme.Green : Theme.Accent);
+            uint glowColor = isLocked ? Theme.Amber : Theme.Accent;
             _d2d.DrawCardGlow(x, y, w, cardH, SF(14), glowColor, targetGlow, Theme.IsLight, _dpi);
         }
 
@@ -3428,7 +3614,7 @@ internal sealed unsafe class MainWindow : IDisposable
             if (showDevPill)
             {
                 string devLabel = ResolveShortDeviceLabel(devId);
-                int devPillW = Math.Clamp(_d2d.MeasureTextWidth(devLabel, 10, Win32.FW_SEMIBOLD, _dpi) + S(34), S(96), S(162));
+                int devPillW = Math.Clamp(_d2d.MeasureTextWidth(devLabel, 10, Win32.FW_SEMIBOLD, _dpi) + S(34), S(96), S(215));
                 devPillX = prevX - S(10) - devPillW;
                 int devPillH = S(30);
                 int devPillY = rowCenterY - devPillH / 2;
@@ -3479,31 +3665,50 @@ internal sealed unsafe class MainWindow : IDisposable
         }
 
         int textX = x + pad + iconBox + S(16);
-        bool isWeb = IsBrowserOrigin(playing.AppKey, playing.IsBrowser);
-        int globeSz = isWeb ? S(13) : 0;
-        int globeGap = isWeb ? S(5) : 0;
-        int arrowSz = isClosed ? 0 : S(13);
-        int arrowGap = isClosed ? 0 : S(6);
-        int titleW = _d2d.MeasureTextWidth(playing.DisplayName, 16, Win32.FW_BOLD, _dpi) + S(6);
-        int nameMaxRight = Math.Clamp(textX + titleW, textX, Math.Max(textX, textRight - globeSz - globeGap - arrowSz - arrowGap));
+        string mediaTitle = playing.FormattedMediaTitle;
+        bool hasDistinctMediaTitle = !string.IsNullOrWhiteSpace(mediaTitle) &&
+                                     !string.Equals(mediaTitle.Trim(), playing.DisplayName.Trim(), StringComparison.OrdinalIgnoreCase);
+        string primaryHeadline = hasDistinctMediaTitle ? mediaTitle : playing.DisplayName;
 
-        _d2d.DrawText(playing.DisplayName, textX, y + S(18), nameMaxRight, y + S(44), 16, Win32.FW_BOLD,
+        // Line 1: Media title prominent (or app name when no separate track title exists)
+        int eqReserve = (!isClosed && playing.IsEffectivelyPlaying) ? S(24) : 0;
+        _d2d.DrawText(primaryHeadline, textX, y + S(16), textRight - eqReserve, y + S(42), 15, Win32.FW_BOLD,
             Theme.BlendRgb(Theme.TextPrimary, Theme.Accent, focusHov), _dpi);
 
-        int bx = nameMaxRight + S(2);
+        if (!isClosed && playing.IsEffectivelyPlaying)
+        {
+            int headlineW = Math.Min(_d2d.MeasureTextWidth(primaryHeadline, 15, Win32.FW_BOLD, _dpi) + S(8), Math.Max(0, textRight - eqReserve - textX));
+            int eqX = textX + headlineW;
+            if (eqX + S(18) <= textRight)
+            {
+                bool animEq = !_settings.ReducedAnimations;
+                _d2d.DrawEqBars(eqX, y + S(21), S(15), Theme.Green, Environment.TickCount64, animEq, _dpi);
+                if (animEq && y + cardH > headerH)
+                    _renderedAnimatedEq = true;
+            }
+        }
+
+        // Line 2: App name + browser/focus glyph + status pill + priority/lock pill
+        int bx = textX;
+        if (hasDistinctMediaTitle)
+        {
+            int appNameW = Math.Min(_d2d.MeasureTextWidth(playing.DisplayName, 12, Win32.FW_SEMIBOLD, _dpi) + S(4), Math.Max(S(50), (textRight - textX) / 2));
+            _d2d.DrawText(playing.DisplayName, bx, y + S(46), bx + appNameW, y + S(66), 12, Win32.FW_SEMIBOLD, Theme.TextSecondary, _dpi);
+            bx += appNameW + S(4);
+        }
+
+        bool isWeb = IsBrowserOrigin(playing.AppKey, playing.IsBrowser);
+        int globeSz = isWeb ? S(12) : 0;
+        int arrowSz = isClosed ? 0 : S(12);
         if (isWeb && bx + globeSz <= textRight)
         {
-            _d2d.DrawGlobeGlyph(bx, y + S(24), globeSz, Theme.TextMuted, _dpi);
-            bx += globeSz + globeGap;
+            _d2d.DrawGlobeGlyph(bx, y + S(50), globeSz, Theme.TextMuted, _dpi);
+            bx += globeSz + S(5);
         }
         if (!isClosed && bx + arrowSz <= textRight)
         {
-            _d2d.DrawFocusArrowGlyph(bx, y + S(24), arrowSz, Theme.BlendRgb(Theme.TextMuted, Theme.Accent, focusHov), _dpi);
+            _d2d.DrawFocusArrowGlyph(bx, y + S(50), arrowSz, Theme.BlendRgb(Theme.TextMuted, Theme.Accent, focusHov), _dpi);
             bx += arrowSz + S(8);
-        }
-        else
-        {
-            bx += S(4);
         }
 
         (string statusText, uint statusFg, uint statusBg) = isClosed
@@ -3514,32 +3719,21 @@ internal sealed unsafe class MainWindow : IDisposable
                     ? (Strings.StatusMuted, Theme.Red, Theme.RedSoft)
                     : (Strings.StatusPaused, Theme.TextSecondary, Theme.BgControl)));
 
-        int statusPillW = Math.Max(S(54), _d2d.MeasureTextWidth(statusText, 10, Win32.FW_SEMIBOLD, _dpi) + S(18));
+        int statusPillW = Math.Max(S(52), _d2d.MeasureTextWidth(statusText, 10, Win32.FW_SEMIBOLD, _dpi) + S(18));
         if (bx + statusPillW <= textRight)
-            bx += DrawPillBadge(bx, y + S(20), statusText, statusFg, statusBg) + S(6);
+            bx += DrawPillBadge(bx, y + S(46), statusText, statusFg, statusBg) + S(6);
 
         if (isLocked || isPriorityTarget)
         {
             string badgeText = isLocked ? Strings.ModeManualLock : Strings.BadgePriorityTarget;
-            int badgePillW = Math.Max(S(54), _d2d.MeasureTextWidth(badgeText, 10, Win32.FW_SEMIBOLD, _dpi) + S(18));
+            int badgePillW = Math.Max(S(52), _d2d.MeasureTextWidth(badgeText, 10, Win32.FW_SEMIBOLD, _dpi) + S(18));
             if (bx + badgePillW <= textRight)
             {
-                bx += DrawPillBadge(bx, y + S(20), badgeText,
+                DrawPillBadge(bx, y + S(46), badgeText,
                     isLocked ? Theme.Amber : Theme.Accent,
-                    isLocked ? Theme.AmberSoft : Theme.AccentSoft) + S(8);
+                    isLocked ? Theme.AmberSoft : Theme.AccentSoft);
             }
         }
-
-        // Playing equalizer badge (animated at ~30 FPS only while visible & playing)
-        if (!isClosed && playing.IsEffectivelyPlaying && bx + S(18) <= textRight)
-        {
-            bool animEq = !_settings.ReducedAnimations;
-            _d2d.DrawEqBars(bx, y + S(22), S(16), Theme.Green, Environment.TickCount64, animEq, _dpi);
-            if (animEq && y + cardH > headerH)
-                _renderedAnimatedEq = true;
-        }
-
-        _d2d.DrawText(playing.FormattedMediaTitle, textX, y + S(48), textRight, y + S(70), 13, Win32.FW_MEDIUM, Theme.TextSecondary, _dpi);
 
         string sourceLabel = playing.Source switch
         {
@@ -3788,7 +3982,7 @@ internal sealed unsafe class MainWindow : IDisposable
         uint priorityColor = isLocked ? Theme.Amber : Theme.Accent;
 
         uint baseBg = isTarget
-            ? Theme.BlendRgb(Theme.BgCardElevated, priorityColor, Theme.IsLight ? 0.06f : 0.11f)
+            ? Theme.BlendRgb(Theme.BgCardElevated, priorityColor, Theme.IsLight ? 0.04f : 0.07f)
             : Theme.BgCard;
         uint bg = Theme.BlendRgb(baseBg, Theme.BgCardHover, focusHov * 0.65f);
         if (dragLift > 0.01f)
@@ -3796,15 +3990,19 @@ internal sealed unsafe class MainWindow : IDisposable
 
         uint border = isTarget
             ? priorityColor
-            : Theme.BlendRgb(Theme.BorderSubtle, Theme.Accent, focusHov);
+            : Theme.BlendRgb(Theme.BorderSubtle, Theme.Accent, focusHov * 0.70f);
         if (dragLift > 0.01f)
             border = Theme.BlendRgb(border, Theme.Accent, 0.92f * dragLift);
 
-        float borderAlpha = isTarget ? 0.90f : (dragLift > 0.01f ? 0.95f : 1f);
-        float strokeW = isTarget || dragLift > 0.35f ? 1.5f : 1f;
+        float borderAlpha = isTarget ? 0.52f : (dragLift > 0.01f ? 0.90f : 0.90f);
+        float strokeW = isTarget || dragLift > 0.35f ? 1.2f : 1f;
 
-        _d2d.FillAndStrokeRoundedRect(x, y, w, h, SF(14),
+        _d2d.FillAndStrokeRoundedRect(x, y, w, h, SF(12),
             bg, 1f, border, borderAlpha, strokeW);
+
+        // Crisp left target indicator accent bar instead of loud heavy border
+        if (isTarget)
+            _d2d.FillRoundedRect(x + S(3), y + S(12), S(3), h - S(24), SF(1.5f), priorityColor, 0.95f);
 
         if (dragLift > 0.02f)
         {
@@ -3887,9 +4085,9 @@ internal sealed unsafe class MainWindow : IDisposable
 
         _d2d.DrawText(session.FormattedMediaTitle, textX, y + S(32), textRight, y + S(50), 11, Win32.FW_NORMAL, Theme.TextSecondary, _dpi);
 
-        // Bottom control row: [Thick C1 Volume Bar] [⇄ Device Color Button] [⊘ Ignore]
-        int botY = y + h - pad - S(28);
-        int smallSz = S(28);
+        // Bottom control row: [Sleek Volume Bar] [⇄ Device Color Button] [⊘ Ignore]
+        int smallSz = S(26);
+        int botY = y + h - pad - smallSz;
         int ignX = x + w - pad - smallSz;
         bool showOutBtn = _engine.IsPerAppAudioRoutingSupported && session.ProcessIds.Length > 0;
         int outX = showOutBtn ? ignX - S(6) - smallSz : ignX;
@@ -4170,12 +4368,30 @@ internal sealed unsafe class MainWindow : IDisposable
     private int DrawAppsTab(int x, int y, int w, int headerH, double nowMs)
     {
         y = DrawStatusBannerIfActive(x, y, w);
+        _lastVisiblePrioKeys.Clear();
 
+        // Count filter badges
+        var activeAppKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (int s = 0; s < _snapshot.Sessions.Count; s++)
+            activeAppKeys.Add(_snapshot.Sessions[s].AppKey);
+
+        int countAll = _priorityApps.Count;
+        int countActive = 0, countDesktop = 0, countWeb = 0;
+        for (int i = 0; i < _priorityApps.Count; i++)
+        {
+            var a = _priorityApps[i];
+            if (activeAppKeys.Contains(a.AppKey)) countActive++;
+            if (IsBrowserOrigin(a.AppKey)) countWeb++;
+            else countDesktop++;
+        }
+        int countIgnored = _settings.IgnoredApps.Count;
+
+        // Top header + Reset History button
         int clearW = Math.Clamp(_d2d.MeasureTextWidth(Strings.BtnResetHistory, 11, Win32.FW_SEMIBOLD, _dpi) + S(22), S(110), S(200));
-        _d2d.DrawText($"{Strings.SecPriorityList} ({_priorityApps.Count})", x, y, x + w - clearW - S(10), y + S(20),
+        _d2d.DrawText($"{Strings.SecPriorityList} ({countAll})", x, y, x + w - clearW - S(10), y + S(20),
             11, Win32.FW_BOLD, Theme.TextMuted, _dpi);
 
-        if (_priorityApps.Count > 0 && y + S(24) > headerH)
+        if (countAll > 0 && y + S(24) > headerH)
         {
             DrawActionButton("btn_clear_hist", Strings.BtnResetHistory, x + w - clearW, y - S(3), clearW, S(26),
                 Theme.BgCard, Theme.RedSoft, Theme.Red, Theme.BorderSubtle,
@@ -4185,10 +4401,136 @@ internal sealed unsafe class MainWindow : IDisposable
                     _stateStore.ClearPriorityHistory();
                 }, ptSize: 11);
         }
-        y += S(24);
+        y += S(28);
 
-        if (_priorityApps.Count == 0)
+        // Search input box
+        int searchH = S(34);
+        float searchHov = GetHoverT("apps_search");
+        uint searchBorder = _appsSearchFocused
+            ? Theme.Accent
+            : Theme.BlendRgb(Theme.BorderSubtle, Theme.BorderStrong, searchHov);
+        _d2d.FillAndStrokeRoundedRect(x, y, w, searchH, SF(9),
+            Theme.BgCard, Theme.CardBgAlpha, searchBorder, 1f, _appsSearchFocused ? 1.35f : 1f);
+        _d2d.DrawSearchGlyph(x + S(12), y + (searchH - S(13)) * 0.5f, S(13),
+            _appsSearchFocused ? Theme.Accent : Theme.TextMuted, _dpi);
+
+        int searchClearW = !string.IsNullOrEmpty(_appsSearchText) ? S(28) : 0;
+        int searchTextLeft = x + S(32);
+        int searchTextRight = x + w - S(10) - searchClearW;
+        if (string.IsNullOrEmpty(_appsSearchText))
         {
+            _d2d.DrawText(Strings.AppsSearchPlaceholder, searchTextLeft, y, searchTextRight, y + searchH,
+                12, Win32.FW_NORMAL, Theme.TextMuted, _dpi);
+            if (_appsSearchFocused)
+                _d2d.FillRect(searchTextLeft, y + S(9), S(1), searchH - S(18), Theme.Accent);
+        }
+        else
+        {
+            _d2d.DrawText(_appsSearchText, searchTextLeft, y, searchTextRight, y + searchH,
+                12, Win32.FW_MEDIUM, Theme.TextPrimary, _dpi);
+            if (_appsSearchFocused)
+            {
+                int caretX = Math.Min(searchTextRight - S(2), searchTextLeft + _d2d.MeasureTextWidth(_appsSearchText, 12, Win32.FW_MEDIUM, _dpi) + S(2));
+                _d2d.FillRect(caretX, y + S(9), S(1), searchH - S(18), Theme.Accent);
+            }
+        }
+
+        if (y + searchH > headerH)
+        {
+            RegisterScrollableHit(
+                new Win32.RECT { Left = x, Top = y, Right = x + w - searchClearW, Bottom = y + searchH },
+                "apps_search",
+                () =>
+                {
+                    _appsSearchFocused = true;
+                    RequestRepaint();
+                });
+
+            if (searchClearW > 0)
+            {
+                DrawIconButton("apps_search_clr", SmallButtonGlyph.Close, x + w - S(6) - S(24), y + (searchH - S(24)) / 2, S(24), true,
+                    () =>
+                    {
+                        _appsSearchText = string.Empty;
+                        _scrollY = 0; _scrollYFloat = 0f; _scrollTargetY = 0;
+                        RequestRepaint();
+                    });
+            }
+        }
+        y += searchH + S(10);
+
+        // Filter pills row
+        ReadOnlySpan<(AppsFilterKind Kind, string Id, string Label, int Count)> filters =
+        [
+            (AppsFilterKind.All, "apps_flt_all", Strings.FilterAll, countAll),
+            (AppsFilterKind.Active, "apps_flt_active", Strings.FilterActive, countActive),
+            (AppsFilterKind.DesktopApps, "apps_flt_apps", Strings.FilterDesktopApps, countDesktop),
+            (AppsFilterKind.WebSites, "apps_flt_web", Strings.FilterWebSites, countWeb),
+            (AppsFilterKind.Ignored, "apps_flt_ign", Strings.FilterIgnored, countIgnored)
+        ];
+
+        int fltH = S(26);
+        int fx = x;
+        for (int i = 0; i < filters.Length; i++)
+        {
+            var f = filters[i];
+            string text = $"{f.Label} ({f.Count})";
+            int fw = Math.Max(S(58), _d2d.MeasureTextWidth(text, 10, Win32.FW_SEMIBOLD, _dpi) + S(20));
+            if (fx + fw > x + w) break;
+            bool selected = _appsFilter == f.Kind;
+            float hov = selected ? 0f : GetHoverT(f.Id);
+            uint bg = selected ? Theme.AccentSoft : Theme.BlendRgb(Theme.BgCard, Theme.BgControlHover, hov);
+            uint fg = selected ? Theme.Accent : Theme.BlendRgb(Theme.TextSecondary, Theme.TextPrimary, hov);
+            uint br = selected ? Theme.Accent : Theme.BorderSubtle;
+            _d2d.FillAndStrokeRoundedRect(fx, y, fw, fltH, fltH * 0.5f, bg, 1f, br, selected ? 0.75f : 1f);
+            _d2d.DrawText(text, fx + S(4), y, fx + fw - S(4), y + fltH, 10, Win32.FW_SEMIBOLD, fg, _dpi, centered: true);
+
+            if (y + fltH > headerH)
+            {
+                var capturedKind = f.Kind;
+                RegisterScrollableHit(
+                    new Win32.RECT { Left = fx, Top = y, Right = fx + fw, Bottom = y + fltH },
+                    f.Id,
+                    () =>
+                    {
+                        _appsFilter = capturedKind;
+                        _scrollY = 0; _scrollYFloat = 0f; _scrollTargetY = 0;
+                        CancelPrioRowDrag();
+                        RequestRepaint();
+                    });
+            }
+            fx += fw + S(6);
+        }
+        y += fltH + S(12);
+
+        // If Ignored filter is selected, display ignored apps directly
+        if (_appsFilter == AppsFilterKind.Ignored)
+        {
+            _prioListRowStride = 0;
+            return DrawIgnoredAppsSection(x, y, w, headerH);
+        }
+
+        // Filter priority apps list
+        string query = _appsSearchText.Trim();
+        bool isFiltered = _appsFilter != AppsFilterKind.All || !string.IsNullOrEmpty(query);
+        var visibleApps = new List<(DiscoveredApp App, int OrigIndex)>(_priorityApps.Count);
+        for (int i = 0; i < _priorityApps.Count; i++)
+        {
+            var app = _priorityApps[i];
+            if (_appsFilter == AppsFilterKind.Active && !activeAppKeys.Contains(app.AppKey)) continue;
+            if (_appsFilter == AppsFilterKind.DesktopApps && IsBrowserOrigin(app.AppKey)) continue;
+            if (_appsFilter == AppsFilterKind.WebSites && !IsBrowserOrigin(app.AppKey)) continue;
+            if (!string.IsNullOrEmpty(query) &&
+                app.DisplayName.IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0 &&
+                app.AppKey.IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0)
+                continue;
+            visibleApps.Add((app, i));
+            _lastVisiblePrioKeys.Add(app.AppKey);
+        }
+
+        if (visibleApps.Count == 0)
+        {
+            _prioListRowStride = 0;
             _prioAnimY.Clear();
             _prioTargetY.Clear();
             y = DrawEmptyCard(x, y, w, Strings.EmptyPriorityTitle, Strings.EmptyPrioritySub);
@@ -4196,15 +4538,31 @@ internal sealed unsafe class MainWindow : IDisposable
         else
         {
             int listTopY = y;
-            int rowH = S(54);
-            int rowGap = S(8);
+            int rowH = S(52);
+            int rowGap = S(7);
+            int stride = rowH + rowGap;
+            _prioListContentTop = listTopY + _scrollY;
+            _prioListRowStride = stride;
+
+            bool canDragReorder = !isFiltered && _priorityApps.Count >= 2;
 
             // Sync FLIP target slots so every displaced row glides smoothly into place
             _prioTargetY.Clear();
-            for (int i = 0; i < _priorityApps.Count; i++)
+            for (int i = 0; i < visibleApps.Count; i++)
             {
-                string key = _priorityApps[i].AppKey;
-                float targetRelY = i * (rowH + rowGap);
+                string key = visibleApps[i].App.AppKey;
+                int visualSlot = i;
+                if (canDragReorder && _draggingPrioAppKey != null)
+                {
+                    if (i == _draggingPrioStartIdx)
+                        visualSlot = _draggingPrioTargetIdx;
+                    else if (_draggingPrioStartIdx < _draggingPrioTargetIdx && i > _draggingPrioStartIdx && i <= _draggingPrioTargetIdx)
+                        visualSlot = i - 1;
+                    else if (_draggingPrioStartIdx > _draggingPrioTargetIdx && i >= _draggingPrioTargetIdx && i < _draggingPrioStartIdx)
+                        visualSlot = i + 1;
+                }
+
+                float targetRelY = visualSlot * stride;
                 _prioTargetY[key] = targetRelY;
                 if (_settings.ReducedAnimations || !_prioAnimY.TryGetValue(key, out float curY))
                 {
@@ -4216,7 +4574,7 @@ internal sealed unsafe class MainWindow : IDisposable
                 }
             }
 
-            if (_prioAnimY.Count > _priorityApps.Count)
+            if (_prioAnimY.Count > visibleApps.Count)
             {
                 _animPruneScratch.Clear();
                 foreach (string staleKey in _prioAnimY.Keys)
@@ -4228,74 +4586,100 @@ internal sealed unsafe class MainWindow : IDisposable
                     _prioAnimY.Remove(_animPruneScratch[i]);
             }
 
+            // Drop indicator line when dragging a row
+            if (canDragReorder && _draggingPrioAppKey != null && _draggingPrioTargetIdx >= 0 && _draggingPrioTargetIdx < visibleApps.Count)
+            {
+                int slotY = listTopY + _draggingPrioTargetIdx * stride;
+                _d2d.FillAndStrokeRoundedRect(x, slotY, w, rowH, SF(10), Theme.AccentSoft, 0.25f, Theme.Accent, 0.65f, 1.2f);
+            }
+
             bool hasHighlight = !string.IsNullOrEmpty(_highlightPrioAppKey) &&
                                 GetHighlightIntensity(_highlightPrioStartMs, nowMs) > 0.005f;
             int deferredIdx = -1;
             int deferredTargetY = 0;
 
-            for (int i = 0; i < _priorityApps.Count; i++)
+            for (int i = 0; i < visibleApps.Count; i++)
             {
-                int slotY = listTopY + i * (rowH + rowGap);
+                var (app, origIdx) = visibleApps[i];
+                int slotY = listTopY + i * stride;
+                if (canDragReorder && string.Equals(_draggingPrioAppKey, app.AppKey, StringComparison.OrdinalIgnoreCase))
+                {
+                    deferredIdx = i;
+                    deferredTargetY = slotY;
+                    continue;
+                }
                 if (hasHighlight &&
                     deferredIdx < 0 &&
-                    string.Equals(_highlightPrioAppKey, _priorityApps[i].AppKey, StringComparison.OrdinalIgnoreCase))
+                    string.Equals(_highlightPrioAppKey, app.AppKey, StringComparison.OrdinalIgnoreCase))
                 {
                     deferredIdx = i;
                     deferredTargetY = slotY;
                     continue;
                 }
 
-                float animRel = _prioAnimY.TryGetValue(_priorityApps[i].AppKey, out float ay) ? ay : i * (rowH + rowGap);
+                float animRel = _prioAnimY.TryGetValue(app.AppKey, out float ay) ? ay : i * stride;
                 float drawY = listTopY + animRel;
                 if (MathF.Max(slotY + rowH, drawY + rowH) < _bodyClipTop - rowH ||
                     MathF.Min(slotY, drawY) > _bodyClipBottom + rowH)
                     continue;
-                DrawPriorityRow(x, slotY, drawY, w, _priorityApps[i], i, _priorityApps.Count, headerH, nowMs);
+                DrawPriorityRow(x, slotY, drawY, w, app, origIdx, _priorityApps.Count, headerH, nowMs, canDragReorder, isDraggingThis: false);
             }
 
-            // Draw the highlighted/promoted row last so its shadow, scale lift, and halo render on top
             if (deferredIdx >= 0)
             {
-                var defApp = _priorityApps[deferredIdx];
-                float animRel = _prioAnimY.TryGetValue(defApp.AppKey, out float ay) ? ay : deferredIdx * (rowH + rowGap);
-                DrawPriorityRow(x, deferredTargetY, listTopY + animRel, w, defApp, deferredIdx, _priorityApps.Count, headerH, nowMs);
+                var (defApp, defOrigIdx) = visibleApps[deferredIdx];
+                bool isDraggingDef = canDragReorder && string.Equals(_draggingPrioAppKey, defApp.AppKey, StringComparison.OrdinalIgnoreCase);
+                float drawY = isDraggingDef
+                    ? Math.Clamp(_prioDragMouseY - rowH * 0.5f, _bodyClipTop - S(4), _bodyClipBottom - rowH + S(4))
+                    : listTopY + (_prioAnimY.TryGetValue(defApp.AppKey, out float ay) ? ay : deferredIdx * stride);
+                DrawPriorityRow(x, deferredTargetY, drawY, w, defApp, defOrigIdx, _priorityApps.Count, headerH, nowMs, canDragReorder, isDraggingThis: isDraggingDef);
             }
 
-            y = listTopY + _priorityApps.Count * (rowH + rowGap) - rowGap;
+            y = listTopY + visibleApps.Count * stride - rowGap;
         }
 
-        y += S(22);
-        y = DrawIgnoredAppsSection(x, y, w, headerH);
+        if (_appsFilter == AppsFilterKind.All && string.IsNullOrEmpty(query) && countIgnored > 0)
+        {
+            y += S(22);
+            y = DrawIgnoredAppsSection(x, y, w, headerH);
+        }
         return y;
     }
 
     private void DrawPriorityRow(
         int x, int hitY, float drawYFloat, int w,
-        DiscoveredApp app, int index, int total, int headerH, double nowMs)
+        DiscoveredApp app, int index, int total, int headerH, double nowMs,
+        bool canDragReorder, bool isDraggingThis)
     {
-        int rowH = S(54);
+        int rowH = S(52);
         int drawY = (int)MathF.Round(drawYFloat);
         bool isHighlighted = string.Equals(_highlightPrioAppKey, app.AppKey, StringComparison.OrdinalIgnoreCase);
         float glow = isHighlighted ? GetHighlightIntensity(_highlightPrioStartMs, nowMs) : 0f;
         bool isLiveActive = _snapshot.ActiveTarget != null &&
                             string.Equals(_snapshot.ActiveTarget.AppKey, app.AppKey, StringComparison.OrdinalIgnoreCase);
 
+        string hkTargetId = $"app:{app.AppKey}";
+        bool isCapturingThis = string.Equals(_capturingTargetId, hkTargetId, StringComparison.Ordinal);
+        bool isRowHovered = isDraggingThis || isCapturingThis ||
+                            string.Equals(_hoveredAppsRowKey, app.AppKey, StringComparison.OrdinalIgnoreCase);
+
         bool didTransform = false;
-        if (glow > 0.02f && !_settings.ReducedAnimations)
+        if ((glow > 0.02f || isDraggingThis) && !_settings.ReducedAnimations)
         {
-            float travel = _prioAnimY.TryGetValue(app.AppKey, out float cy) && _prioTargetY.TryGetValue(app.AppKey, out float ty)
-                ? Math.Clamp(MathF.Abs(ty - cy) / Math.Max(1f, S(36)), 0f, 1f)
-                : 0f;
-            float lift = 1f + 0.015f * MathF.Max(glow * 0.45f, travel);
+            float lift = isDraggingThis ? 1.018f : (1f + 0.015f * glow * 0.45f);
             _d2d.PushTransform(Direct2D.D2D1_MATRIX_3X2_F.ScaleAt(lift, lift, x + w * 0.5f, drawYFloat + rowH * 0.5f));
             didTransform = true;
-            _d2d.FillRoundedRect(x - S(2), drawYFloat + S(4), w + S(4), rowH + S(4), SF(12), 0x000000, 0.24f * glow);
+            _d2d.FillRoundedRect(x - S(2), drawYFloat + S(4), w + S(4), rowH + S(4), SF(12), 0x000000, isDraggingThis ? 0.34f : 0.24f * glow);
         }
 
-        uint cardBg = (glow > 0.01f || isLiveActive) ? Theme.BgCardElevated : Theme.BgCard;
-        uint cardBorder = isLiveActive ? Theme.Accent : Theme.BorderSubtle;
+        uint cardBg = (isDraggingThis || glow > 0.01f || isLiveActive)
+            ? Theme.BgCardElevated
+            : (isRowHovered ? Theme.BgCardHover : Theme.BgCard);
+        uint cardBorder = (isDraggingThis || isLiveActive)
+            ? Theme.Accent
+            : (isRowHovered ? Theme.BorderStrong : Theme.BorderSubtle);
         _d2d.FillAndStrokeRoundedRect(x, drawYFloat, w, rowH, SF(10),
-            cardBg, 1f, cardBorder, isLiveActive ? 0.58f : 1f, isLiveActive ? 1.2f : 1f);
+            cardBg, 1f, cardBorder, isDraggingThis ? 0.92f : (isLiveActive ? 0.58f : 1f), (isDraggingThis || isLiveActive) ? 1.2f : 1f);
 
         if (glow > 0.01f)
         {
@@ -4304,17 +4688,37 @@ internal sealed unsafe class MainWindow : IDisposable
             _d2d.FillRoundedRect(x + S(3), drawYFloat + S(9), S(3), rowH - S(18), SF(1.5f), Theme.Accent, barAlpha);
         }
 
-        int pad = S(14);
+        int pad = S(12);
+        int curLeft = x + pad;
+
+        // Drag handle grip on left when reorderable
+        if (canDragReorder)
+        {
+            int gripW = S(14);
+            int gripH = S(22);
+            float gripY = drawYFloat + (rowH - gripH) * 0.5f;
+            float gripAlpha = isDraggingThis ? 0.95f : (isRowHovered ? 0.72f : 0.28f);
+            _d2d.DrawGripGlyph(curLeft, gripY, gripW, gripH, isDraggingThis ? Theme.Accent : Theme.TextMuted, gripAlpha, _dpi);
+            if (!isDraggingThis && hitY + rowH > headerH)
+            {
+                RegisterScrollableHit(
+                    new Win32.RECT { Left = curLeft - S(4), Top = hitY + S(6), Right = curLeft + gripW + S(4), Bottom = hitY + rowH - S(6) },
+                    $"prio_grip_{app.AppKey}",
+                    () => { });
+            }
+            curLeft += gripW + S(6);
+        }
+
         int rankW = S(30);
         int rankH = S(24);
         float rankY = drawYFloat + (rowH - rankH) * 0.5f;
-        bool glowPill = glow > 0.05f;
+        bool glowPill = glow > 0.05f || isDraggingThis;
         uint pillBg = glowPill ? Theme.Accent : (index == 0 ? Theme.AccentSoft : Theme.BgControl);
         uint pillFg = glowPill ? Theme.OnAccent : (index == 0 ? Theme.Accent : Theme.TextSecondary);
-        _d2d.FillRoundedRect(x + pad, rankY, rankW, rankH, SF(6), pillBg);
-        _d2d.DrawText($"#{index + 1}", x + pad, rankY, x + pad + rankW, rankY + rankH, 11, Win32.FW_BOLD, pillFg, _dpi, centered: true);
+        _d2d.FillRoundedRect(curLeft, rankY, rankW, rankH, SF(6), pillBg);
+        _d2d.DrawText($"#{index + 1}", curLeft, rankY, curLeft + rankW, rankY + rankH, 11, Win32.FW_BOLD, pillFg, _dpi, centered: true);
 
-        int icoX = x + pad + rankW + S(10);
+        int icoX = curLeft + rankW + S(10);
         int icoSz = S(24);
         DrawAppIconOrMonogram(app.AppKey, app.ExePath, app.DisplayName,
             icoX, drawYFloat + (rowH - icoSz) * 0.5f, icoSz, SF(6));
@@ -4323,31 +4727,47 @@ internal sealed unsafe class MainWindow : IDisposable
         int btnY = drawY + (rowH - btnSz) / 2;
         int hitBtnY = hitY + (rowH - btnSz) / 2;
         int delX = x + w - pad - btnSz;
-        int ignX = delX - S(6) - btnSz;
-        int downX = ignX - S(6) - btnSz;
-        int upX = downX - S(6) - btnSz;
-        int topX = upX - S(6) - btnSz;
+        int ignX = delX - S(5) - btnSz;
+        int downX = ignX - S(5) - btnSz;
+        int upX = downX - S(5) - btnSz;
+        int topX = upX - S(5) - btnSz;
 
-        string hkTargetId = $"app:{app.AppKey}";
         string hkHitId = $"prio_hk_{app.AppKey}";
         string hkClrHitId = $"prio_hk_clr_{app.AppKey}";
-        bool isCapturingThis = string.Equals(_capturingTargetId, hkTargetId, StringComparison.Ordinal);
-        string formattedHk = HotkeyHelper.FormatDisplay(app.Hotkey);
+        string formattedHk = HotkeyHelper.FormatDisplay(app.Hotkey, spaced: true);
         bool hasHk = !string.IsNullOrEmpty(formattedHk);
         string hkText = isCapturingThis
             ? (string.IsNullOrEmpty(_capturingPreview) ? Strings.HotkeyListening : _capturingPreview)
-            : (hasHk ? formattedHk : Strings.HotkeyAssignShort);
+            : (hasHk ? formattedHk : Strings.BtnAssignHotkey);
 
+        bool showSecondaryActions = isRowHovered && !isDraggingThis;
         int clrSz = S(26);
-        int pillW = Math.Clamp(_d2d.MeasureTextWidth(hkText, 11, Win32.FW_SEMIBOLD, _dpi) + S(20), S(86), S(168));
-        int clrX = topX - S(10) - clrSz;
-        int hkX = (hasHk && !isCapturingThis)
-            ? (clrX - S(4) - pillW)
-            : (topX - S(10) - pillW);
+        int pillW = (hasHk && !isCapturingThis)
+            ? MeasureKeycapComboWidth(formattedHk)
+            : Math.Clamp(_d2d.MeasureTextWidth(hkText, 11, Win32.FW_SEMIBOLD, _dpi) + S(20), S(74), S(160));
 
-        bool showDirBadge = glowPill && _highlightPrioDir != 0;
+        int rightContentEdge;
+        int hkX = 0;
+        int clrX = 0;
+        if (showSecondaryActions)
+        {
+            clrX = topX - S(8) - clrSz;
+            hkX = (hasHk && !isCapturingThis) ? (clrX - S(4) - pillW) : (topX - S(8) - pillW);
+            rightContentEdge = hkX - S(10);
+        }
+        else if (hasHk)
+        {
+            hkX = x + w - pad - pillW;
+            rightContentEdge = hkX - S(10);
+        }
+        else
+        {
+            rightContentEdge = x + w - pad - S(8);
+        }
+
+        bool showDirBadge = glow > 0.05f && _highlightPrioDir != 0;
         int dirBadgeSz = S(20);
-        int dirBadgeX = hkX - S(8) - dirBadgeSz;
+        int dirBadgeX = rightContentEdge - dirBadgeSz;
         if (showDirBadge)
         {
             float dirBadgeY = drawYFloat + (rowH - dirBadgeSz) * 0.5f;
@@ -4356,10 +4776,11 @@ internal sealed unsafe class MainWindow : IDisposable
                 Theme.AccentSoft, badgeAlpha, Theme.Accent, badgeAlpha, 1f);
             _d2d.DrawDirectionArrowGlyph(dirBadgeX + dirBadgeSz * 0.5f, dirBadgeY + dirBadgeSz * 0.5f,
                 SF(10f), _highlightPrioDir < 0, Theme.Accent, badgeAlpha, _dpi);
+            rightContentEdge = dirBadgeX - S(8);
         }
 
         int textX = icoX + icoSz + S(12);
-        int textRight = showDirBadge ? (dirBadgeX - S(8)) : (hkX - S(12));
+        int textRight = Math.Max(textX + S(40), rightContentEdge);
         bool isWeb = IsBrowserOrigin(app.AppKey);
         int globeSz = isWeb ? S(12) : 0;
         int globeGap = isWeb ? S(5) : 0;
@@ -4367,149 +4788,122 @@ internal sealed unsafe class MainWindow : IDisposable
         int titleMeasured = _d2d.MeasureTextWidth(app.DisplayName, 13, Win32.FW_SEMIBOLD, _dpi) + S(4);
         int nameDrawRight = Math.Clamp(textX + titleMeasured, textX, Math.Max(textX, textRight - nameReserve));
 
-        _d2d.DrawText(app.DisplayName, textX, drawYFloat + S(7), textRight - nameReserve, drawYFloat + S(27), 13, Win32.FW_SEMIBOLD, Theme.TextPrimary, _dpi);
+        _d2d.DrawText(app.DisplayName, textX, drawYFloat + S(6), textRight - nameReserve, drawYFloat + S(26), 13, Win32.FW_SEMIBOLD, Theme.TextPrimary, _dpi);
         if (isWeb && nameDrawRight + globeSz + S(2) <= textRight)
-            _d2d.DrawGlobeGlyph(nameDrawRight + S(3), drawYFloat + S(11), globeSz, Theme.TextMuted, _dpi);
+            _d2d.DrawGlobeGlyph(nameDrawRight + S(3), drawYFloat + S(10), globeSz, Theme.TextMuted, _dpi);
 
+        // Compact second line: browser name + tiny info icon toggle (no bulky "Show info" text)
         string? browserKey = BrowserSiteScanner.ExtractBrowserKeyFromAppKey(app.AppKey);
         bool isInfoExpanded = _expandedAppInfoKeys.Contains(app.AppKey);
         string infoId = $"prio_info_{app.AppKey}";
         float infoHovT = GetHoverT(infoId);
-        int infoPillH = S(18);
-        float infoPillY = drawYFloat + S(28);
-        int hitInfoPillY = hitY + S(28);
-        int infoGlyphSz = S(10);
+        int infoSz = S(18);
+        float infoY = drawYFloat + S(27);
+        int hitInfoY = hitY + S(27);
+        int infoX = textX;
 
         if (!isInfoExpanded)
         {
-            int pillX = textX;
-            string infoLabel = Strings.BtnShowAppInfo;
-            int infoLabelW = _d2d.MeasureTextWidth(infoLabel, 10, Win32.FW_SEMIBOLD, _dpi);
-            int infoPillW = S(6) + infoGlyphSz + S(4) + infoLabelW + S(7);
-
             if (!string.IsNullOrEmpty(browserKey))
             {
                 string browserName = ProcessResolver.FormatDisplayName(browserKey, app.ExePath);
-                int maxBrowserW = Math.Max(0, textRight - textX - infoPillW - S(8));
+                int maxBrowserW = Math.Max(0, textRight - textX - infoSz - S(8));
                 int browserW = Math.Min(_d2d.MeasureTextWidth(browserName, 11, Win32.FW_NORMAL, _dpi) + S(2), maxBrowserW);
-                if (browserW > S(24))
+                if (browserW > S(20))
                 {
-                    _d2d.DrawText(browserName, textX, drawYFloat + S(27), textX + browserW, drawYFloat + S(46), 11, Win32.FW_NORMAL, Theme.TextMuted, _dpi);
-                    pillX = textX + browserW + S(8);
+                    _d2d.DrawText(browserName, textX, drawYFloat + S(26), textX + browserW, drawYFloat + S(45), 11, Win32.FW_NORMAL, Theme.TextMuted, _dpi);
+                    infoX = textX + browserW + S(6);
                 }
             }
-
-            if (pillX + infoPillW <= textRight)
+            if ((isRowHovered || infoHovT > 0.01f) && infoX + infoSz <= textRight)
             {
-                uint infoPillBg = Theme.BlendRgb(Theme.BgControl, Theme.BgControlHover, infoHovT);
-                uint pillBorder = Theme.BlendRgb(Theme.BorderSubtle, Theme.BorderStrong, infoHovT);
+                uint infoBg = Theme.BlendRgb(Theme.BgControl, Theme.BgControlHover, infoHovT);
                 uint infoFg = Theme.BlendRgb(Theme.TextMuted, Theme.TextPrimary, infoHovT);
-                _d2d.FillAndStrokeRoundedRect(pillX, infoPillY, infoPillW, infoPillH, SF(5),
-                    infoPillBg, 0.45f + 0.55f * infoHovT,
-                    pillBorder, 0.60f + 0.40f * infoHovT, 1f);
-                _d2d.DrawInfoGlyph(pillX + S(6), infoPillY + (infoPillH - infoGlyphSz) * 0.5f, infoGlyphSz, infoFg, _dpi);
-                _d2d.DrawText(infoLabel, pillX + S(6) + infoGlyphSz + S(4), infoPillY, pillX + infoPillW - S(4), infoPillY + infoPillH,
-                    10, Win32.FW_SEMIBOLD, infoFg, _dpi);
-
-                if (hitY + rowH > headerH)
+                _d2d.FillRoundedRect(infoX, infoY, infoSz, infoSz, infoSz * 0.5f, infoBg, 0.50f + 0.50f * infoHovT);
+                _d2d.DrawInfoGlyph(infoX + S(4), infoY + S(4), S(10), infoFg, _dpi);
+                if (!isDraggingThis && hitY + rowH > headerH)
                 {
                     string capturedKey = app.AppKey;
                     RegisterScrollableHit(
-                        new Win32.RECT { Left = pillX, Top = hitInfoPillY - S(2), Right = pillX + infoPillW, Bottom = hitInfoPillY + infoPillH + S(2) },
+                        new Win32.RECT { Left = infoX - S(2), Top = hitInfoY - S(2), Right = infoX + infoSz + S(2), Bottom = hitInfoY + infoSz + S(2) },
                         infoId,
-                        () =>
-                        {
-                            _expandedAppInfoKeys.Add(capturedKey);
-                            RequestRepaint();
-                        });
+                        () => { _expandedAppInfoKeys.Add(capturedKey); RequestRepaint(); });
                 }
             }
         }
         else
         {
-            string hideLabel = Strings.BtnHideAppInfo;
-            int infoLabelW = _d2d.MeasureTextWidth(hideLabel, 10, Win32.FW_SEMIBOLD, _dpi);
-            int infoPillW = S(6) + infoGlyphSz + S(4) + infoLabelW + S(7);
-
-            if (textX + infoPillW <= textRight)
+            _d2d.FillRoundedRect(textX, infoY, infoSz, infoSz, infoSz * 0.5f, Theme.AccentSoft, 0.90f);
+            _d2d.DrawInfoGlyph(textX + S(4), infoY + S(4), S(10), Theme.Accent, _dpi);
+            if (!isDraggingThis && hitY + rowH > headerH)
             {
-                uint infoPillBg = Theme.BlendRgb(Theme.AccentSoft, Theme.Accent, infoHovT * 0.20f);
-                _d2d.FillAndStrokeRoundedRect(textX, infoPillY, infoPillW, infoPillH, SF(5),
-                    infoPillBg, 0.85f + 0.15f * infoHovT,
-                    Theme.Accent, 0.45f + 0.45f * infoHovT, 1f);
-                _d2d.DrawInfoGlyph(textX + S(6), infoPillY + (infoPillH - infoGlyphSz) * 0.5f, infoGlyphSz, Theme.Accent, _dpi);
-                _d2d.DrawText(hideLabel, textX + S(6) + infoGlyphSz + S(4), infoPillY, textX + infoPillW - S(4), infoPillY + infoPillH,
-                    10, Win32.FW_SEMIBOLD, Theme.Accent, _dpi);
-
-                if (hitY + rowH > headerH)
-                {
-                    string capturedKey = app.AppKey;
-                    RegisterScrollableHit(
-                        new Win32.RECT { Left = textX, Top = hitInfoPillY - S(2), Right = textX + infoPillW, Bottom = hitInfoPillY + infoPillH + S(2) },
-                        infoId,
-                        () =>
-                        {
-                            _expandedAppInfoKeys.Remove(capturedKey);
-                            RequestRepaint();
-                        });
-                }
-
-                int pathX = textX + infoPillW + S(8);
-                if (pathX < textRight - S(20))
-                {
-                    string exeSub = string.IsNullOrWhiteSpace(app.ExePath) ? app.AppKey : app.ExePath;
-                    _d2d.DrawText(exeSub, pathX, drawYFloat + S(27), textRight, drawYFloat + S(46), 11, Win32.FW_NORMAL, Theme.TextSecondary, _dpi);
-                }
+                string capturedKey = app.AppKey;
+                RegisterScrollableHit(
+                    new Win32.RECT { Left = textX - S(2), Top = hitInfoY - S(2), Right = textX + infoSz + S(2), Bottom = hitInfoY + infoSz + S(2) },
+                    infoId,
+                    () => { _expandedAppInfoKeys.Remove(capturedKey); RequestRepaint(); });
+            }
+            int pathX = textX + infoSz + S(6);
+            if (pathX < textRight - S(16))
+            {
+                string exeSub = string.IsNullOrWhiteSpace(app.ExePath) ? app.AppKey : app.ExePath;
+                _d2d.DrawText(exeSub, pathX, drawYFloat + S(26), textRight, drawYFloat + S(45), 11, Win32.FW_NORMAL, Theme.TextSecondary, _dpi);
             }
         }
 
-        if (hitY + rowH > headerH)
+        if (!isDraggingThis && hitY + rowH > headerH)
         {
-            DrawHotkeyPillButton(hkHitId, hkText, hkX, btnY, pillW, btnSz,
-                isCapturing: isCapturingThis,
-                hasValue: hasHk,
-                () => StartHotkeyCapture(hkTargetId, hkHitId, hk => _stateStore.SetPriorityAppHotkey(app.AppKey, hk)),
-                hitY: hitBtnY);
-
-            if (hasHk && !isCapturingThis)
+            if (showSecondaryActions || hasHk)
             {
-                DrawIconButton(hkClrHitId, SmallButtonGlyph.Close, clrX, drawY + (rowH - clrSz) / 2, clrSz, true,
-                    () => _stateStore.SetPriorityAppHotkey(app.AppKey, string.Empty), danger: true, hitY: hitY + (rowH - clrSz) / 2);
+                DrawHotkeyPillButton(hkHitId, hkText, hkX, btnY, pillW, btnSz,
+                    isCapturing: isCapturingThis,
+                    hasValue: hasHk,
+                    () => StartHotkeyCapture(hkTargetId, hkHitId, hk => _stateStore.SetPriorityAppHotkey(app.AppKey, hk)),
+                    hitY: hitBtnY);
             }
 
-            DrawIconButton($"prio_top_{app.AppKey}", SmallButtonGlyph.Top, topX, btnY, btnSz, index > 0,
-                () =>
+            if (showSecondaryActions)
+            {
+                if (hasHk && !isCapturingThis)
                 {
-                    if (_stateStore.MovePriorityAppToTop(app.AppKey))
-                        TriggerPriorityMoveFeedback(app.AppKey, movedUp: true);
-                }, hitY: hitBtnY);
-            DrawIconButton($"prio_up_{app.AppKey}", SmallButtonGlyph.Up, upX, btnY, btnSz, index > 0,
-                () =>
-                {
-                    if (_stateStore.MovePriorityApp(app.AppKey, -1))
-                        TriggerPriorityMoveFeedback(app.AppKey, movedUp: true);
-                }, hitY: hitBtnY);
-            DrawIconButton($"prio_dn_{app.AppKey}", SmallButtonGlyph.Down, downX, btnY, btnSz, index < total - 1,
-                () =>
-                {
-                    if (_stateStore.MovePriorityApp(app.AppKey, 1))
-                        TriggerPriorityMoveFeedback(app.AppKey, movedUp: false);
-                }, hitY: hitBtnY);
-            DrawIconButton($"prio_ign_{app.AppKey}", SmallButtonGlyph.Hide, ignX, btnY, btnSz, true,
-                () =>
-                {
-                    if (_stateStore.IgnoreApp(app.AppKey, app.DisplayName, app.ExePath))
+                    DrawIconButton(hkClrHitId, SmallButtonGlyph.Close, clrX, drawY + (rowH - clrSz) / 2, clrSz, true,
+                        () => _stateStore.SetPriorityAppHotkey(app.AppKey, string.Empty), danger: true, hitY: hitY + (rowH - clrSz) / 2);
+                }
+
+                DrawIconButton($"prio_top_{app.AppKey}", SmallButtonGlyph.Top, topX, btnY, btnSz, index > 0,
+                    () =>
                     {
-                        _ = _sessionManager.RefreshAsync();
-                        ShowStatusBanner(Strings.MsgAppIgnored(app.DisplayName));
-                    }
-                }, danger: true, hitY: hitBtnY);
-            DrawIconButton($"prio_rm_{app.AppKey}", SmallButtonGlyph.Close, delX, btnY, btnSz, true,
-                () =>
-                {
-                    _expandedAppInfoKeys.Remove(app.AppKey);
-                    _stateStore.RemovePriorityApp(app.AppKey);
-                }, danger: true, hitY: hitBtnY);
+                        if (_stateStore.MovePriorityAppToTop(app.AppKey))
+                            TriggerPriorityMoveFeedback(app.AppKey, movedUp: true);
+                    }, hitY: hitBtnY);
+                DrawIconButton($"prio_up_{app.AppKey}", SmallButtonGlyph.Up, upX, btnY, btnSz, index > 0,
+                    () =>
+                    {
+                        if (_stateStore.MovePriorityApp(app.AppKey, -1))
+                            TriggerPriorityMoveFeedback(app.AppKey, movedUp: true);
+                    }, hitY: hitBtnY);
+                DrawIconButton($"prio_dn_{app.AppKey}", SmallButtonGlyph.Down, downX, btnY, btnSz, index < total - 1,
+                    () =>
+                    {
+                        if (_stateStore.MovePriorityApp(app.AppKey, 1))
+                            TriggerPriorityMoveFeedback(app.AppKey, movedUp: false);
+                    }, hitY: hitBtnY);
+                DrawIconButton($"prio_ign_{app.AppKey}", SmallButtonGlyph.Hide, ignX, btnY, btnSz, true,
+                    () =>
+                    {
+                        if (_stateStore.IgnoreApp(app.AppKey, app.DisplayName, app.ExePath))
+                        {
+                            _ = _sessionManager.RefreshAsync();
+                            ShowStatusBanner(Strings.MsgAppIgnored(app.DisplayName));
+                        }
+                    }, danger: true, hitY: hitBtnY);
+                DrawIconButton($"prio_rm_{app.AppKey}", SmallButtonGlyph.Close, delX, btnY, btnSz, true,
+                    () =>
+                    {
+                        _expandedAppInfoKeys.Remove(app.AppKey);
+                        _stateStore.RemovePriorityApp(app.AppKey);
+                    }, danger: true, hitY: hitBtnY);
+            }
         }
 
         if (didTransform)
@@ -4523,19 +4917,26 @@ internal sealed unsafe class MainWindow : IDisposable
     {
         y = DrawStatusBannerIfActive(x, y, w);
 
-        _d2d.DrawText(Strings.SecMediaAudio, x, y, x + w, y + S(20), 11, Win32.FW_BOLD, Theme.TextMuted, _dpi);
+        // 1. PLAYBACK INTELLIGENCE
+        _d2d.DrawText(Strings.SecPlaybackIntelligence, x, y, x + w, y + S(20), 11, Win32.FW_BOLD, Theme.TextMuted, _dpi);
         y += S(24);
 
         y = DrawToggleSettingRow(x, y, w, headerH, "set_autopause",
             Strings.SetAutoPauseTitle, Strings.SetAutoPauseSub,
             _settings.AutoPauseEnabled,
-            () => _stateStore.UpdateSettings(s => s.AutoPauseEnabled = !s.AutoPauseEnabled));
-        y += S(8);
+            () => _stateStore.UpdateSettings(s => s.AutoPauseEnabled = !s.AutoPauseEnabled),
+            iconKind: 0);
+
+        // 2. VOICE & DUCKING
+        y += S(22);
+        _d2d.DrawText(Strings.SecVoiceDucking, x, y, x + w, y + S(20), 11, Win32.FW_BOLD, Theme.TextMuted, _dpi);
+        y += S(24);
 
         y = DrawToggleSettingRow(x, y, w, headerH, "set_autoduck",
             Strings.SetAutoDuckTitle, Strings.SetAutoDuckSub,
             _settings.AutoDuckingEnabled,
-            () => _stateStore.UpdateSettings(s => s.AutoDuckingEnabled = !s.AutoDuckingEnabled));
+            () => _stateStore.UpdateSettings(s => s.AutoDuckingEnabled = !s.AutoDuckingEnabled),
+            iconKind: 1);
         int duckParentBottom = y;
         y += S(8);
 
@@ -4548,7 +4949,8 @@ internal sealed unsafe class MainWindow : IDisposable
         y = DrawToggleSettingRow(duckSubX, y, duckSubW, headerH, "set_mic_duck",
             Strings.SetMicDuckTitle, Strings.SetMicDuckSub,
             _settings.MicDuckingEnabled,
-            () => _stateStore.UpdateSettings(s => s.MicDuckingEnabled = !s.MicDuckingEnabled));
+            () => _stateStore.UpdateSettings(s => s.MicDuckingEnabled = !s.MicDuckingEnabled),
+            iconKind: 2);
         int lastChildMidY = micTop + (y - micTop) / 2;
         _d2d.DrawLine(guideX, lastChildMidY, duckSubX - S(4), lastChildMidY, Theme.BorderStrong, MathF.Max(1f, SF(1.1f)), 0.65f);
         y += S(8);
@@ -4556,11 +4958,7 @@ internal sealed unsafe class MainWindow : IDisposable
         if (_settings.AutoDuckingEnabled || _settings.MicDuckingEnabled)
         {
             int volTop = y;
-            y = DrawStepperSettingRow(duckSubX, y, duckSubW, headerH, "set_duck_vol",
-                Strings.SetDuckVolTitle, Strings.SetDuckVolSub,
-                Strings.FormatPercent(_settings.DuckVolumePercent),
-                () => _stateStore.UpdateSettings(s => s.DuckVolumePercent = Math.Max(5, s.DuckVolumePercent - 5)),
-                () => _stateStore.UpdateSettings(s => s.DuckVolumePercent = Math.Min(80, s.DuckVolumePercent + 5)));
+            y = DrawDuckingVolumeSliderRow(duckSubX, y, duckSubW, headerH);
             lastChildMidY = volTop + (y - volTop) / 2;
             _d2d.DrawLine(guideX, lastChildMidY, duckSubX - S(4), lastChildMidY, Theme.BorderStrong, MathF.Max(1f, SF(1.1f)), 0.65f);
             y += S(8);
@@ -4568,39 +4966,54 @@ internal sealed unsafe class MainWindow : IDisposable
 
         _d2d.DrawLine(guideX, duckParentBottom, guideX, lastChildMidY, Theme.BorderStrong, MathF.Max(1f, SF(1.1f)), 0.65f);
 
-        y = DrawSiteVolumeMemoryRow(x, y, w, headerH);
-        y += S(8);
+        // 3. PROTECTION & GAMING
+        y += S(14);
+        _d2d.DrawText(Strings.SecProtectionGuards, x, y, x + w, y + S(20), 11, Win32.FW_BOLD, Theme.TextMuted, _dpi);
+        y += S(24);
 
         y = DrawToggleSettingRow(x, y, w, headerH, "set_headphone",
             Strings.SetHeadphoneTitle, Strings.SetHeadphoneSub,
             _settings.HeadphoneGuardEnabled,
-            () => _stateStore.UpdateSettings(s => s.HeadphoneGuardEnabled = !s.HeadphoneGuardEnabled));
+            () => _stateStore.UpdateSettings(s => s.HeadphoneGuardEnabled = !s.HeadphoneGuardEnabled),
+            iconKind: 5);
         y += S(8);
 
         y = DrawToggleSettingRow(x, y, w, headerH, "set_game",
             Strings.SetGameGuardTitle, Strings.SetGameGuardSub,
             _settings.GameFullscreenGuardEnabled,
-            () => _stateStore.UpdateSettings(s => s.GameFullscreenGuardEnabled = !s.GameFullscreenGuardEnabled));
+            () => _stateStore.UpdateSettings(s => s.GameFullscreenGuardEnabled = !s.GameFullscreenGuardEnabled),
+            iconKind: 6);
+
+        // 4. VOLUME & NOTIFICATIONS
+        y += S(22);
+        _d2d.DrawText(Strings.SecVolumeNotifications, x, y, x + w, y + S(20), 11, Win32.FW_BOLD, Theme.TextMuted, _dpi);
+        y += S(24);
+
+        y = DrawSiteVolumeMemoryRow(x, y, w, headerH, iconKind: 4);
         y += S(8);
 
         y = DrawToggleSettingRow(x, y, w, headerH, "set_tray_wheel",
             Strings.SetTrayWheelTitle, Strings.SetTrayWheelSub,
             _settings.TrayWheelVolumeEnabled,
-            () => _stateStore.UpdateSettings(s => s.TrayWheelVolumeEnabled = !s.TrayWheelVolumeEnabled));
+            () => _stateStore.UpdateSettings(s => s.TrayWheelVolumeEnabled = !s.TrayWheelVolumeEnabled),
+            iconKind: 7);
         y += S(8);
 
         y = DrawStepperSettingRow(x, y, w, headerH, "set_vol_step",
             Strings.SetVolStepTitle, Strings.SetVolStepSub,
             Strings.FormatPercent(_settings.VolumeStepPercent),
             () => _stateStore.UpdateSettings(s => s.VolumeStepPercent = Math.Max(1, s.VolumeStepPercent - 1)),
-            () => _stateStore.UpdateSettings(s => s.VolumeStepPercent = Math.Min(20, s.VolumeStepPercent + 1)));
+            () => _stateStore.UpdateSettings(s => s.VolumeStepPercent = Math.Min(20, s.VolumeStepPercent + 1)),
+            iconKind: 8);
         y += S(8);
 
         y = DrawToggleSettingRow(x, y, w, headerH, "set_osd",
             Strings.SetOsdTitle, Strings.SetOsdSub,
             _settings.OsdEnabled,
-            () => _stateStore.UpdateSettings(s => s.OsdEnabled = !s.OsdEnabled));
+            () => _stateStore.UpdateSettings(s => s.OsdEnabled = !s.OsdEnabled),
+            iconKind: 9);
 
+        // 5. TIMELINE SCRUBBING
         y += S(22);
         _d2d.DrawText(Strings.SecScrubbing, x, y, x + w, y + S(20), 11, Win32.FW_BOLD, Theme.TextMuted, _dpi);
         y += S(24);
@@ -4608,23 +5021,93 @@ internal sealed unsafe class MainWindow : IDisposable
         y = DrawToggleSettingRow(x, y, w, headerH, "set_scrub_enabled",
             Strings.SetScrubEnabledTitle, Strings.SetScrubEnabledSub,
             _settings.TimelineScrubbingEnabled,
-            () => _stateStore.UpdateSettings(s => s.TimelineScrubbingEnabled = !s.TimelineScrubbingEnabled));
+            () => _stateStore.UpdateSettings(s => s.TimelineScrubbingEnabled = !s.TimelineScrubbingEnabled),
+            iconKind: 10);
         y += S(8);
 
         y = DrawStepperSettingRow(x, y, w, headerH, "set_seek",
             Strings.SetSeekSecondsTitle, Strings.SetSeekSecondsSub,
             $"{_settings.SeekSeconds} {Strings.UnitSeconds}",
             () => _stateStore.UpdateSettings(s => s.SeekSeconds = Math.Max(1, s.SeekSeconds - 5)),
-            () => _stateStore.UpdateSettings(s => s.SeekSeconds = Math.Min(120, s.SeekSeconds + 5)));
+            () => _stateStore.UpdateSettings(s => s.SeekSeconds = Math.Min(120, s.SeekSeconds + 5)),
+            iconKind: 11);
         y += S(8);
 
         y = DrawStepperSettingRow(x, y, w, headerH, "set_hold",
             Strings.SetLongPressTitle, Strings.SetLongPressSub,
             $"{_settings.LongPressThresholdMs} ms",
             () => _stateStore.UpdateSettings(s => s.LongPressThresholdMs = Math.Max(150, s.LongPressThresholdMs - 50)),
-            () => _stateStore.UpdateSettings(s => s.LongPressThresholdMs = Math.Min(1500, s.LongPressThresholdMs + 50)));
+            () => _stateStore.UpdateSettings(s => s.LongPressThresholdMs = Math.Min(1500, s.LongPressThresholdMs + 50)),
+            iconKind: 12);
 
         return y;
+    }
+
+    private int DrawDuckingVolumeSliderRow(int x, int y, int w, int headerH)
+    {
+        int rowH = S(64);
+        if (y + rowH < _bodyClipTop || y > _bodyClipBottom)
+            return y + rowH;
+        const string sliderId = "set_duck_vol_slider";
+        _d2d.FillAndStrokeRoundedRect(x, y, w, rowH, SF(10), Theme.BgCard, Theme.CardBgAlpha, Theme.BorderSubtle, 1f);
+
+        int pad = S(16);
+        int icoBox = S(32);
+        int icoY = y + (rowH - icoBox) / 2;
+        _d2d.FillRoundedRect(x + pad, icoY, icoBox, icoBox, SF(8), Theme.AccentSoft, 0.72f);
+        _d2d.DrawSettingIconGlyph(x + pad + icoBox * 0.5f, icoY + icoBox * 0.5f, S(16), 3, Theme.Accent, _dpi);
+
+        int textLeft = x + pad + icoBox + S(12);
+        int sliderW = Math.Clamp(w / 3, S(140), S(210));
+        int pctW = S(44);
+        int pctX = x + w - pad - pctW;
+        int sliderX = pctX - S(10) - sliderW;
+        int textRight = sliderX - S(16);
+
+        _d2d.DrawText(Strings.SetDuckVolTitle, textLeft, y + S(11), textRight, y + S(32), 13, Win32.FW_SEMIBOLD, Theme.TextPrimary, _dpi);
+        _d2d.DrawText(Strings.SetDuckVolSub, textLeft, y + S(33), textRight, y + S(53), 11, Win32.FW_NORMAL, Theme.TextSecondary, _dpi);
+
+        bool isDragging = string.Equals(_draggingSliderId, sliderId, StringComparison.Ordinal);
+        float norm = isDragging
+            ? _dragPreviewVolume
+            : Math.Clamp((_settings.DuckVolumePercent - 5f) / 75f, 0f, 1f);
+        int shownPct = isDragging
+            ? Math.Clamp((int)MathF.Round((5f + norm * 75f) / 5f) * 5, 5, 80)
+            : _settings.DuckVolumePercent;
+
+        float hovT = isDragging ? 1f : GetHoverT(sliderId);
+        int trackH = S(6);
+        float trackY = y + (rowH - trackH) * 0.5f;
+        _d2d.FillRoundedRect(sliderX, trackY, sliderW, trackH, trackH * 0.5f, Theme.BgControl);
+        float fillW = MathF.Max(trackH, sliderW * norm);
+        _d2d.FillLinearGradientRoundedRect(sliderX, trackY, fillW, trackH, trackH * 0.5f,
+            Theme.Accent, 1f, Theme.AccentHover, 1f);
+
+        float thumbD = S(14) + S(2) * hovT;
+        float thumbCx = sliderX + sliderW * norm;
+        float thumbCy = y + rowH * 0.5f;
+        _d2d.FillCircle(thumbCx - thumbD * 0.5f, thumbCy - thumbD * 0.5f, thumbD, Theme.SwitchKnob);
+        _d2d.StrokeCircle(thumbCx - thumbD * 0.5f, thumbCy - thumbD * 0.5f, thumbD, Theme.Accent, MathF.Max(1.4f, SF(1.6f)));
+
+        _d2d.DrawText(Strings.FormatPercent(shownPct), pctX, y, pctX + pctW, y + rowH,
+            12, Win32.FW_BOLD, Theme.Accent, _dpi, centered: true);
+
+        if (y + rowH > headerH && !_suppressHitRegistration)
+        {
+            int hitTop = Math.Max(y + S(12), _bodyClipTop);
+            int hitBot = Math.Min(y + rowH - S(12), _bodyClipBottom);
+            if (hitBot > hitTop)
+            {
+                _sliderRegions.Add(new SliderRegion(
+                    new Win32.RECT { Left = sliderX - S(6), Top = hitTop, Right = sliderX + sliderW + S(6), Bottom = hitBot },
+                    sliderId,
+                    "__setting_duck_vol__",
+                    sliderX,
+                    sliderW));
+            }
+        }
+
+        return y + rowH;
     }
 
     // =========================================================================
@@ -4639,8 +5122,20 @@ internal sealed unsafe class MainWindow : IDisposable
             _settings.MediaHookEnabled,
             () => _stateStore.UpdateSettings(s => s.MediaHookEnabled = !s.MediaHookEnabled));
 
+        // 1. WINDOW & LOCK (+ Reset Hotkeys button aligned right)
         y += S(22);
-        _d2d.DrawText(Strings.SecGlobalHotkeys, x, y, x + w, y + S(20), 11, Win32.FW_BOLD, Theme.TextMuted, _dpi);
+        int resetW = Math.Clamp(_d2d.MeasureTextWidth(Strings.BtnResetHotkeys, 11, Win32.FW_SEMIBOLD, _dpi) + S(22), S(104), S(176));
+        _d2d.DrawText(Strings.SecHkWindowLock, x, y, x + w - resetW - S(10), y + S(20), 11, Win32.FW_BOLD, Theme.TextMuted, _dpi);
+        if (y + S(24) > headerH)
+        {
+            DrawActionButton("btn_reset_hotkeys", Strings.BtnResetHotkeys, x + w - resetW, y - S(3), resetW, S(26),
+                Theme.BgCard, Theme.RedSoft, Theme.TextSecondary, Theme.BorderSubtle,
+                () =>
+                {
+                    _stateStore.ResetGlobalHotkeysToDefaults();
+                    ShowStatusBanner(Strings.MsgHotkeysReset);
+                }, ptSize: 11);
+        }
         y += S(24);
 
         y = DrawHotkeySettingRow(x, y, w, headerH, "global:toggle",
@@ -4651,7 +5146,11 @@ internal sealed unsafe class MainWindow : IDisposable
         y = DrawHotkeySettingRow(x, y, w, headerH, "global:lock",
             Strings.SetHkLockTitle, Strings.SetHkLockSub,
             _settings.HotkeyManualLock, hk => _stateStore.SetGlobalHotkey(GlobalHotkeySlot.ManualLock, hk));
-        y += S(8);
+
+        // 2. PLAYBACK & SEEK
+        y += S(22);
+        _d2d.DrawText(Strings.SecHkPlaybackSeek, x, y, x + w, y + S(20), 11, Win32.FW_BOLD, Theme.TextMuted, _dpi);
+        y += S(24);
 
         y = DrawHotkeySettingRow(x, y, w, headerH, "global:playpause",
             Strings.SetHkPlayPauseTitle, Strings.SetHkPlayPauseSub,
@@ -4687,7 +5186,11 @@ internal sealed unsafe class MainWindow : IDisposable
             Strings.SetHkSeekBackwardTitle, Strings.SetHkSeekBackwardSub,
             _settings.HotkeySeekBackward, hk => _stateStore.SetGlobalHotkey(GlobalHotkeySlot.SeekBackward, hk),
             allowAnySingleKey: true);
-        y += S(8);
+
+        // 3. VOLUME & AUDIO
+        y += S(22);
+        _d2d.DrawText(Strings.SecHkVolumeAudio, x, y, x + w, y + S(20), 11, Win32.FW_BOLD, Theme.TextMuted, _dpi);
+        y += S(24);
 
         y = DrawHotkeySettingRow(x, y, w, headerH, "global:vol_up",
             Strings.SetHkVolUpTitle, Strings.SetHkVolUpSub,
@@ -4735,7 +5238,20 @@ internal sealed unsafe class MainWindow : IDisposable
         y += S(24);
 
         y = DrawThemeGalleryCard(x, y, w, headerH);
-        y += S(22);
+        y += S(10);
+
+        if (!DistributionInfo.IsRustyFiles || !_settings.FollowRustyFilesAppearance)
+        {
+            y = DrawToggleSettingRow(x, y, w, headerH, "set_win_accent",
+                Strings.SetWinAccentTitle, Strings.SetWinAccentSub,
+                _settings.UseWindowsAccent,
+                () => _stateStore.UpdateSettings(s => s.UseWindowsAccent = !s.UseWindowsAccent));
+            y += S(12);
+        }
+        else
+        {
+            y += S(12);
+        }
 
         if (DistributionInfo.IsRustyFiles)
         {
@@ -5146,9 +5662,33 @@ internal sealed unsafe class MainWindow : IDisposable
         var customs = Theme.CustomPalettes;
         int customCount = Math.Min(customs.Count, 12);
         bool hasRfTile = DistributionInfo.IsRustyFiles;
-        int rfOffset = hasRfTile ? 1 : 0;
-        int totalItems = rfOffset + presets.Length + customCount;
 
+        // Build filtered gallery list while preserving all 20 built-in presets + custom studio themes + RustyFiles tile
+        var filteredItems = new List<(bool IsRf, ThemePalette Palette)>(presets.Length + customCount + 1);
+        if (hasRfTile && _themeFilter == ThemeFilterKind.All)
+            filteredItems.Add((true, _rustyFilesLook?.Palette ?? presets[0]));
+
+        for (int p = 0; p < presets.Length; p++)
+        {
+            var pal = presets[p];
+            bool match = _themeFilter switch
+            {
+                ThemeFilterKind.Amoled => Theme.IsAmoledPreset(pal),
+                ThemeFilterKind.Dark => !pal.IsLight && !Theme.IsAmoledPreset(pal),
+                ThemeFilterKind.Light => pal.IsLight,
+                ThemeFilterKind.Custom => false,
+                _ => true
+            };
+            if (match) filteredItems.Add((false, pal));
+        }
+
+        if (_themeFilter is ThemeFilterKind.All or ThemeFilterKind.Custom)
+        {
+            for (int c = 0; c < customCount; c++)
+                filteredItems.Add((false, customs[c]));
+        }
+
+        int totalItems = filteredItems.Count;
         int pad = S(16);
         int cols = w >= S(640) ? 4 : (w >= S(440) ? 3 : 2);
         int colGap = S(12);
@@ -5157,8 +5697,9 @@ internal sealed unsafe class MainWindow : IDisposable
         int labelH = S(22);
         int tileH = previewH + labelH;
         int rows = Math.Max(1, (totalItems + cols - 1) / cols);
-        int gridTopOffset = S(58);
-        int cardH = gridTopOffset + rows * tileH + Math.Max(0, rows - 1) * rowGap + S(16);
+        int filterRowH = S(26);
+        int gridTopOffset = S(58) + filterRowH + S(12);
+        int cardH = gridTopOffset + (totalItems > 0 ? rows * tileH + Math.Max(0, rows - 1) * rowGap : S(44)) + S(16);
 
         _d2d.FillAndStrokeRoundedRect(x, y, w, cardH, SF(10), Theme.BgCard, Theme.CardBgAlpha, Theme.BorderSubtle, 1f);
 
@@ -5181,7 +5722,7 @@ internal sealed unsafe class MainWindow : IDisposable
         int pillSwY = ctrlY + (ctrlH - pillSwSz) / 2;
         _d2d.FillCircle(pillSwX, pillSwY, pillSwSz, active.SwatchBg);
         _d2d.StrokeCircle(pillSwX, pillSwY, pillSwSz, Theme.BorderStrong, MathF.Max(1.1f, SF(1.1f)));
-        _d2d.FillCircle(pillSwX + (pillSwSz - S(6)) * 0.5f, pillSwY + (pillSwSz - S(6)) * 0.5f, S(6), active.SwatchAccent);
+        _d2d.FillCircle(pillSwX + (pillSwSz - S(6)) * 0.5f, pillSwY + (pillSwSz - S(6)) * 0.5f, S(6), Theme.Accent);
         _d2d.DrawText(activeThemeLabel, pillSwX + pillSwSz + S(8), ctrlY, activePillX + activePillW - S(10), ctrlY + ctrlH,
             11, Win32.FW_SEMIBOLD, Theme.TextPrimary, _dpi);
 
@@ -5193,17 +5734,59 @@ internal sealed unsafe class MainWindow : IDisposable
                 () => OpenThemeStudio(null));
         }
 
+        // Category filter pills: All / AMOLED / Dark / Light / Custom
+        int filterY = y + S(56);
+        int fx = x + pad;
+        ReadOnlySpan<(ThemeFilterKind Kind, string Id, string Label)> themeFilters =
+        [
+            (ThemeFilterKind.All, "thm_flt_all", Strings.FilterAll),
+            (ThemeFilterKind.Amoled, "thm_flt_amoled", Strings.FilterAmoled),
+            (ThemeFilterKind.Dark, "thm_flt_dark", Strings.FilterDark),
+            (ThemeFilterKind.Light, "thm_flt_light", Strings.FilterLight),
+            (ThemeFilterKind.Custom, "thm_flt_custom", Strings.FilterCustom)
+        ];
+        for (int f = 0; f < themeFilters.Length; f++)
+        {
+            var tf = themeFilters[f];
+            int fw = Math.Max(S(50), _d2d.MeasureTextWidth(tf.Label, 10, Win32.FW_SEMIBOLD, _dpi) + S(20));
+            if (fx + fw > x + w - pad) break;
+            bool isSel = _themeFilter == tf.Kind;
+            float fHov = isSel ? 0f : GetHoverT(tf.Id);
+            uint fBg = isSel ? Theme.AccentSoft : Theme.BlendRgb(Theme.BgControl, Theme.BgControlHover, fHov);
+            uint fFg = isSel ? Theme.Accent : Theme.BlendRgb(Theme.TextSecondary, Theme.TextPrimary, fHov);
+            uint fBr = isSel ? Theme.Accent : Theme.BorderSubtle;
+            _d2d.FillAndStrokeRoundedRect(fx, filterY, fw, filterRowH, filterRowH * 0.5f, fBg, 1f, fBr, isSel ? 0.72f : 0.90f);
+            _d2d.DrawText(tf.Label, fx + S(4), filterY, fx + fw - S(4), filterY + filterRowH, 10, Win32.FW_SEMIBOLD, fFg, _dpi, centered: true);
+
+            if (filterY + filterRowH > headerH)
+            {
+                var capturedKind = tf.Kind;
+                RegisterScrollableHit(
+                    new Win32.RECT { Left = fx, Top = filterY, Right = fx + fw, Bottom = filterY + filterRowH },
+                    tf.Id,
+                    () =>
+                    {
+                        _themeFilter = capturedKind;
+                        RequestRepaint();
+                    });
+            }
+            fx += fw + S(6);
+        }
+
         int gridW = w - pad * 2;
         int colW = (gridW - colGap * (cols - 1)) / cols;
         int gridY = y + gridTopOffset;
 
+        if (totalItems == 0)
+        {
+            _d2d.DrawText(Strings.BtnCustomTheme, x + pad, gridY + S(8), x + w - pad, gridY + S(32),
+                12, Win32.FW_NORMAL, Theme.TextMuted, _dpi, centered: true);
+        }
+
         for (int i = 0; i < totalItems; i++)
         {
-            bool isRfTile = hasRfTile && i == 0;
-            int idx = i - rfOffset;
-            var pal = isRfTile
-                ? (_rustyFilesLook?.Palette ?? presets[0])
-                : (idx < presets.Length ? presets[idx] : customs[idx - presets.Length]);
+            bool isRfTile = filteredItems[i].IsRf;
+            var pal = filteredItems[i].Palette;
             int row = i / cols;
             int col = i % cols;
             int tx = x + pad + col * (colW + colGap);
@@ -5261,14 +5844,13 @@ internal sealed unsafe class MainWindow : IDisposable
 
             if (selected)
             {
-                int chkSz = S(16);
+                int chkSz = S(18);
                 float chkX = tx + tw - chkSz - S(4);
                 float chkY = ty + S(4);
-                _d2d.FillCircle(chkX, chkY, chkSz, pal.Accent);
-                float cx = chkX + chkSz * 0.5f;
-                float cy = chkY + chkSz * 0.5f;
-                _d2d.DrawLine(cx - SF(3.2f), cy + SF(0.2f), cx - SF(0.8f), cy + SF(2.6f), pal.OnAccent, SF(1.6f));
-                _d2d.DrawLine(cx - SF(0.8f), cy + SF(2.6f), cx + SF(3.4f), cy - SF(2.4f), pal.OnAccent, SF(1.6f));
+                _d2d.FillCircle(chkX, chkY + S(1), chkSz, 0x000000, 0.28f);
+                _d2d.FillCircle(chkX, chkY, chkSz, Theme.Accent);
+                _d2d.StrokeCircle(chkX, chkY, chkSz, pal.BgWindow, MathF.Max(1.2f, SF(1.4f)));
+                _d2d.DrawCheckmarkGlyph(chkX + chkSz * 0.5f, chkY + chkSz * 0.5f, S(12), Theme.OnAccent, _dpi);
             }
 
             int labelY = ty + previewH + S(2);
@@ -5445,6 +6027,66 @@ internal sealed unsafe class MainWindow : IDisposable
         return y;
     }
 
+    private int CountHotkeyUsages(string normalized)
+    {
+        if (string.IsNullOrWhiteSpace(normalized))
+            return 0;
+        int count = 0;
+        void Check(string hk)
+        {
+            if (!string.IsNullOrWhiteSpace(hk) && string.Equals(hk, normalized, StringComparison.OrdinalIgnoreCase))
+                count++;
+        }
+        Check(_settings.HotkeyToggleWindow);
+        Check(_settings.HotkeyManualLock);
+        Check(_settings.HotkeyPlayPause);
+        Check(_settings.HotkeyNextTrack);
+        Check(_settings.HotkeyPreviousTrack);
+        Check(_settings.HotkeyPromotePlaying);
+        Check(_settings.HotkeySeekForward);
+        Check(_settings.HotkeySeekBackward);
+        Check(_settings.HotkeyVolumeUp);
+        Check(_settings.HotkeyVolumeDown);
+        Check(_settings.HotkeyVolumeMute);
+        Check(_settings.HotkeyCycleAudioDevice);
+        for (int i = 0; i < _priorityApps.Count; i++)
+            Check(_priorityApps[i].Hotkey);
+        return count;
+    }
+
+    private static string FormatKeycapToken(string raw)
+    {
+        return raw.Trim() switch
+        {
+            "Left" => "←",
+            "Right" => "→",
+            "Up" => "↑",
+            "Down" => "↓",
+            "PageUp" => "PgUp",
+            "PageDown" => "PgDn",
+            "Escape" => "Esc",
+            "Back" => "Bksp",
+            var other => other
+        };
+    }
+
+    private int MeasureKeycapComboWidth(string formatted)
+    {
+        string[] parts = formatted.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (parts.Length == 0)
+            return S(80);
+        int plusW = S(14);
+        int total = S(12);
+        for (int i = 0; i < parts.Length; i++)
+        {
+            string tok = FormatKeycapToken(parts[i]);
+            int capW = Math.Max(S(24), _d2d.MeasureTextWidth(tok, 10, Win32.FW_SEMIBOLD, _dpi) + S(14));
+            total += capW;
+            if (i < parts.Length - 1) total += plusW;
+        }
+        return Math.Clamp(total, S(86), S(230));
+    }
+
     private int DrawHotkeySettingRow(
         int x, int y, int w, int headerH,
         string targetId, string title, string subtitle, string currentHotkey, Action<string> onCommit,
@@ -5453,7 +6095,6 @@ internal sealed unsafe class MainWindow : IDisposable
         int rowH = S(62);
         if (y + rowH < _bodyClipTop || y > _bodyClipBottom)
             return y + rowH;
-        _d2d.FillAndStrokeRoundedRect(x, y, w, rowH, SF(10), Theme.BgCard, Theme.CardBgAlpha, Theme.BorderSubtle, 1f);
 
         int pad = S(16);
         string hitId = $"hk_set_{targetId}";
@@ -5461,22 +6102,37 @@ internal sealed unsafe class MainWindow : IDisposable
         bool isCapturingThis = string.Equals(_capturingTargetId, targetId, StringComparison.Ordinal);
         string formatted = HotkeyHelper.FormatDisplay(currentHotkey, spaced: true, allowAnySingleKey: allowAnySingleKey);
         bool hasValue = !string.IsNullOrEmpty(formatted);
+        bool hasConflict = hasValue && !isCapturingThis && CountHotkeyUsages(currentHotkey) > 1;
+
+        _d2d.FillAndStrokeRoundedRect(x, y, w, rowH, SF(10), Theme.BgCard, Theme.CardBgAlpha,
+            hasConflict ? Theme.Amber : Theme.BorderSubtle, hasConflict ? 0.72f : 1f);
 
         string pillText = isCapturingThis
             ? (string.IsNullOrEmpty(_capturingPreview) ? Strings.HotkeyListening : _capturingPreview)
-            : (hasValue ? formatted : Strings.HotkeyUnassigned);
+            : (hasValue ? formatted : Strings.BtnAssignHotkey);
 
         int btnH = S(32);
         int btnY = y + (rowH - btnH) / 2;
         int clrSz = S(28);
-        int pillW = Math.Clamp(_d2d.MeasureTextWidth(pillText, 11, Win32.FW_SEMIBOLD, _dpi) + S(28), S(142), S(200));
+        int pillW = (hasValue && !isCapturingThis)
+            ? MeasureKeycapComboWidth(formatted)
+            : Math.Clamp(_d2d.MeasureTextWidth(pillText, 11, Win32.FW_SEMIBOLD, _dpi) + S(26), S(96), S(196));
 
         int clrX = x + w - pad - clrSz;
         int pillX = (hasValue && !isCapturingThis)
             ? (clrX - S(6) - pillW)
             : (x + w - pad - pillW);
 
-        int textRight = pillX - S(16);
+        int conflictReserve = 0;
+        if (hasConflict)
+        {
+            int cw = Math.Max(S(58), _d2d.MeasureTextWidth(Strings.BadgeHotkeyConflict, 10, Win32.FW_SEMIBOLD, _dpi) + S(16));
+            int cx = pillX - S(8) - cw;
+            DrawPillBadge(cx, y + (rowH - S(22)) / 2, Strings.BadgeHotkeyConflict, Theme.Amber, Theme.AmberSoft);
+            conflictReserve = cw + S(10);
+        }
+
+        int textRight = pillX - conflictReserve - S(16);
         _d2d.DrawText(title, x + pad, y + S(10), textRight, y + S(31), 13, Win32.FW_SEMIBOLD, Theme.TextPrimary, _dpi);
         _d2d.DrawText(subtitle, x + pad, y + S(32), textRight, y + S(52), 11, Win32.FW_NORMAL, Theme.TextSecondary, _dpi);
 
@@ -5502,20 +6158,68 @@ internal sealed unsafe class MainWindow : IDisposable
         int x, int y, int w, int h, bool isCapturing, bool hasValue, Action onClick, int hitY = -1)
     {
         float hovT = GetHoverT(id);
+        int regY = hitY >= 0 ? hitY : y;
+
+        if (hasValue && !isCapturing)
+        {
+            // Render crisp individual <kbd> keycaps: [Ctrl] + [→]
+            string[] parts = text.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (parts.Length > 0)
+            {
+                int plusW = S(14);
+                Span<int> capWidths = stackalloc int[Math.Min(parts.Length, 8)];
+                int count = capWidths.Length;
+                int innerTotal = 0;
+                for (int i = 0; i < count; i++)
+                {
+                    string tok = FormatKeycapToken(parts[i]);
+                    capWidths[i] = Math.Max(S(24), _d2d.MeasureTextWidth(tok, 10, Win32.FW_SEMIBOLD, _dpi) + S(14));
+                    innerTotal += capWidths[i];
+                    if (i < count - 1) innerTotal += plusW;
+                }
+
+                if (hovT > 0.01f)
+                    _d2d.FillRoundedRect(x - S(2), y - S(1), w + S(4), h + S(2), SF(8), Theme.AccentSoft, 0.45f * hovT);
+
+                int capH = Math.Min(h - S(4), S(26));
+                int capY = y + (h - capH) / 2;
+                int curX = x + Math.Max(0, (w - innerTotal) / 2);
+                uint capBg = Theme.BlendRgb(Theme.BgCardElevated, Theme.AccentSoft, 0.25f * hovT);
+                uint capBorder = Theme.BlendRgb(Theme.BorderStrong, Theme.Accent, 0.45f + 0.55f * hovT);
+                uint capFg = Theme.BlendRgb(Theme.TextPrimary, Theme.Accent, 0.35f + 0.65f * hovT);
+
+                for (int i = 0; i < count; i++)
+                {
+                    string tok = FormatKeycapToken(parts[i]);
+                    int cw = capWidths[i];
+                    // Subtle keyboard bevel shadow beneath keycap
+                    _d2d.FillRoundedRect(curX, capY + S(2), cw, capH, SF(6), 0x000000, Theme.IsLight ? 0.12f : 0.42f);
+                    _d2d.FillAndStrokeRoundedRect(curX, capY, cw, capH, SF(6), capBg, 1f, capBorder, 0.92f, 1.1f);
+                    _d2d.DrawText(tok, curX + S(2), capY, curX + cw - S(2), capY + capH, 10, Win32.FW_SEMIBOLD, capFg, _dpi, centered: true);
+                    curX += cw;
+                    if (i < count - 1)
+                    {
+                        _d2d.DrawText("+", curX, capY, curX + plusW, capY + capH, 10, Win32.FW_BOLD, Theme.TextMuted, _dpi, centered: true);
+                        curX += plusW;
+                    }
+                }
+
+                RegisterScrollableHit(new Win32.RECT { Left = x, Top = regY, Right = x + w, Bottom = regY + h }, id, onClick);
+                return;
+            }
+        }
+
         uint bg = isCapturing
             ? Theme.AccentSoft
-            : (hasValue
-                ? Theme.BlendRgb(Theme.AccentSoft, Theme.Accent, 0.16f * hovT)
-                : Theme.BlendRgb(Theme.BgControl, Theme.BgControlHover, hovT));
-        uint border = isCapturing || hasValue ? Theme.Accent : Theme.BorderStrong;
-        uint fg = isCapturing || hasValue
+            : Theme.BlendRgb(Theme.BgControl, Theme.BgControlHover, hovT);
+        uint border = isCapturing ? Theme.Accent : Theme.BlendRgb(Theme.BorderStrong, Theme.Accent, hovT * 0.65f);
+        uint fg = isCapturing
             ? Theme.Accent
             : Theme.BlendRgb(Theme.TextSecondary, Theme.TextPrimary, hovT);
 
         _d2d.FillAndStrokeRoundedRect(x, y, w, h, SF(8), bg, 1f, border,
-            isCapturing || hasValue ? 0.86f : 1f, isCapturing ? 1.4f : 1f);
+            isCapturing ? 0.90f : 1f, isCapturing ? 1.4f : 1f);
         _d2d.DrawText(text, x + S(6), y, x + w - S(6), y + h, 11, Win32.FW_SEMIBOLD, fg, _dpi, centered: true);
-        int regY = hitY >= 0 ? hitY : y;
         RegisterScrollableHit(new Win32.RECT { Left = x, Top = regY, Right = x + w, Bottom = regY + h }, id, onClick);
     }
 
@@ -6191,7 +6895,7 @@ internal sealed unsafe class MainWindow : IDisposable
 
     private int DrawBrowserBridgeCard(int x, int y, int w, int headerH)
     {
-        int rowH = S(104);
+        int rowH = S(118);
         _d2d.FillAndStrokeRoundedRect(x, y, w, rowH, SF(10), Theme.BgCard, Theme.CardBgAlpha, Theme.BorderSubtle, 1f);
 
         float bridgeGlow = GetBridgePulseIntensity(_highlightBridgeStartMs, NowMs());
@@ -6202,26 +6906,30 @@ internal sealed unsafe class MainWindow : IDisposable
         var (browsers, tabs) = _bridgeServer.GetStatusSnapshot();
         bool isConnected = browsers > 0;
 
+        // Top section: Title + dedicated right-aligned Connection Status badge
         string statusText = isConnected ? Strings.BadgeBridgeConnected(browsers, tabs) : Strings.BadgeBridgeDisconnected;
-        int pillW = Math.Max(S(54), _d2d.MeasureTextWidth(statusText, 10, Win32.FW_SEMIBOLD, _dpi) + S(20));
-        int titleW = _d2d.MeasureTextWidth(Strings.BridgeCardTitle, 13, Win32.FW_SEMIBOLD, _dpi) + S(8);
-        int maxTitleRight = x + w - pad - pillW - S(8);
-        int titleRight = Math.Min(Math.Max(x + pad + S(100), maxTitleRight), x + pad + titleW);
-        _d2d.DrawText(Strings.BridgeCardTitle, x + pad, y + S(12), titleRight, y + S(34), 13, Win32.FW_SEMIBOLD, Theme.TextPrimary, _dpi);
+        uint statusFg = isConnected ? Theme.Green : Theme.Amber;
+        uint statusBg = isConnected ? Theme.GreenSoft : Theme.AmberSoft;
+        int pillW = Math.Max(S(78), _d2d.MeasureTextWidth(statusText, 10, Win32.FW_SEMIBOLD, _dpi) + S(28));
+        int pillH = S(24);
+        int pillX = x + w - pad - pillW;
+        int pillY = y + S(14);
+        int titleRight = pillX - S(12);
 
-        int pillX = titleRight + S(6);
-        if (pillX + pillW <= x + w - pad)
-        {
-            DrawPillBadge(pillX, y + S(12), statusText,
-                isConnected ? Theme.Green : Theme.TextSecondary,
-                isConnected ? Theme.GreenSoft : Theme.BgControl);
-        }
+        _d2d.DrawText(Strings.BridgeCardTitle, x + pad, y + S(12), titleRight, y + S(33), 13, Win32.FW_SEMIBOLD, Theme.TextPrimary, _dpi);
+        _d2d.DrawText(Strings.BridgeCardSub, x + pad, y + S(35), titleRight, y + S(54), 11, Win32.FW_NORMAL, Theme.TextSecondary, _dpi);
 
-        _d2d.DrawText(Strings.BridgeCardSub, x + pad, y + S(36), x + w - pad, y + S(56), 11, Win32.FW_NORMAL, Theme.TextSecondary, _dpi);
+        _d2d.FillAndStrokeRoundedRect(pillX, pillY, pillW, pillH, pillH * 0.5f, statusBg, 0.92f, statusFg, 0.45f);
+        _d2d.FillCircle(pillX + S(10), pillY + (pillH - S(6)) * 0.5f, S(6), statusFg);
+        _d2d.DrawText(statusText, pillX + S(20), pillY, pillX + pillW - S(8), pillY + pillH,
+            10, Win32.FW_SEMIBOLD, statusFg, _dpi);
+
+        // Clean divider separating connection status from extension store buttons
+        _d2d.FillRect(x + pad, y + S(62), w - pad * 2, 1, Theme.BorderSubtle);
 
         int gap = S(8);
-        int btnY = y + S(60);
-        int btnH = S(32);
+        int btnY = y + S(73);
+        int btnH = S(33);
         int mainBtnW = (w - pad * 2 - gap * 2) / 3;
         int lastBtnW = (x + w - pad) - (x + pad + (mainBtnW + gap) * 2);
 
@@ -6240,18 +6948,30 @@ internal sealed unsafe class MainWindow : IDisposable
                                     connectedBrowsers.Contains("waterfox") ||
                                     connectedBrowsers.Contains("floorp");
 
-            void DrawBridgeBrowserButton(string id, string label, int bx, int bw, bool isConnectedBrowser, Action onClick)
+            void DrawBridgeBrowserButton(string id, string label, int browserKind, int bx, int bw, bool isConnectedBrowser, Action onClick)
             {
                 float hovT = GetHoverT(id);
-                DrawActionButton(id, label, bx, btnY, bw, btnH,
-                    isConnectedBrowser ? Theme.GreenSoft : Theme.BgControl,
-                    isConnectedBrowser ? Theme.Green : Theme.BgControlHover,
-                    isConnectedBrowser && hovT > 0.5f ? Theme.OnAccent : (isConnectedBrowser ? Theme.Green : Theme.TextPrimary),
-                    isConnectedBrowser ? Theme.Green : Theme.BorderStrong,
-                    onClick);
+                uint bg = Theme.BlendRgb(isConnectedBrowser ? Theme.GreenSoft : Theme.BgControl,
+                                         isConnectedBrowser ? Theme.Green : Theme.BgControlHover, hovT);
+                uint fg = isConnectedBrowser && hovT > 0.5f
+                    ? Theme.OnAccent
+                    : (isConnectedBrowser ? Theme.Green : Theme.TextPrimary);
+                uint br = isConnectedBrowser ? Theme.Green : Theme.BlendRgb(Theme.BorderStrong, Theme.Accent, hovT * 0.5f);
+
+                _d2d.FillAndStrokeRoundedRect(bx, btnY, bw, btnH, SF(8), bg, 1f, br, isConnectedBrowser ? 0.85f : 1f);
+
+                int glyphSz = S(15);
+                int textW = _d2d.MeasureTextWidth(label, 11, Win32.FW_SEMIBOLD, _dpi);
+                int contentW = Math.Min(bw - S(12), glyphSz + S(7) + textW);
+                int startX = bx + (bw - contentW) / 2;
+                _d2d.DrawBrowserGlyph(startX + glyphSz * 0.5f, btnY + btnH * 0.5f, glyphSz, browserKind, fg, _dpi);
+                _d2d.DrawText(label, startX + glyphSz + S(7), btnY, bx + bw - S(6), btnY + btnH,
+                    11, Win32.FW_SEMIBOLD, fg, _dpi);
+
+                RegisterScrollableHit(new Win32.RECT { Left = bx, Top = btnY, Right = bx + bw, Bottom = btnY + btnH }, id, onClick);
             }
 
-            DrawBridgeBrowserButton("btn_ext_chromium", Strings.BtnInstallChromium, x + pad, mainBtnW,
+            DrawBridgeBrowserButton("btn_ext_chromium", Strings.BtnInstallChromium, 0, x + pad, mainBtnW,
                 chromiumConnected,
                 () =>
                 {
@@ -6259,7 +6979,7 @@ internal sealed unsafe class MainWindow : IDisposable
                     ShowStatusBanner(msg, isError: !ok);
                 });
 
-            DrawBridgeBrowserButton("btn_ext_edge", Strings.BtnInstallEdge, x + pad + mainBtnW + gap, mainBtnW,
+            DrawBridgeBrowserButton("btn_ext_edge", Strings.BtnInstallEdge, 1, x + pad + mainBtnW + gap, mainBtnW,
                 edgeConnected,
                 () =>
                 {
@@ -6267,7 +6987,7 @@ internal sealed unsafe class MainWindow : IDisposable
                     ShowStatusBanner(msg, isError: !ok);
                 });
 
-            DrawBridgeBrowserButton("btn_ext_firefox", Strings.BtnInstallFirefox, x + pad + (mainBtnW + gap) * 2, lastBtnW,
+            DrawBridgeBrowserButton("btn_ext_firefox", Strings.BtnInstallFirefox, 2, x + pad + (mainBtnW + gap) * 2, lastBtnW,
                 firefoxConnected,
                 () =>
                 {
@@ -6342,7 +7062,7 @@ internal sealed unsafe class MainWindow : IDisposable
 
     private int DrawToggleSettingRow(
         int x, int y, int w, int headerH, string id,
-        string title, string subtitle, bool value, Action onToggle)
+        string title, string subtitle, bool value, Action onToggle, int iconKind = -1)
     {
         int rowH = S(62);
         if (y + rowH < _bodyClipTop || y > _bodyClipBottom)
@@ -6350,14 +7070,26 @@ internal sealed unsafe class MainWindow : IDisposable
         _d2d.FillAndStrokeRoundedRect(x, y, w, rowH, SF(10), Theme.BgCard, Theme.CardBgAlpha, Theme.BorderSubtle, 1f);
 
         int pad = S(16);
+        int textLeft = x + pad;
+        if (iconKind >= 0)
+        {
+            int icoBox = S(32);
+            int icoY = y + (rowH - icoBox) / 2;
+            uint icoBg = value ? Theme.AccentSoft : Theme.BgControl;
+            uint icoFg = value ? Theme.Accent : Theme.TextSecondary;
+            _d2d.FillRoundedRect(textLeft, icoY, icoBox, icoBox, SF(8), icoBg, value ? 0.78f : 0.85f);
+            _d2d.DrawSettingIconGlyph(textLeft + icoBox * 0.5f, icoY + icoBox * 0.5f, S(16), iconKind, icoFg, _dpi);
+            textLeft += icoBox + S(12);
+        }
+
         int swW = S(46);
         int swH = S(24);
         int swX = x + w - pad - swW;
         int swY = y + (rowH - swH) / 2;
 
         int textRight = swX - S(16);
-        _d2d.DrawText(title, x + pad, y + S(10), textRight, y + S(31), 13, Win32.FW_SEMIBOLD, Theme.TextPrimary, _dpi);
-        _d2d.DrawText(subtitle, x + pad, y + S(32), textRight, y + S(52), 11, Win32.FW_NORMAL, Theme.TextSecondary, _dpi);
+        _d2d.DrawText(title, textLeft, y + S(10), textRight, y + S(31), 13, Win32.FW_SEMIBOLD, Theme.TextPrimary, _dpi);
+        _d2d.DrawText(subtitle, textLeft, y + S(32), textRight, y + S(52), 11, Win32.FW_NORMAL, Theme.TextSecondary, _dpi);
 
         DrawToggleSwitch(swX, swY, swW, swH, id, value);
 
@@ -6422,7 +7154,7 @@ internal sealed unsafe class MainWindow : IDisposable
         return y + rowH;
     }
 
-    private int DrawSiteVolumeMemoryRow(int x, int y, int w, int headerH)
+    private int DrawSiteVolumeMemoryRow(int x, int y, int w, int headerH, int iconKind = -1)
     {
         int rowH = S(62);
         if (y + rowH < _bodyClipTop || y > _bodyClipBottom)
@@ -6431,6 +7163,18 @@ internal sealed unsafe class MainWindow : IDisposable
         _d2d.FillAndStrokeRoundedRect(x, y, w, rowH, SF(10), Theme.BgCard, Theme.CardBgAlpha, Theme.BorderSubtle, 1f);
 
         int pad = S(16);
+        int textLeft = x + pad;
+        if (iconKind >= 0)
+        {
+            int icoBox = S(32);
+            int icoY = y + (rowH - icoBox) / 2;
+            uint icoBg = _settings.RememberSiteVolumeEnabled ? Theme.AccentSoft : Theme.BgControl;
+            uint icoFg = _settings.RememberSiteVolumeEnabled ? Theme.Accent : Theme.TextSecondary;
+            _d2d.FillRoundedRect(textLeft, icoY, icoBox, icoBox, SF(8), icoBg, _settings.RememberSiteVolumeEnabled ? 0.78f : 0.85f);
+            _d2d.DrawSettingIconGlyph(textLeft + icoBox * 0.5f, icoY + icoBox * 0.5f, S(16), iconKind, icoFg, _dpi);
+            textLeft += icoBox + S(12);
+        }
+
         int swW = S(46);
         int swH = S(24);
         int swX = x + w - pad - swW;
@@ -6447,8 +7191,8 @@ internal sealed unsafe class MainWindow : IDisposable
         }
 
         int textRight = clearX - S(16);
-        _d2d.DrawText(Strings.SetSiteVolMemTitle, x + pad, y + S(10), textRight, y + S(31), 13, Win32.FW_SEMIBOLD, Theme.TextPrimary, _dpi);
-        _d2d.DrawText(Strings.SetSiteVolMemSub, x + pad, y + S(32), textRight, y + S(52), 11, Win32.FW_NORMAL, Theme.TextSecondary, _dpi);
+        _d2d.DrawText(Strings.SetSiteVolMemTitle, textLeft, y + S(10), textRight, y + S(31), 13, Win32.FW_SEMIBOLD, Theme.TextPrimary, _dpi);
+        _d2d.DrawText(Strings.SetSiteVolMemSub, textLeft, y + S(32), textRight, y + S(52), 11, Win32.FW_NORMAL, Theme.TextSecondary, _dpi);
 
         DrawToggleSwitch(swX, swY, swW, swH, rowId, _settings.RememberSiteVolumeEnabled);
 
@@ -6479,7 +7223,7 @@ internal sealed unsafe class MainWindow : IDisposable
 
     private int DrawStepperSettingRow(
         int x, int y, int w, int headerH, string id,
-        string title, string subtitle, string valueText, Action onDec, Action onInc)
+        string title, string subtitle, string valueText, Action onDec, Action onInc, int iconKind = -1)
     {
         int rowH = S(62);
         if (y + rowH < _bodyClipTop || y > _bodyClipBottom)
@@ -6487,6 +7231,16 @@ internal sealed unsafe class MainWindow : IDisposable
         _d2d.FillAndStrokeRoundedRect(x, y, w, rowH, SF(10), Theme.BgCard, Theme.CardBgAlpha, Theme.BorderSubtle, 1f);
 
         int pad = S(16);
+        int textLeft = x + pad;
+        if (iconKind >= 0)
+        {
+            int icoBox = S(32);
+            int icoY = y + (rowH - icoBox) / 2;
+            _d2d.FillRoundedRect(textLeft, icoY, icoBox, icoBox, SF(8), Theme.BgControl, 0.85f);
+            _d2d.DrawSettingIconGlyph(textLeft + icoBox * 0.5f, icoY + icoBox * 0.5f, S(16), iconKind, Theme.TextSecondary, _dpi);
+            textLeft += icoBox + S(12);
+        }
+
         int btnSz = S(28);
         int valW = S(66);
         int btnY = y + (rowH - btnSz) / 2;
@@ -6495,8 +7249,8 @@ internal sealed unsafe class MainWindow : IDisposable
         int decX = valX - S(6) - btnSz;
 
         int textRight = decX - S(16);
-        _d2d.DrawText(title, x + pad, y + S(10), textRight, y + S(31), 13, Win32.FW_SEMIBOLD, Theme.TextPrimary, _dpi);
-        _d2d.DrawText(subtitle, x + pad, y + S(32), textRight, y + S(52), 11, Win32.FW_NORMAL, Theme.TextSecondary, _dpi);
+        _d2d.DrawText(title, textLeft, y + S(10), textRight, y + S(31), 13, Win32.FW_SEMIBOLD, Theme.TextPrimary, _dpi);
+        _d2d.DrawText(subtitle, textLeft, y + S(32), textRight, y + S(52), 11, Win32.FW_NORMAL, Theme.TextSecondary, _dpi);
 
         _d2d.DrawText(valueText, valX, y, valX + valW, y + rowH, 13, Win32.FW_SEMIBOLD, Theme.TextPrimary, _dpi, centered: true);
 

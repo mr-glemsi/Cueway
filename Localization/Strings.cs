@@ -2454,4 +2454,114 @@ internal static class Strings
         "L’estensione Companion continua a funzionare.",
         "Rozszerzenie Companion nadal działa.",
         "Companion-laajennus toimii edelleen.");
+
+    // Audio & Rules categorized headers
+    public static string SecPlaybackIntelligence => T(
+        "OYNATMA KONTROLÜ", "PLAYBACK INTELLIGENCE", "播放智能控制", "CONTROL DE REPRODUCCIÓN",
+        "УПРАВЛЕНИЕ ВОСПРОИЗВЕДЕНИЕМ", "WIEDERGABESTEUERUNG", "CONTRÔLE DE LECTURE", "再生コントロール",
+        "재생 제어", "CONTROLE DE REPRODUÇÃO", "CONTROLLO RIPRODUZIONE", "STEROWANIE ODTWARZANIEM", "TOISTON HALLINTA");
+
+    public static string SecVoiceDucking => T(
+        "SES VE DUCKING", "VOICE & DUCKING", "语音与自动降音", "VOZ Y ATENUACIÓN",
+        "ГОЛОС И ПРИГЛУШЕНИЕ", "SPRACHE & DUCKING", "VOIX ET ATTÉNUATION", "音声とダッキング",
+        "음성 및 덕킹", "VOZ E ATENUAÇÃO", "VOCE E ATTENUAZIONE", "GŁOS I WYCISZANIE", "ÄÄNI JA VAIMENNUS");
+
+    public static string SecProtectionGuards => T(
+        "KORUMA VE OYUN", "PROTECTION & GAMING", "保护与游戏模式", "PROTECCIÓN Y JUEGOS",
+        "ЗАЩИТА И ИГРЫ", "SCHUTZ & GAMING", "PROTECTION ET JEU", "保護とゲーム",
+        "보호 및 게임", "PROTEÇÃO E JOGOS", "PROTEZIONE E GIOCO", "OCHRONA I GRY", "SUOJAUS JA PELAAMINEN");
+
+    public static string SecVolumeNotifications => T(
+        "SES YÖNETİMİ VE BİLDİRİMLER", "VOLUME & NOTIFICATIONS", "音量管理与通知", "VOLUMEN Y NOTIFICACIONES",
+        "ГРОМКОСТЬ И УВЕДОМЛЕНИЯ", "LAUTSTÄRKE & HINWEISE", "VOLUME ET NOTIFICATIONS", "音量と通知",
+        "볼륨 및 알림", "VOLUME E NOTIFICAÇÕES", "VOLUME E NOTIFICHE", "GŁOŚNOŚĆ I POWIADOMIENIA", "ÄÄNENVOIMAKKUUS JA ILMOITUKSET");
+
+    // Shortcuts groups, conflict & actions
+    public static string SecHkWindowLock => T(
+        "PENCERE VE KİLİT", "WINDOW & LOCK", "窗口与锁定", "VENTANA Y BLOQUEO",
+        "ОКНО И БЛОКИРОВКА", "FENSTER & SPERRE", "FENÊTRE ET VERROUILLAGE", "ウィンドウとロック",
+        "창 및 잠금", "JANELA E BLOQUEIO", "FINESTRA E BLOCCO", "OKNO I BLOKADA", "IKKUNA JA LUKITUS");
+
+    public static string SecHkPlaybackSeek => T(
+        "OYNATMA VE SARMA", "PLAYBACK & SEEK", "播放与跳转", "REPRODUCCIÓN Y SALTO",
+        "ВОСПРОИЗВЕДЕНИЕ И ПЕРЕМОТКА", "WIEDERGABE & SPRUNG", "LECTURE ET NAVIGATION", "再生とシーク",
+        "재생 및 탐색", "REPRODUÇÃO E AVANÇO", "RIPRODUZIONE E RICERCA", "ODTWARZANIE I PRZEWIJANIE", "TOISTO JA KELAA");
+
+    public static string SecHkVolumeAudio => T(
+        "SES VE ÇIKIŞ CİHAZI", "VOLUME & AUDIO", "音量与音频设备", "VOLUMEN Y AUDIO",
+        "ГРОМКОСТЬ И АУДИО", "LAUTSTÄRKE & AUDIO", "VOLUME ET AUDIO", "音量とオーディオ",
+        "볼륨 및 오디오", "VOLUME E ÁUDIO", "VOLUME E AUDIO", "GŁOŚNOŚĆ I AUDIO", "ÄÄNENVOIMAKKUUS JA ÄÄNI");
+
+    public static string BtnAssignHotkey => T(
+        "+ Ata", "+ Assign", "+ 分配", "+ Asignar",
+        "+ Назначить", "+ Zuweisen", "+ Assigner", "+ 割り当て",
+        "+ 지정", "+ Atribuir", "+ Assegna", "+ Przypisz", "+ Määritä");
+
+    public static string BtnResetHotkeys => T(
+        "Kısayolları Sıfırla", "Reset Hotkeys", "重置快捷键", "Restablecer atajos",
+        "Сбросить клавиши", "Kürzel zurücksetzen", "Réinitialiser", "ショートカットをリセット",
+        "단축키 초기화", "Redefinir atalhos", "Ripristina scorciatoie", "Resetuj skróty", "Nollaa pikanäppäimet");
+
+    public static string MsgHotkeysReset => T(
+        "Global kısayollar sıfırlandı.", "Global shortcuts reset.", "已重置全局快捷键。", "Atajos globales restablecidos.",
+        "Глобальные клавиши сброшены.", "Globale Kürzel zurückgesetzt.", "Raccourcis globaux réinitialisés.", "グローバルショートカットをリセットしました。",
+        "전역 단축키가 초기화되었습니다.", "Atalhos globais redefinidos.", "Scorciatoie globali ripristinate.", "Zresetowano skróty globalne.", "Yleiset pikanäppäimet nollattu.");
+
+    public static string BadgeHotkeyConflict => T(
+        "Çakışma", "Conflict", "冲突", "Conflicto",
+        "Конфликт", "Konflikt", "Conflit", "競合",
+        "충돌", "Conflito", "Conflitto", "Konflikt", "Ristiriita");
+
+    // Apps search & filter pills
+    public static string AppsSearchPlaceholder => T(
+        "Uygulama veya site ara...", "Search apps or websites...", "搜索应用或网站...", "Buscar aplicaciones o sitios...",
+        "Поиск приложений или сайтов...", "Apps oder Websites suchen...", "Rechercher une app ou un site...", "アプリまたはサイトを検索...",
+        "앱 또는 웹사이트 검색...", "Pesquisar apps ou sites...", "Cerca app o siti...", "Szukaj aplikacji lub stron...", "Hae sovelluksia tai sivustoja...");
+
+    public static string FilterAll => T(
+        "Tümü", "All", "全部", "Todos", "Все", "Alle", "Tous", "すべて", "전체", "Todos", "Tutti", "Wszystkie", "Kaikki");
+
+    public static string FilterActive => T(
+        "Aktif", "Active", "活跃", "Activos", "Активные", "Aktiv", "Actifs", "アクティブ", "활성", "Ativos", "Attivi", "Aktywne", "Aktiiviset");
+
+    public static string FilterDesktopApps => T(
+        "Uygulamalar", "Apps", "应用", "Apps", "Приложения", "Apps", "Apps", "アプリ", "앱", "Apps", "App", "Aplikacje", "Sovellukset");
+
+    public static string FilterWebSites => T(
+        "Web", "Web", "网页", "Web", "Веб", "Web", "Web", "Web", "웹", "Web", "Web", "Sieć", "Verkko");
+
+    public static string FilterIgnored => T(
+        "Gizlenenler", "Ignored", "已忽略", "Ignorados", "Скрытые", "Ignoriert", "Ignorés", "無視", "무시됨", "Ignorados", "Ignorati", "Ignorowane", "Ohitetut");
+
+    // Themes filters & Windows accent
+    public static string FilterAmoled => "AMOLED";
+
+    public static string FilterDark => T(
+        "Koyu", "Dark", "深色", "Oscuro", "Тёмные", "Dunkel", "Sombre", "ダーク", "다크", "Escuro", "Scuro", "Ciemne", "Tumma");
+
+    public static string FilterLight => T(
+        "Açık", "Light", "浅色", "Claro", "Светлые", "Hell", "Clair", "ライト", "라이트", "Claro", "Chiaro", "Jasne", "Vaalea");
+
+    public static string FilterCustom => T(
+        "Özel", "Custom", "自定义", "Personalizado", "Свои", "Eigene", "Perso", "カスタム", "사용자", "Personalizado", "Personali", "Własne", "Oma");
+
+    public static string SetWinAccentTitle => T(
+        "Windows vurgu rengini kullan", "Use Windows accent color", "使用 Windows 强调色", "Usar color de énfasis de Windows",
+        "Использовать акцент Windows", "Windows-Akzentfarbe verwenden", "Utiliser la couleur d’accent Windows", "Windows のアクセントカラーを使用",
+        "Windows 강조 색 사용", "Usar cor de destaque do Windows", "Usa colore principale di Windows", "Użyj koloru akcentu Windows", "Käytä Windowsin korostusväriä");
+
+    public static string SetWinAccentSub => T(
+        "Seçili temanın vurgusunu sistem Windows vurgu rengiyle değiştirir.",
+        "Replaces the active theme accent with your Windows system accent color.",
+        "使用 Windows 系统强调色替换当前主题的强调色。",
+        "Reemplaza el color de énfasis del tema activo por el de Windows.",
+        "Заменяет акцентный цвет текущей темы на системный цвет Windows.",
+        "Ersetzt die Akzentfarbe des aktiven Themes durch die Windows-Systemfarbe.",
+        "Remplace la couleur d’accent du thème actif par celle de Windows.",
+        "現在のテーマのアクセントカラーを Windows のシステムカラーに置き換えます。",
+        "현재 테마의 강조 색을 Windows 시스템 강조 색으로 대체합니다.",
+        "Substitui a cor de destaque do tema ativo pela cor do sistema Windows.",
+        "Sostituisce il colore principale del tema attivo con quello di Windows.",
+        "Zastępuje kolor akcentu aktywnego motywu kolorem systemowym Windows.",
+        "Korvaa aktiivisen teeman korostusvärin Windowsin järjestelmävärillä.");
 }
